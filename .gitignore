@@ -1,4 +1,4 @@
-# Local secrets and transient files; adapt to verified stack
+# RULE 0: Never add real environment information or operational evidence to this public repository, even if redacted. Keep runtime files outside Git; ignore rules are defense in depth, not permission to publish.
 .env
 .env.*
 !.env.example
@@ -6,3 +6,18 @@
 .DS_Store
 Thumbs.db
 *.tmp
+# Local operational files (all contents private)
+[Oo]utput/
+[Ll]ocal/
+[Pp]rivate/
+[Aa]rtifacts/
+[Rr]eports/
+*.local.*
+*.private.*
+*Inventory.json
+*Migration-Plan.json
+*Dependency-Report.json
+*Migration-Report.json
+*.pfx
+*.p12
+*.key

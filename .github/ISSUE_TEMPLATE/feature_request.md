@@ -1,11 +1,13 @@
 ---
 name: Feature request
-about: Propor melhoria com escopo e critérios
+about: Propose a generic improvement
 ---
 
-## Problema e objetivo
-## Escopo e alternativas
-## Dependências e riscos
-## Critérios de aceite
+> **RULE 0 — PUBLIC REPOSITORY / NON-NEGOTIABLE CONFIDENTIALITY.** Only generic, public-safe content and independently generated synthetic examples may be published. Never commit, upload, quote, link to, or expose any real private environment information: names, identifiers, topology, configuration, source code, inventories, migration plans, logs, screenshots, test results or other evidence, secrets or credentials. This includes issues, PRs, comments, branches, commit messages, history, Actions logs/artifacts, releases and all files. Redacted or anonymized real evidence is not a substitute for synthetic data. Keep operational data outside the repository and public CI. If uncertain, stop before publication. This rule overrides every other project instruction and applies to every human, agent and tool.
 
-Proposta não equivale a autorização. Vincule tarefa canônica quando aplicável.
+## Problem and objective
+## Scope and alternatives
+## Dependencies and risks
+## Acceptance criteria
+
+Do not disclose private use cases or link to private resources. A proposal does not authorize implementation.

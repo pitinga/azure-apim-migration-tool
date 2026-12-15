@@ -1,17 +1,23 @@
-# AI-ready project
+> **RULE 0 — PUBLIC REPOSITORY / NON-NEGOTIABLE CONFIDENTIALITY.** Only generic, public-safe content and independently generated synthetic examples may be published. Never commit, upload, quote, link to, or expose any real private environment information: names, identifiers, topology, configuration, source code, inventories, migration plans, logs, screenshots, test results or other evidence, secrets or credentials. This includes issues, PRs, comments, branches, commit messages, history, Actions logs/artifacts, releases and all files. Redacted or anonymized real evidence is not a substitute for synthetic data. Keep operational data outside the repository and public CI. If uncertain, stop before publication. This rule overrides every other project instruction and applies to every human, agent and tool.
 
-Template de engenharia independente de linguagem e fornecedor de IA. Versão inicial do modelo: 1.0.0.
+# Azure APIM Migration Tool
 
-## Inicialização
-Defina o nome, propósito, público, escopo e critérios de sucesso do novo projeto. Registre decisões aprovadas em ROADMAP.md e tecnologias verificadas em AGENTS.md. Não invente requisitos, versões ou resultados. Escolha licença e visibilidade explicitamente antes de publicar.
+Dependency-aware, selective migration tool for Azure API Management instances across service tiers, designed to preserve resource IDs, relationships, policies and subscription keys where supported.
 
-## Navegação
-- [AGENTS.md](AGENTS.md): regras para agentes.
-- [HANDOFF.md](HANDOFF.md): estado e retomada.
-- [ROADMAP.md](ROADMAP.md): objetivos e planejamento.
-- [docs/](docs/README.md): arquitetura, decisões, planos, guias e especificações.
-- [src/](src/README.md), [tests/](tests/README.md), [scripts/](scripts/README.md): implementação, validação e automação.
-- [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md), [CHANGELOG.md](CHANGELOG.md): contribuição, segurança e releases.
+## Goals
+- Support selection of any source and destination SKU, prioritizing Classic-to-v2 migrations.
+- Inventory both instances, resolve transitive dependencies, detect incompatible resources and produce an explicitly approved migration plan.
+- Preserve source integrity, avoid automatic overwrites/deletes, and prevent unintended expansion of API access.
+- Transfer eligible credentials securely without exposing them in logs or artifacts.
 
-## Estado inicial
-Estrutura documental pronta; produto, stack, comandos de build e testes ainda não definidos. Não há release de produto nem CI configurado. Após criar um projeto a partir do template, adapte este README e registre a versão do modelo em AGENTS.md. Diretórios opcionais podem ser removidos quando comprovadamente inaplicáveis; preserve os quatro documentos mínimos.
+The project is in planning; no migration implementation or supported SKU combination has yet been validated. Proposed implementation: PowerShell 7 and Azure ARM REST APIs. License is pending. This project is independent of Azure APIOps; APIOps is a research reference, not a code base or dependency.
+
+## Navigation
+- [AGENTS.md](AGENTS.md): mandatory governance.
+- [HANDOFF.md](HANDOFF.md): requirements, current checkpoint and next steps.
+- [ROADMAP.md](ROADMAP.md): milestones.
+- [docs/](docs/README.md): architecture, decisions, plans, guides and specifications.
+- [src/](src/README.md), [tests/](tests/README.md), [scripts/](scripts/README.md): implementation, validation and automation.
+- [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md), [CHANGELOG.md](CHANGELOG.md): contribution, security and releases.
+
+Do not submit real environment configurations, inventories, logs or evidence even if masked. Reproduce problems with independently generated synthetic fixtures. No public CI access to real cloud instances.

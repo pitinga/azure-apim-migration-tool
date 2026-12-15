@@ -1,10 +1,100 @@
-# Handoff
+> **RULE 0 — PUBLIC REPOSITORY / NON-NEGOTIABLE CONFIDENTIALITY.** Only generic, public-safe content and independently generated synthetic examples may be published. Never commit, upload, quote, link to, or expose any real private environment information: names, identifiers, topology, configuration, source code, inventories, migration plans, logs, screenshots, test results or other evidence, secrets or credentials. This includes issues, PRs, comments, branches, commit messages, history, Actions logs/artifacts, releases and all files. Redacted or anonymized real evidence is not a substitute for synthetic data. Keep operational data outside the repository and public CI. If uncertain, stop before publication. This rule overrides every other project instruction and applies to every human, agent and tool.
 
-## Estado inicial
-Template v1.0.0, documentação de governança inicial. Nenhum produto implementado, stack selecionada ou teste executado. Sem trabalho em andamento.
+# Handoff — Azure APIM Migration Tool
 
-## Como manter
-A cada iteração registre data UTC, branch e commit de referência (não tente incluir o próprio SHA), objetivo autorizado, mudanças realizadas, arquivos/PRs/issues, testes efetivamente executados e resultados, limitações, bloqueios, aprovações pendentes e próximo passo concreto. Substitua o checkpoint atual preservando histórico no Git. Não replique logs extensos ou segredos. Não marque testes não executados como aprovados.
+## Status
+Planning baseline. Repository initialized from a governance template. No migration engine, inventory implementation, cloud integration test or release exists yet. This document contains product-level planning only; never add real deployment information or operational evidence. License and exact runtime/API versions remain pending.
 
-## Próximo passo
-Definir propósito e escopo com o proprietário; atualizar README, ROADMAP e AGENTS após decisões verificadas. Não começar implementação sem requisitos suficientes.
+## Objective and scope
+Build a dependency-aware, selective configuration migration tool between distinct Azure API Management instances, preserving resource IDs, relationships, effective policies and subscription keys where supported. Any source and destination SKU, including same-tier migrations, is within the design scope. Classic-to-v2 is the priority; Developer Classic to Standard v2 is the first planned **generic** compatibility scenario. Consumption, Classic (Developer, Basic, Standard, Premium), and v2 (Basic v2, Standard v2, Premium v2) must be capability-checked rather than assumed equivalent. Workspaces, additional gateway types, region-specific features and cross-tenant access require assessment. This is not an in-place SKU upgrade or infrastructure provisioning tool. Track planned, tested, unsupported and unknown compatibility independently; do not promise full support.
+
+## Requirements
+- REQ-00: Rule 0 is absolute. Public content is generic and synthetic only. Operational files remain local and outside Git; no real data in public CI, even redacted.
+- REQ-01: Source always read-only, including no key regeneration; documented read-only secret retrieval POST actions are permitted only during authorized execution.
+- REQ-02: Preserve local IDs where supported; map full ARM IDs and environment-specific references explicitly.
+- REQ-03: Preserve both original keys of selected subscriptions; never print or persist them.
+- REQ-04: Resolve direct and transitive dependencies and relationship semantics.
+- REQ-05: Reviewable plan and explicit approval before target writes; no silent additions.
+- REQ-06: Reuse equivalent target resources; conflicts block; no automatic overwrite.
+- REQ-07: No deletion in either instance and no destructive rollback.
+- REQ-08: No plaintext secret persistence, secret-bearing command lines, credential logs or telemetry.
+- REQ-09: Idempotent, resumable execution; distinguish partial failures and safe retries.
+- REQ-10: Detect actual SKU, gateway and resource compatibility and quotas; fail closed on unknown mandatory capability.
+- REQ-11: No automatic network, DNS, identity, RBAC, Key Vault or infrastructure changes.
+- REQ-12: Do not broaden API access, group membership, subscription scopes or effective authorization.
+- REQ-13: ARM control-plane operations should work independently of private data-plane reachability; runtime tests are separate and authorized.
+- REQ-14: Preserve target service infrastructure and developer portal settings.
+- REQ-15: Verify configuration, relationships and credentials without disclosing them; distinguish runtime checks from static comparison.
+- REQ-16: Block affected migration when mandatory dependencies are missing, unsupported, unapproved or unresolved.
+- REQ-17: Explicit source/target selection across subscriptions where authorized; reject source=target. Cross-tenant support is not yet verified.
+
+## Inventory scope (discovery catalog, not an implementation claim)
+Inventory both instances, handle ARM pagination, distinguish unsupported, absent, unknown and permission-denied results. Never treat an error as an empty collection.
+
+| Resource | Considerations |
+|---|---|
+| Users | IDs, profile/state, supported identity mappings; existing passwords not portable via public API |
+| Groups | Custom and external groups, memberships; map built-in groups |
+| Products | State, subscription requirements, approvals, limits, API/group links and access exposure |
+| APIs | IDs, paths, service URLs, protocols, API type, subscription header/query; OpenAPI alone is insufficient |
+| Subscriptions | ID, owner if present, scope, state, both keys; built-in all-access excluded by default |
+| Policies | Global, product, API, operation, and applicable workspace/resolver scope; preserve inheritance and ordering |
+| Named Values | Plain, secret, Key Vault; map ID and display name; all values potentially sensitive |
+| Policy Fragments | XML and transitive references |
+| Backends | URL, TLS, credentials, pools, supported features |
+| Certificates | References and thumbprints; non-exportable private keys require approved original sources |
+| API Version Sets | Versioning scheme and version relationships |
+| Tags | Definitions and associations |
+| Loggers / Diagnostics | Service and API settings, logger dependencies, credentials |
+| Authorization Servers / OpenID Providers | Metadata, endpoints, client configuration and credential reconfiguration |
+| Credential Manager | Providers, connections, access policies; reauthorization may be required |
+| External Caches | Redis configuration, secret and network prerequisites |
+| Shared Schemas | Service-level schemas and references |
+
+Subordinate resources: operations, schemas, revisions, releases/current revision, GraphQL resolvers and policies; API/product/group/user/tag relationships, subscription owner/scope, API and service diagnostics. Discover workspace-specific resources and assess support before migration. Preserve local IDs including revision suffixes where supported; verify revision ordering with actual API contracts.
+
+External assessment only by default: Key Vault, Managed Identities, RBAC, Entra applications/groups, external endpoints, DNS, network rules, certificate sources, Application Insights, Event Hubs, Redis, Azure Monitor diagnostic settings. Portal content, custom domains, networking, service scaling/regions, self-hosted gateway infrastructure and traffic cutover are not automatically migrated.
+
+## Dependency resolver
+Build a typed directed graph from resource relationships, policy XML, fragments, structured REST properties and supported references. Deduplicate and resolve recursively; detect cycles, missing dependencies, incompatible target resources and ambiguous/dynamic references. Record reason and required/optional status for each edge. Do not silently expand product API membership, group membership or subscription scope. A selected resource may have required dependencies proposed for explicit approval; rejected mandatory dependency blocks the affected resource. Use topological order or explicit safe multi-phase handling for valid cycles. Report unresolved expressions rather than guessing.
+
+Detect Named Value tokens such as {{ExampleValue}} by displayName and ID mapping; fragment-id, backend-id, certificate-id/thumbprint, logger-id, schema-id, credential provider/connection references, managed identity, OpenID/JWKS, send-request and other external URLs. Validate effective policy inheritance per section and subscription scope; product policies do not apply uniformly to API/all-API subscriptions. Global policy changes can affect unrelated APIs and require separate approval. Inspect policies and backend payloads for hard-coded secrets; never publish their real content.
+
+Plan actions: CREATE, SKIP (verified equivalent), CONFLICT, BLOCKED, UNSUPPORTED, REVIEW (unknown/external prerequisite). Never equate a matching name with matching configuration. Existing secret equality must be verified securely or reported unknown; no secret values in plans. Plan includes schema version, selected source and target identities (local only), capabilities, mappings, dependency reasons, actions and explicit approval. Revalidate target and plan drift before writes; avoid race-induced overwrites and use supported conditional requests when available.
+
+## Credentials and execution safety
+Retrieve selected keys via documented listSecrets action only at execution; transfer both values to supported target create contracts. Retrieve eligible APIM-stored Named Values via listValue when needed. Preserve Key Vault reference semantics and verify target identity/access separately. Never convert linked secrets into plain values automatically. Avoid secrets in CLI arguments, shell history, debug traces, files or exception text; evaluate authenticated in-process HTTPS transport. Do not regenerate source keys or overwrite built-in all-access. Verify equality privately without exposing values. Use least privilege, bounded retries, Retry-After, pagination, asynchronous-operation polling and scoped error handling. Stage security policies and access controls before exposing migrated APIs or activating subscriptions. No live cloud access from public CI.
+
+## Proposed KISS implementation
+Initial design: PowerShell 7, Azure CLI authentication/context and ARM REST API. Use the latest supported LTS or equivalent stable runtime, declare tested minimum, pin supported stable REST API versions per resource if necessary. Validate before claiming support. Three scripts (names tentative):
+1. 01-Inventory-APIm.ps1 — READ ONLY metadata and relationships; no secret retrieval by default.
+2. 02-Plan-Migration-APIm.ps1 — READ ONLY selection, dependencies, compatibility and conflicts.
+3. 03-Execute-Migration-APIm.ps1 — approved target-only creation, private credential transfer and validation.
+
+Outputs: source/target inventory, migration plan, dependency report and migration report, stored outside the repository by default. These operational files are private even without secrets. Only independently authored synthetic examples may be committed. Keep code in src, auxiliary scripts in scripts and synthetic/mocked tests in tests. Exact layout and plan schema still require validation.
+
+## Execution ordering
+Inventory and approve plan; verify external prerequisites; create shared resources in graph order; users/groups/memberships; version sets and API definitions/operations/schemas/revisions; products and authorized associations; policies and effective access controls before exposure; subscriptions last; compare destination and perform separately authorized safe runtime checks. Do not use a blind fixed sequence if dependencies require another order. No traffic cutover or infrastructure mutation in default execution.
+
+## Reference research — independent implementation
+Azure APIOps (https://github.com/Azure/apiops) is a public research reference only. Study documented capabilities, architecture, public issues/PRs and limitations; record pinned links, verified observations and independent test hypotheses. Do not copy, translate, port or adapt source code or tests, fork it, or add it as a dependency. Derive requirements from official Azure contracts and this project's objectives, and implement independently. Test edge cases and regressions rather than inheriting assumptions or bugs. Reference research is pending; no APIOps audit or adoption is claimed.
+
+## Roadmap and acceptance
+M1 read-only inventory: detect both tiers/capabilities, enumerate metadata/hierarchy/relationships, handle pagination, permission errors and unsupported resources.
+M2 dependency planner: selective plan, transitive closure, conflict detection, rejected dependencies, cycles, dynamic references, no writes.
+M3 controlled generic POC: Developer Classic to Standard v2; minimal linked user/group/product/API/operation/policy/Named Value/subscription; verify both keys and negative authorization, repeat execution; use explicitly authorized test instances only and keep evidence private.
+M4 executor: broaden resource support, retry/partial-failure handling, safe create/reuse, no overwrite/delete.
+M5 validation and release readiness: public synthetic tests, independent security review, documentation, compatibility matrix and approved license.
+M6 proposed broader compatibility: same-tier, reverse direction, Consumption and further v2 combinations.
+
+## Pending decisions and next step
+License; runtime/dependency and REST version strategy; exact inventory schema and selection UX; workspace/cross-tenant coverage; nonportable credentials and historical revisions; safe staging/conflict resolution; integration test approach. No implementation or live migration is authorized by this handoff. Next: perform public APIOps reference research and design M1 for approval before executing any Azure operations. Update HANDOFF after each iteration with public-safe project status only.
+
+## Public references
+- https://learn.microsoft.com/en-us/azure/api-management/api-management-features
+- https://learn.microsoft.com/en-us/azure/api-management/api-management-gateways-overview
+- https://learn.microsoft.com/en-us/azure/api-management/v2-service-tiers-overview
+- https://learn.microsoft.com/en-us/rest/api/apimanagement/
+- https://learn.microsoft.com/en-us/azure/api-management/api-management-howto-policies
+- https://learn.microsoft.com/en-us/azure/api-management/api-management-policies
+- https://github.com/Azure/apiops

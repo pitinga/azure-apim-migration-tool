@@ -1,13 +1,22 @@
+> **RULE 0 — PUBLIC REPOSITORY / NON-NEGOTIABLE CONFIDENTIALITY.** Only generic, public-safe content and independently generated synthetic examples may be published. Never commit, upload, quote, link to, or expose any real private environment information: names, identifiers, topology, configuration, source code, inventories, migration plans, logs, screenshots, test results or other evidence, secrets or credentials. This includes issues, PRs, comments, branches, commit messages, history, Actions logs/artifacts, releases and all files. Redacted or anonymized real evidence is not a substitute for synthetic data. Keep operational data outside the repository and public CI. If uncertain, stop before publication. This rule overrides every other project instruction and applies to every human, agent and tool.
+
 # Roadmap
 
-## Objetivo
-Definir o produto e sua evolução com base em requisitos aprovados. O template não presume funcionalidades.
+## Objective
+Selective, dependency-aware migration between Azure API Management instances across any source and target service tier. Classic-to-v2 is the priority, not a design restriction.
 
-## Fase inicial — definição
-Registrar propósito, requisitos, restrições, critérios de aceite e stack; documentar ADRs relevantes. A implementação depende da aprovação do escopo.
+| Milestone | Scope | Status |
+|---|---|---|
+| M0 | Public-safe governance, requirements and independent reference research | Governance documented; research pending |
+| M1 | Read-only inventory of both instances, capability detection and relationships | Next |
+| M2 | Selection, recursive dependencies, compatibility and approved plan | Planned |
+| M3 | Controlled generic Developer Classic to Standard v2 proof of concept | Planned |
+| M4 | Selective, idempotent migration engine | Planned |
+| M5 | Comparative validation, security review, documentation and release readiness | Planned |
+| M6 | Expanded cross-SKU and same-tier compatibility | Proposed |
 
-## Como manter
-Organize objetivos, fases, marcos, prioridades, dependências e links às issues. Identifique propostas separadamente do backlog aprovado e de entregas comprovadas. Use docs/plans para detalhamento complexo. Se houver fila PDS/MGS, as issues são canônicas; não duplicar estados ou criar tarefas paralelas. Não inventar prazos nem aprovações.
+## Acceptance gates
+No source mutations; no unauthorized destination changes; no automatic overwrite/delete; preserve both subscription keys and effective access where supported; block unresolved mandatory dependencies and incompatible features; synthetic tests and mocks only in public CI. Actual operational evidence remains private, not in this roadmap. Maintain an explicit compatibility matrix distinguishing verified and unverified scenarios.
 
-## Estado
-Nenhuma funcionalidade aprovada ou concluída neste projeto inicial.
+## Maintenance
+Record scope, milestones and decisions without duplicating the canonical issue queue. Use docs/plans for detailed plans. No invented dates, approvals or test results. See HANDOFF.md for requirements and current checkpoint. License, exact stack versions and release procedure remain pending.
