@@ -22,7 +22,7 @@ Simplify acquisition and execution without sacrificing maintainability, testabil
 - Distribute one `Azure-APIm-Migration-Tool.ps1`. Develop independent `.psm1` modules, including `Inventory-APIm.psm1`, rather than three standalone phase scripts.
 - The entry point owns parameter binding, validation, dependency composition, phase selection and lifecycle; it must not contain migration domain logic. See [architecture](../architecture/overview.md).
 - Centralize shared constants/defaults and effective parameter resolution in one configuration module; centralize resource-specific REST contracts in one catalog. Pass validated context and dependencies explicitly; no mutable global state, duplicate defaults or cyclic imports.
-- Generate private operational logs and separate minimized, pseudonymized structured AI diagnostics from typed events at the same time. No automatic external transfer; explicit review and authorization before sharing with an approved AI service. No exceptions to Rule 0.
+- Generate `migration-private.log` (human-readable text) and `migration-ai.jsonl` (minimized, pseudonymized structured AI diagnostics) from the same typed events at the same time. Formats accepted; implementation pending. No automatic external transfer; explicit review and authorization before sharing with an approved AI service. No exceptions to Rule 0.
 - Apply Clean Code, DRY, SRP, appropriate SOLID, high cohesion and low coupling; avoid speculative abstraction.
 
 ## Consequences

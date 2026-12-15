@@ -71,7 +71,7 @@ Retrieve selected keys via documented listSecrets action only at execution; tran
 ## KISS implementation — accepted direction
 One self-extracting `Azure-APIm-Migration-Tool.ps1` distribution; source implementation in independently testable .psm1 modules. Inventory-APIm.psm1 (M1), Plan-Migration-APIm.psm1 (M2), Execute-Migration-APIm.psm1 (M3/M4), and validation as a distinct responsibility. Central Configuration.psm1 owns shared defaults and constants; Resource-Catalog.psm1 owns endpoint-specific contracts. Explicit dependency injection, Clean Code, DRY, SRP, appropriate SOLID and no mutable global state. Proposed package format and module details: [ADR-0001](docs/adr/adr-0001-single-file-modular-distribution.md) and [architecture](docs/architecture/overview.md).
 
-Outputs: private inventory, plan, reports, private operational JSONL and separately minimized/pseudonymized AI diagnostic JSONL, all outside Git. No secret logging, automatic transmission or public CI data; even anonymized operational logs remain forbidden on GitHub. Manual AI sharing only after validation, review and applicable authorization. Development plugins: [.agents/skills/README.md](.agents/skills/README.md).
+Outputs: private inventory, plan, reports, private operational text log (migration-private.log) and separately minimized/pseudonymized AI diagnostic JSONL (migration-ai.jsonl), all outside Git. No secret logging, automatic transmission or public CI data; even anonymized operational logs remain forbidden on GitHub. Manual AI sharing only after validation, review and applicable authorization. Development plugins: [.agents/skills/README.md](.agents/skills/README.md).
 
 ## Execution ordering
 Inventory and approve plan; verify external prerequisites; create shared resources in graph order; users/groups/memberships; version sets and API definitions/operations/schemas/revisions; products and authorized associations; policies and effective access controls before exposure; subscriptions last; compare destination and perform separately authorized safe runtime checks. Do not use a blind fixed sequence if dependencies require another order. No traffic cutover or infrastructure mutation in default execution.
@@ -118,3 +118,9 @@ License; runtime/dependency and REST version strategy; exact inventory schema an
 - Operator-provided source read and destination read/write access established as mandatory prerequisite; no Azure permission management in scope. Existing read-only source and approved target-create restrictions unchanged.
 - JSONL versus text LOG discussed; private text LOG plus structured AI JSONL is a proposal only, awaiting format decision. Existing architecture filenames remain unchanged.
 - Documentation only; tests NOT RUN. No permission changes, Azure access, implementation, merge or release. Next: finalize M1 catalog and interfaces.
+
+## Iteration checkpoint — logging formats
+- Baseline commit: 189a2bf462e73fa7e1be1750cb73f611a3fdf559.
+- Accepted: migration-private.log for human-readable local diagnostics and migration-ai.jsonl for structured minimized/pseudonymized AI diagnostics. Both derive from one typed event pipeline; no duplicated logging logic.
+- Rule 0 unchanged. No automatic transfer or publishing of either log. Implementation and tests NOT RUN. No Azure access, merge or release.
+- Next: finalize M1 endpoint catalog and interfaces.

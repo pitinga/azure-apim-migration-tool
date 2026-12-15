@@ -20,7 +20,7 @@ tags: [inventory, security, m1]
 - CON-001: propose PowerShell 7.6 LTS, supported Azure CLI, stable ARM REST 2024-05-01 baseline per endpoint. Exact CLI and Pester versions and supported OS matrix must be verified before implementation. No preview fallback by default.
 - PAT-001: separate transport, endpoint catalog, resource-specific projections and report serialization. No migration logic in M1.
 - REQ-002: single self-extracting entry point, modular source, one canonical owner for shared values and explicit injected dependencies.
-- SEC-004: two local structured log streams, one private and one minimized/pseudonymized for reviewed AI diagnostics, both outside Git. No automatic upload; strict allowlists, run-local aliases and fail-closed export. See ADR-0001 and architecture.
+- SEC-004: two local log streams derived from the same structured events: human-readable migration-private.log and minimized/pseudonymized migration-ai.jsonl for reviewed AI diagnostics, both outside Git. No automatic upload; strict allowlists, run-local aliases and fail-closed export. See ADR-0001 and architecture.
 
 ## 2. Implementation steps
 | Task | Description | Completed | Date |
@@ -79,7 +79,7 @@ Two private JSON files, source.json and target.json. Each envelope has schemaVer
 - TEST-005: private destination guard including relative paths, symlink/junction, output failure and interrupted run.
 - TEST-006: revision identities, workspace scoping, owner mapping, tag/group/product links, dynamic XML references and unsafe XML. Include synthetic regression hypotheses from the reference study.
 - TEST-007: mock both instance inventories with different tiers and unknown capabilities; assert no live connection in tests.
-- TEST-008: dual logs, synthetic sensitive canaries, opaque alias consistency, unknown fields, no raw text or mapping, fail-closed unsafe export, no transfer.
+- TEST-008: dual logs (human-readable text and schema-validated JSONL, one object per line), synthetic sensitive canaries, opaque alias consistency, unknown fields, no raw text or mapping, fail-closed unsafe export, no transfer.
 - TEST-009: centralized defaults, explicit dependencies, isolated imports, deterministic packaging, traversal/duplicate/corrupt archive rejection and cleanup.
 
 ## 7. Risks and assumptions
