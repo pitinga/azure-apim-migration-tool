@@ -1,0 +1,3 @@
+# Implementation plans
+
+Detalhe implementações complexas e autorizadas: requisitos, fases atômicas, dependências, arquivos, testes, riscos, rollback e critérios mensuráveis. Use TEMPLATE.md e nome purpose-component-version.md (feature, upgrade, refactor, data, infrastructure, process, architecture ou design). Esta pasta adapta /plan/ upstream à convenção docs/plans. IDs únicos por declaração; referências podem repetir. Use create-implementation-plan/update-implementation-plan; atualize com evidências reais e preserve histórico. Não duplique fila oficial, autorize paralelismo ou declare aprovação. Consulte antes da execução e revise ao final.

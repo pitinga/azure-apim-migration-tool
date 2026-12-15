@@ -1,0 +1,8 @@
+# Local secrets and transient files; adapt to verified stack
+.env
+.env.*
+!.env.example
+*.log
+.DS_Store
+Thumbs.db
+*.tmp
