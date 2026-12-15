@@ -28,6 +28,7 @@ Build a dependency-aware, selective configuration migration tool between distinc
 - REQ-16: Block affected migration when mandatory dependencies are missing, unsupported, unapproved or unresolved.
 - REQ-17: Explicit source/target selection across subscriptions where authorized; reject source=target. Cross-tenant support is not yet verified.
 - REQ-18: Single self-extracting PowerShell entry point with separately maintained .psm1 modules; shared constants and parameters have one canonical owner.
+- REQ-20: Execution identity must already have complete source APIM read access and destination APIM read/write access for scoped resources, including applicable authorized secret-reading actions. Permission provisioning, repair and elevation are out of scope; authorization failures block affected operations.
 - REQ-19: Generate parallel private and minimized/pseudonymized AI diagnostic logs locally; fail closed on unsafe export. Rule 0 applies to both; no automatic transfer.
 
 ## Inventory scope (discovery catalog, not an implementation claim)
@@ -111,3 +112,9 @@ License; runtime/dependency and REST version strategy; exact inventory schema an
 - Ten requested development plugin names registered; use subject to availability and relevance. No private plugin sources published.
 - No implementation, packaging, tests or Azure operations; tests NOT RUN. Remaining design details: exact CLI, package signing/authentication, endpoint catalog, versions, output schema and log validation.
 - Next: finalize M1 endpoint catalog and implementation interfaces; implement only after applicable design approval. Review remains on feature/m1-inventory-design; no merge or release.
+
+## Iteration checkpoint — access prerequisites
+- Baseline commit: 636bf5aa05a730b626069f2b67fa19691741449b.
+- Operator-provided source read and destination read/write access established as mandatory prerequisite; no Azure permission management in scope. Existing read-only source and approved target-create restrictions unchanged.
+- JSONL versus text LOG discussed; private text LOG plus structured AI JSONL is a proposal only, awaiting format decision. Existing architecture filenames remain unchanged.
+- Documentation only; tests NOT RUN. No permission changes, Azure access, implementation, merge or release. Next: finalize M1 catalog and interfaces.

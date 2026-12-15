@@ -60,7 +60,7 @@ Two private JSON files, source.json and target.json. Each envelope has schemaVer
 - ALT-003: Az PowerShell modules or SDKs are not required for initial design; reconsider only if justified.
 
 ## 4. Dependencies
-- DEP-001: supported PowerShell runtime, Azure CLI and authenticated read permissions to both instances; no automatic role assignment.
+- DEP-001: supported PowerShell runtime, Azure CLI and pre-established full APIM read access on source and read/write access on destination for in-scope resources, including applicable authorized secret-reading actions for later migration/verification. M1 itself uses only GET on both instances. No permission creation, role assignment, repair or elevation; the operator establishes access before execution. Permanent authorization failures are reported and block affected operations without remediation.
 - DEP-002: Pester stable supported version to pin after verification; mocks only for public testing.
 - DEP-003: endpoint-by-endpoint REST and capability matrix review; no claim of comprehensive discovery until validated.
 
