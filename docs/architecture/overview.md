@@ -1,0 +1,60 @@
+> **RULE 0 — PUBLIC REPOSITORY / NON-NEGOTIABLE CONFIDENTIALITY.** Only generic, public-safe content and independently generated synthetic examples may be published. Never commit, upload, quote, link to, or expose any real private environment information: names, identifiers, topology, configuration, source code, inventories, migration plans, logs, screenshots, test results or other evidence, secrets or credentials. This includes issues, PRs, comments, branches, commit messages, history, Actions logs/artifacts, releases and all files. Redacted or anonymized real evidence is not a substitute for synthetic data. Keep operational data outside the repository and public CI. If uncertain, stop before publication. This rule overrides every other project instruction and applies to every human, agent and tool.
+
+# Architecture overview — proposed implementation
+
+Product direction accepted; exact internal interfaces, module boundaries, CLI flags and packaging details below remain subject to implementation review. No runtime or tests exist.
+
+## Distribution and source layout
+```text
+src/
+  Azure-APIm-Migration-Tool.ps1
+  modules/
+    Configuration.psm1
+    Azure-Authentication.psm1
+    Arm-Client.psm1
+    Resource-Catalog.psm1
+    Dependency-Resolver.psm1
+    Logging.psm1
+    Anonymization.psm1
+    Inventory-APIm.psm1
+    Plan-Migration-APIm.psm1
+    Execute-Migration-APIm.psm1
+    Validate-Migration-APIm.psm1
+scripts/
+  Build-Distribution.ps1
+tests/
+  ...
+```
+The source launcher is maintained separately from the generated standalone release asset of the same basename. Do not check in generated payloads by default. The build must take only explicit tracked public-safe source paths; no operational files, environment dumps or local untracked files. The proposed build uses a deterministic ZIP encoded in Base64 with an embedded file manifest and SHA-256 hashes. Normalize entry ordering and metadata and verify output equivalence. The launcher extracts to an exclusive, access-restricted local temporary directory, verifies the manifest, rejects unexpected entries, absolute paths, traversal, links, duplicates, excessive sizes and corrupted content, imports via explicit absolute paths in dependency order, and cleans up only its own temporary directory in finally. Fail before Azure access on packaging errors. No runtime code downloads, execution-policy bypass, automatic prerequisite install or privilege elevation. Validate PowerShell/Azure CLI prerequisites. A package hash inside the launcher is not proof of authenticity; publish independently verifiable release integrity metadata and assess signing before release.
+
+## Responsibilities and dependencies
+| Module | Responsibility |
+|---|---|
+| Configuration | Central defaults, shared constants, validated effective configuration, version/schema IDs, retry/limit policy and shared status/error/event codes |
+| Azure-Authentication | Explicit subscription context, token acquisition, no global account change |
+| Arm-Client | Authorized HTTP transport, allowlisted methods and endpoint scope, pagination, bounded retries, sanitized error classification |
+| Resource-Catalog | Single source for resource types, endpoint templates, per-operation API versions, capabilities and projection rules |
+| Dependency-Resolver | Typed edges, dependency resolution and graph validation |
+| Logging | Typed events, private local log sink and safe projection orchestration; no Azure logic |
+| Anonymization | Pure allowlisted projection, alias assignment and validation for AI diagnostics |
+| Inventory-APIm | Read-only inventory and collection outcomes |
+| Plan-Migration-APIm | Selection, compatibility, conflict and dependency plan |
+| Execute-Migration-APIm | Approved target-only operations and transient credential handling |
+| Validate-Migration-APIm | Static and separately authorized runtime verification |
+
+The launcher composes dependencies and resolves CLI defaults once. Lower layers must not import higher-level phase modules; no circular dependencies or import-time I/O. Expose only intentional Verb-Noun functions; validate inputs and return structured objects. Inject narrow dependencies (configuration, transport, event sink) explicitly rather than using a mutable global service locator. Keep credentials separate from general configuration. Shared defaults are defined once in Configuration; resource-specific values belong to Resource-Catalog; packaging bootstrap constants needed before import are generated from their canonical source rather than manually duplicated. Use immutable values or defensive copies at boundaries. Local algorithm-specific literals need not be centralized. Apply DRY, SRP, SOLID where useful, small functions, descriptive names, explicit error handling, and mockable side effects; no speculative module proliferation. Modules listed are candidate boundaries; implement only those needed at each milestone.
+
+## Entry point
+Proposed single CLI with explicit Inventory, Plan, Execute and Validate modes (exact parameter sets pending). No implicit migration or target write. Execution requires explicit plan approval and drift checks. Inventory and Plan remain read-only. Local output directory must be private, outside Git, with validated path and permissions. See M1 plan.
+
+## Two parallel local logging streams
+Emit one structured event from business logic, then independently project it into two sinks; parallel means two simultaneous outputs, not a requirement for threads. Neither sink writes secrets or raw payloads. Private operational log can retain authorized identifiers and detailed structured context; still redact credentials and suppress raw exceptions, headers, payloads, policies, named-value contents and command lines. Keep operational inventory and reports separate. Proposed filenames `migration-private.jsonl` and `migration-ai.jsonl`, both outside Git, with restrictive permissions. No automatic transmission, telemetry, cloud sync or CI artifact upload. Never package logs.
+
+AI diagnostics use an explicit per-event allowlist of bounded typed fields: event/schema version, phase, approved operation category, resource category, run-local random alias, coarse result/error classification, retry count and optional coarse duration/count buckets only when useful and approved. No free-text errors, unknown fields, raw request/response, URLs, IPs, domains, real names, tenant/subscription/ARM IDs, emails, users, timestamps, paths, file names from the environment, credential material, policy text or configuration values. Use fixed diagnostic codes and generic templates, never regex replacement alone. Unknown fields/events are dropped or the AI export is marked invalid and blocked; do not fall back to private content.
+
+Assign opaque random per-run aliases in memory, consistently for the same canonical resource identity and references within that run; no reversible identifier or unsalted hash of low-entropy names. Do not persist the alias mapping or export keys. Omit or coarsen relationship detail, precise counts and timing by default to limit fingerprinting; only diagnostic relationships needed for troubleshooting may appear after review. Distinguish aliases by resource type and instance role where permitted. Cross-run linkage is not enabled by default. This is pseudonymization plus minimization, not a guarantee of irreversible anonymity. Even derived logs are real operational evidence and forbidden in all public GitHub surfaces. Before any manual AI sharing, validate the output schema, review residual inference risk, and obtain applicable organizational authorization for the destination; share only the approved AI log, never the private log or mapping. No external AI service integration is required.
+
+If anonymization fails, fail closed on the AI sink, mark export invalid and do not share it; report generic failure locally without sensitive values. If required private audit logging fails during execution, stop further target writes safely. Test log handling with independent synthetic canaries including nested secrets, arbitrary errors, Unicode, encoded identifiers, alias collisions, malformed events, unknown fields, file path escapes, output failures, and correlation consistency. Tests must assert no forbidden values in either inappropriate sink, no alias mapping persisted and no network or public publication.
+
+## Acceptance gates
+Source module import and generated package must exhibit equivalent behavior with synthetic mocks; check deterministic packaging, integrity failures, malicious archive entries, path safety, cleanup and offline execution excluding authorized ARM calls. Test independent modules with Pester and static analysis with a pinned supported PSScriptAnalyzer version after verification. Verify no duplicated shared defaults or hidden dependencies. Exact runtime, test tool versions and CI strategy remain pending. All tests NOT RUN.

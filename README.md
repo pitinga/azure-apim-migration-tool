@@ -10,7 +10,7 @@ Dependency-aware, selective migration tool for Azure API Management instances ac
 - Preserve source integrity, avoid automatic overwrites/deletes, and prevent unintended expansion of API access.
 - Transfer eligible credentials securely without exposing them in logs or artifacts.
 
-The project is in planning; no migration implementation or supported SKU combination has yet been validated. Proposed implementation: PowerShell 7 and Azure ARM REST APIs. License is pending. This project is independent of Azure APIOps; APIOps is a research reference, not a code base or dependency.
+The project is in planning; no migration implementation or supported SKU combination has yet been validated. Implementation direction: PowerShell 7 and Azure ARM REST APIs, distributed as one self-extracting Azure-APIm-Migration-Tool.ps1 with modular .psm1 source. Separate private and minimized AI diagnostic logs are planned; no automatic transfer and no publication of real logs, even anonymized. See [architecture](docs/architecture/overview.md). License is pending. This project is independent of Azure APIOps; APIOps is a research reference, not a code base or dependency.
 
 ## Navigation
 - [AGENTS.md](AGENTS.md): mandatory governance.

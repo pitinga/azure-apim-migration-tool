@@ -27,6 +27,8 @@ Build a dependency-aware, selective configuration migration tool between distinc
 - REQ-15: Verify configuration, relationships and credentials without disclosing them; distinguish runtime checks from static comparison.
 - REQ-16: Block affected migration when mandatory dependencies are missing, unsupported, unapproved or unresolved.
 - REQ-17: Explicit source/target selection across subscriptions where authorized; reject source=target. Cross-tenant support is not yet verified.
+- REQ-18: Single self-extracting PowerShell entry point with separately maintained .psm1 modules; shared constants and parameters have one canonical owner.
+- REQ-19: Generate parallel private and minimized/pseudonymized AI diagnostic logs locally; fail closed on unsafe export. Rule 0 applies to both; no automatic transfer.
 
 ## Inventory scope (discovery catalog, not an implementation claim)
 Inventory both instances, handle ARM pagination, distinguish unsupported, absent, unknown and permission-denied results. Never treat an error as an empty collection.
@@ -65,13 +67,10 @@ Plan actions: CREATE, SKIP (verified equivalent), CONFLICT, BLOCKED, UNSUPPORTED
 ## Credentials and execution safety
 Retrieve selected keys via documented listSecrets action only at execution; transfer both values to supported target create contracts. Retrieve eligible APIM-stored Named Values via listValue when needed. Preserve Key Vault reference semantics and verify target identity/access separately. Never convert linked secrets into plain values automatically. Avoid secrets in CLI arguments, shell history, debug traces, files or exception text; evaluate authenticated in-process HTTPS transport. Do not regenerate source keys or overwrite built-in all-access. Verify equality privately without exposing values. Use least privilege, bounded retries, Retry-After, pagination, asynchronous-operation polling and scoped error handling. Stage security policies and access controls before exposing migrated APIs or activating subscriptions. No live cloud access from public CI.
 
-## Proposed KISS implementation
-Initial design: PowerShell 7, Azure CLI authentication/context and ARM REST API. Use the latest supported LTS or equivalent stable runtime, declare tested minimum, pin supported stable REST API versions per resource if necessary. Validate before claiming support. Three scripts (names tentative):
-1. 01-Inventory-APIm.ps1 — READ ONLY metadata and relationships; no secret retrieval by default.
-2. 02-Plan-Migration-APIm.ps1 — READ ONLY selection, dependencies, compatibility and conflicts.
-3. 03-Execute-Migration-APIm.ps1 — approved target-only creation, private credential transfer and validation.
+## KISS implementation — accepted direction
+One self-extracting `Azure-APIm-Migration-Tool.ps1` distribution; source implementation in independently testable .psm1 modules. Inventory-APIm.psm1 (M1), Plan-Migration-APIm.psm1 (M2), Execute-Migration-APIm.psm1 (M3/M4), and validation as a distinct responsibility. Central Configuration.psm1 owns shared defaults and constants; Resource-Catalog.psm1 owns endpoint-specific contracts. Explicit dependency injection, Clean Code, DRY, SRP, appropriate SOLID and no mutable global state. Proposed package format and module details: [ADR-0001](docs/adr/adr-0001-single-file-modular-distribution.md) and [architecture](docs/architecture/overview.md).
 
-Outputs: source/target inventory, migration plan, dependency report and migration report, stored outside the repository by default. These operational files are private even without secrets. Only independently authored synthetic examples may be committed. Keep code in src, auxiliary scripts in scripts and synthetic/mocked tests in tests. Exact layout and plan schema still require validation.
+Outputs: private inventory, plan, reports, private operational JSONL and separately minimized/pseudonymized AI diagnostic JSONL, all outside Git. No secret logging, automatic transmission or public CI data; even anonymized operational logs remain forbidden on GitHub. Manual AI sharing only after validation, review and applicable authorization. Development plugins: [.agents/skills/README.md](.agents/skills/README.md).
 
 ## Execution ordering
 Inventory and approve plan; verify external prerequisites; create shared resources in graph order; users/groups/memberships; version sets and API definitions/operations/schemas/revisions; products and authorized associations; policies and effective access controls before exposure; subscriptions last; compare destination and perform separately authorized safe runtime checks. Do not use a blind fixed sequence if dependencies require another order. No traffic cutover or infrastructure mutation in default execution.
@@ -105,3 +104,10 @@ License; runtime/dependency and REST version strategy; exact inventory schema an
 - M1 design proposed, including GET-only transport, private output, collection states and acceptance tests. Approval pending.
 - No code implementation, tests, cloud access or migration. Tests: NOT RUN. License and exact dependencies remain pending.
 - Review branch: feature/m1-inventory-design; no merge or release authorized.
+
+## Iteration checkpoint — modular distribution and diagnostics
+- Baseline commit: 64694b75755e30b7f7c703d3d030da260025b7ca.
+- Accepted product direction recorded in ADR-0001; detailed architecture proposed; M1 plan and governance synchronized.
+- Ten requested development plugin names registered; use subject to availability and relevance. No private plugin sources published.
+- No implementation, packaging, tests or Azure operations; tests NOT RUN. Remaining design details: exact CLI, package signing/authentication, endpoint catalog, versions, output schema and log validation.
+- Next: finalize M1 endpoint catalog and implementation interfaces; implement only after applicable design approval. Review remains on feature/m1-inventory-design; no merge or release.

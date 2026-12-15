@@ -1,6 +1,6 @@
 ---
 goal: "Design a read-only dual-instance APIM inventory"
-version: "1.0"
+version: "1.1"
 date_created: "2026-12-15"
 last_updated: "2026-12-15"
 owner: "contributor"
@@ -19,6 +19,8 @@ tags: [inventory, security, m1]
 - SEC-003: output to an explicit local private directory outside the Git working tree, resolving links/reparse points and rejecting unverified paths. No telemetry, cloud uploads or automatic sync. Fail if a safe destination cannot be established; document operator responsibility for storage ACLs and backups.
 - CON-001: propose PowerShell 7.6 LTS, supported Azure CLI, stable ARM REST 2024-05-01 baseline per endpoint. Exact CLI and Pester versions and supported OS matrix must be verified before implementation. No preview fallback by default.
 - PAT-001: separate transport, endpoint catalog, resource-specific projections and report serialization. No migration logic in M1.
+- REQ-002: single self-extracting entry point, modular source, one canonical owner for shared values and explicit injected dependencies.
+- SEC-004: two local structured log streams, one private and one minimized/pseudonymized for reviewed AI diagnostics, both outside Git. No automatic upload; strict allowlists, run-local aliases and fail-closed export. See ADR-0001 and architecture.
 
 ## 2. Implementation steps
 | Task | Description | Completed | Date |
@@ -29,11 +31,13 @@ tags: [inventory, security, m1]
 | TASK-004 | Enumerate child resources and relationship references; parse policy XML securely in memory. | No | |
 | TASK-005 | Detect capabilities and record gaps, produce private schema-versioned output. | No | |
 | TASK-006 | Run independent synthetic tests; document exact commands, supported versions and coverage. | No | |
+| TASK-007 | Implement shared configuration and modular composition with typed event sinks and strict AI projection; establish before inventory I/O. | No | |
+| TASK-008 | Build and validate single-file package with synthetic inputs, safe extraction and equivalence; final release gate M5. | No | |
 
 GOAL-001: every catalog entry has a result, including unimplemented, unsupported or incomplete entries; M2 must refuse affected incomplete dependencies. No unsupported migration claim follows from a successful GET.
 
 ### Input and transport
-Proposed CLI: 01-Inventory-APIm.ps1 -SourceResourceId <ARM-ID> -TargetResourceId <ARM-ID> -OutputDirectory <private-path>. Validate resource IDs as APIM service IDs, reject query/fragment/path ambiguity and canonical equality. Azure public cloud and same-tenant cross-subscription are initial design targets; other clouds and cross-tenant require separate validation. Obtain an ARM access token using Azure CLI for the explicit subscription; capture only in process, do not change default account or log command output. Use in-process HTTPS with authorization header; disable automatic redirects; validate pagination URL scheme, host, port, service/scope and allowed API version before attaching credentials. Treat continuation URLs as opaque after validation, detect loops, bound pages and retries, honor Retry-After with a cap for 429 and transient 5xx; distinguish 401, 403, 404 and invalid response. Never infer unsupported from HTTP status alone.
+Proposed CLI: Azure-APIm-Migration-Tool.ps1 -Mode Inventory -SourceResourceId <ARM-ID> -TargetResourceId <ARM-ID> -OutputDirectory <private-path>. Validate resource IDs as APIM service IDs, reject query/fragment/path ambiguity and canonical equality. Azure public cloud and same-tenant cross-subscription are initial design targets; other clouds and cross-tenant require separate validation. Obtain an ARM access token using Azure CLI for the explicit subscription; capture only in process, do not change default account or log command output. Use in-process HTTPS with authorization header; disable automatic redirects; validate pagination URL scheme, host, port, service/scope and allowed API version before attaching credentials. Treat continuation URLs as opaque after validation, detect loops, bound pages and retries, honor Retry-After with a cap for 429 and transient 5xx; distinguish 401, 403, 404 and invalid response. Never infer unsupported from HTTP status alone.
 
 ### Discovery catalog (proposed coverage, not implemented)
 | Scope | Collections or metadata |
@@ -61,8 +65,9 @@ Two private JSON files, source.json and target.json. Each envelope has schemaVer
 - DEP-003: endpoint-by-endpoint REST and capability matrix review; no claim of comprehensive discovery until validated.
 
 ## 5. Files
-- FILE-001: src/01-Inventory-APIm.ps1 — proposed entry point.
-- FILE-002: src/ — minimal transport, catalog and projection modules to be finalized before coding.
+- FILE-001: src/Azure-APIm-Migration-Tool.ps1 — single source launcher; generated standalone distribution has the same basename.
+- FILE-002: src/modules/Inventory-APIm.psm1 and necessary shared modules per [architecture](../architecture/overview.md); Configuration.psm1 owns shared defaults, Resource-Catalog.psm1 owns endpoint contracts.
+- FILE-005: scripts/Build-Distribution.ps1 — proposed deterministic package build, no operational inputs.
 - FILE-003: tests/ — independent synthetic fixtures and tests.
 - FILE-004: docs/specifications/ — versioned inventory and endpoint catalog specification before implementation.
 
@@ -74,6 +79,8 @@ Two private JSON files, source.json and target.json. Each envelope has schemaVer
 - TEST-005: private destination guard including relative paths, symlink/junction, output failure and interrupted run.
 - TEST-006: revision identities, workspace scoping, owner mapping, tag/group/product links, dynamic XML references and unsafe XML. Include synthetic regression hypotheses from the reference study.
 - TEST-007: mock both instance inventories with different tiers and unknown capabilities; assert no live connection in tests.
+- TEST-008: dual logs, synthetic sensitive canaries, opaque alias consistency, unknown fields, no raw text or mapping, fail-closed unsafe export, no transfer.
+- TEST-009: centralized defaults, explicit dependencies, isolated imports, deterministic packaging, traversal/duplicate/corrupt archive rejection and cleanup.
 
 ## 7. Risks and assumptions
 - RISK-001: tier and regional feature drift; pin contract versions and keep unknown capability blocking.
@@ -96,4 +103,4 @@ Two private JSON files, source.json and target.json. Each envelope has schemaVer
 - [Pester](https://pester.dev/)
 - [Independent reference research](apiops-reference-research.md)
 
-Approval pending; no implementation or live Azure access in this iteration.
+Single-file modular distribution and dual local diagnostics direction accepted; remaining design and implementation approval pending. No implementation or live Azure access in this iteration.
