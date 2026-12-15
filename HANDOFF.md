@@ -77,7 +77,7 @@ Outputs: source/target inventory, migration plan, dependency report and migratio
 Inventory and approve plan; verify external prerequisites; create shared resources in graph order; users/groups/memberships; version sets and API definitions/operations/schemas/revisions; products and authorized associations; policies and effective access controls before exposure; subscriptions last; compare destination and perform separately authorized safe runtime checks. Do not use a blind fixed sequence if dependencies require another order. No traffic cutover or infrastructure mutation in default execution.
 
 ## Reference research — independent implementation
-Azure APIOps (https://github.com/Azure/apiops) is a public research reference only. Study documented capabilities, architecture, public issues/PRs and limitations; record pinned links, verified observations and independent test hypotheses. Do not copy, translate, port or adapt source code or tests, fork it, or add it as a dependency. Derive requirements from official Azure contracts and this project's objectives, and implement independently. Test edge cases and regressions rather than inheriting assumptions or bugs. Reference research is pending; no APIOps audit or adoption is claimed.
+Azure APIOps (https://github.com/Azure/apiops) is a public research reference only. Study documented capabilities, architecture, public issues/PRs and limitations; record pinned links, verified observations and independent test hypotheses. Do not copy, translate, port or adapt source code or tests, fork it, or add it as a dependency. Derive requirements from official Azure contracts and this project's objectives, and implement independently. Test edge cases and regressions rather than inheriting assumptions or bugs. Initial documentary research is recorded in [docs/plans/apiops-reference-research.md](docs/plans/apiops-reference-research.md); no APIOps audit, adoption or reproduced defects are claimed.
 
 ## Roadmap and acceptance
 M1 read-only inventory: detect both tiers/capabilities, enumerate metadata/hierarchy/relationships, handle pagination, permission errors and unsupported resources.
@@ -88,7 +88,7 @@ M5 validation and release readiness: public synthetic tests, independent securit
 M6 proposed broader compatibility: same-tier, reverse direction, Consumption and further v2 combinations.
 
 ## Pending decisions and next step
-License; runtime/dependency and REST version strategy; exact inventory schema and selection UX; workspace/cross-tenant coverage; nonportable credentials and historical revisions; safe staging/conflict resolution; integration test approach. No implementation or live migration is authorized by this handoff. Next: perform public APIOps reference research and design M1 for approval before executing any Azure operations. Update HANDOFF after each iteration with public-safe project status only.
+License; runtime/dependency and REST version strategy; exact inventory schema and selection UX; workspace/cross-tenant coverage; nonportable credentials and historical revisions; safe staging/conflict resolution; integration test approach. No implementation or live migration is authorized by this handoff. Next: review and approve the proposed [M1 inventory design](docs/plans/feature-inventory-v1.md), finalize endpoint catalog and dependency versions, then implement and test with synthetic mocks. Separate authorization is required for live Azure access. Update HANDOFF after each iteration with public-safe project status only.
 
 ## Public references
 - https://learn.microsoft.com/en-us/azure/api-management/api-management-features
@@ -98,3 +98,10 @@ License; runtime/dependency and REST version strategy; exact inventory schema an
 - https://learn.microsoft.com/en-us/azure/api-management/api-management-howto-policies
 - https://learn.microsoft.com/en-us/azure/api-management/api-management-policies
 - https://github.com/Azure/apiops
+
+## Iteration checkpoint — 2026-12-15
+- Baseline commit: 10353ef79961ca386a234b320781e544e1ec946b.
+- Initial public APIOps documentation, release and issue-topic research recorded; independent regression hypotheses identified.
+- M1 design proposed, including GET-only transport, private output, collection states and acceptance tests. Approval pending.
+- No code implementation, tests, cloud access or migration. Tests: NOT RUN. License and exact dependencies remain pending.
+- Review branch: feature/m1-inventory-design; no merge or release authorized.

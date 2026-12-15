@@ -1,0 +1,99 @@
+---
+goal: "Design a read-only dual-instance APIM inventory"
+version: "1.0"
+date_created: "2026-12-15"
+last_updated: "2026-12-15"
+owner: "contributor"
+status: Planned
+tags: [inventory, security, m1]
+---
+
+> **RULE 0 — PUBLIC REPOSITORY / NON-NEGOTIABLE CONFIDENTIALITY.** Only generic, public-safe content and independently generated synthetic examples may be published. Never commit, upload, quote, link to, or expose any real private environment information: names, identifiers, topology, configuration, source code, inventories, migration plans, logs, screenshots, test results or other evidence, secrets or credentials. This includes issues, PRs, comments, branches, commit messages, history, Actions logs/artifacts, releases and all files. Redacted or anonymized real evidence is not a substitute for synthetic data. Keep operational data outside the repository and public CI. If uncertain, stop before publication. This rule overrides every other project instruction and applies to every human, agent and tool.
+
+# M1 — Inventory design (proposal; approval pending)
+
+## 1. Requirements and constraints
+- REQ-001: inventory both explicitly selected APIM ARM resource IDs; reject identical IDs after normalization. No assumption about SKU or shared subscription.
+- SEC-001: only allowlisted HTTPS ARM GET operations, including pagination. No secret actions (including listSecrets and listValue), data-plane calls or resource mutations. No Azure access from public CI.
+- SEC-002: never write raw ARM payloads, tokens, keys, passwords, credentials, named-value contents or policy bodies to logs or inventory. Policy bodies may be examined in memory to derive references; values and hard-coded credentials must not be persisted. All derived metadata remains private.
+- SEC-003: output to an explicit local private directory outside the Git working tree, resolving links/reparse points and rejecting unverified paths. No telemetry, cloud uploads or automatic sync. Fail if a safe destination cannot be established; document operator responsibility for storage ACLs and backups.
+- CON-001: propose PowerShell 7.6 LTS, supported Azure CLI, stable ARM REST 2024-05-01 baseline per endpoint. Exact CLI and Pester versions and supported OS matrix must be verified before implementation. No preview fallback by default.
+- PAT-001: separate transport, endpoint catalog, resource-specific projections and report serialization. No migration logic in M1.
+
+## 2. Implementation steps
+| Task | Description | Completed | Date |
+|---|---|---|---|
+| TASK-001 | Review stable REST contracts and create endpoint catalog with scope, parent, pagination, required fields and capability evidence. | No | |
+| TASK-002 | Implement input validation, explicit subscription authentication and GET-only transport. | No | |
+| TASK-003 | Implement paginated core collection projections and per-collection outcomes. | No | |
+| TASK-004 | Enumerate child resources and relationship references; parse policy XML securely in memory. | No | |
+| TASK-005 | Detect capabilities and record gaps, produce private schema-versioned output. | No | |
+| TASK-006 | Run independent synthetic tests; document exact commands, supported versions and coverage. | No | |
+
+GOAL-001: every catalog entry has a result, including unimplemented, unsupported or incomplete entries; M2 must refuse affected incomplete dependencies. No unsupported migration claim follows from a successful GET.
+
+### Input and transport
+Proposed CLI: 01-Inventory-APIm.ps1 -SourceResourceId <ARM-ID> -TargetResourceId <ARM-ID> -OutputDirectory <private-path>. Validate resource IDs as APIM service IDs, reject query/fragment/path ambiguity and canonical equality. Azure public cloud and same-tenant cross-subscription are initial design targets; other clouds and cross-tenant require separate validation. Obtain an ARM access token using Azure CLI for the explicit subscription; capture only in process, do not change default account or log command output. Use in-process HTTPS with authorization header; disable automatic redirects; validate pagination URL scheme, host, port, service/scope and allowed API version before attaching credentials. Treat continuation URLs as opaque after validation, detect loops, bound pages and retries, honor Retry-After with a cap for 429 and transient 5xx; distinguish 401, 403, 404 and invalid response. Never infer unsupported from HTTP status alone.
+
+### Discovery catalog (proposed coverage, not implemented)
+| Scope | Collections or metadata |
+|---|---|
+| Service | SKU, location, gateway and workspace presence, provisioning state; feature/limit assessment from documented tier matrix |
+| Identity and access | users, groups, group-user memberships, products, product-API/group links, subscriptions (owner, scope, state; no keys) |
+| API hierarchy | APIs, version sets, revisions/releases, operations, schemas, GraphQL resolvers, API/product/operation/service policies, API/product tags |
+| Shared resources | named values (ID, display name, type, reference metadata only), fragments, backends, certificate metadata, loggers, diagnostics, authorization servers, OpenID providers, credential providers/connections/access policies, external caches, service schemas |
+| Additional scopes | gateways, workspaces and workspace children when stable contracts are verified; otherwise explicit unknown/not implemented |
+| External prerequisites | references to Key Vault, identities, Entra, endpoints and other dependencies only; no external service discovery or changes by default |
+
+Do not assume list response is sufficient: validate each GET/list/detail contract; retain local ID and full ARM ID, parent and scope independently. Policy reference detection uses safe XML parsing (no DTD, no external entity resolution), without evaluating expressions. Unresolved dynamic expressions and unavailable content are explicit gaps. Preserve revision identity and current-revision status without flattening.
+
+### Output contract (proposed)
+Two private JSON files, source.json and target.json. Each envelope has schemaVersion, role, serviceIdentity, capturedAtUtc, status, capabilities, collections, resources, relationships, issues. Each collection has type, scope, state, pageCount, itemCount, completeness and safe diagnostic code. States: COMPLETE (zero items means verified empty), PARTIAL, DENIED, NOT_FOUND, UNSUPPORTED (positive evidence required), UNKNOWN, NOT_IMPLEMENTED, ERROR. Resources have type, localId, armId, parentId, scope, allowlisted metadata and field availability; relationships have from, to/reference, kind, required (true/false/unknown), resolution and provenance category. Capabilities distinguish documented, observed and unknown; record source/version and never infer write support from reads. A failed detail/page or ambiguous relationship prevents claiming complete inventory. No raw response/error body or URL in console; private metadata is not safe for Git. Serialize to private temporary files then publish atomically per file; identify pair/run consistency and partial failures. Exit 0 only for complete mandatory inventory; nonzero for invalid input, incomplete inventory or output failure. Numeric exit-code mapping to be finalized.
+
+## 3. Alternatives
+- ALT-001: az rest is convenient but in-process HTTP offers tighter control of redirects, error bodies, token handling and GET allowlisting. Use Azure CLI only for authentication/context.
+- ALT-002: full raw ARM exports are rejected because GET may return sensitive properties. Use explicit per-type projections; M2/M3 must address unavailable values securely, not guess equivalence.
+- ALT-003: Az PowerShell modules or SDKs are not required for initial design; reconsider only if justified.
+
+## 4. Dependencies
+- DEP-001: supported PowerShell runtime, Azure CLI and authenticated read permissions to both instances; no automatic role assignment.
+- DEP-002: Pester stable supported version to pin after verification; mocks only for public testing.
+- DEP-003: endpoint-by-endpoint REST and capability matrix review; no claim of comprehensive discovery until validated.
+
+## 5. Files
+- FILE-001: src/01-Inventory-APIm.ps1 — proposed entry point.
+- FILE-002: src/ — minimal transport, catalog and projection modules to be finalized before coding.
+- FILE-003: tests/ — independent synthetic fixtures and tests.
+- FILE-004: docs/specifications/ — versioned inventory and endpoint catalog specification before implementation.
+
+## 6. Testing (all NOT RUN)
+- TEST-001: same normalized ID, malformed ID, wrong provider, different subscriptions and unknown tenant.
+- TEST-002: empty collection, multiple pages, loop, invalid continuation host/scope, redirect, 429 retry and retry exhaustion; ensure transport never sends non-GET.
+- TEST-003: 401/403/404, malformed JSON, failed detail, partial page; never report empty or complete incorrectly.
+- TEST-004: synthetic key/password/token canaries in nested GET bodies, named values, policies and errors; verify absence from serialized output and diagnostic streams.
+- TEST-005: private destination guard including relative paths, symlink/junction, output failure and interrupted run.
+- TEST-006: revision identities, workspace scoping, owner mapping, tag/group/product links, dynamic XML references and unsafe XML. Include synthetic regression hypotheses from the reference study.
+- TEST-007: mock both instance inventories with different tiers and unknown capabilities; assert no live connection in tests.
+
+## 7. Risks and assumptions
+- RISK-001: tier and regional feature drift; pin contract versions and keep unknown capability blocking.
+- RISK-002: concurrent changes during inventory; snapshots are not transactional. M2/M3 must revalidate drift.
+- RISK-003: payloads can contain arbitrary sensitive data even in metadata fields; deny by default, do not promise automatic secret detection. Keep all operational output private.
+- RISK-004: GET access may differ by resource type; incomplete data is explicit, never interpreted as absence.
+- RISK-005: no rollback is necessary for Azure because M1 is read-only; local partial output must be identified and never consumed as complete.
+- ASSUMPTION-001: the stable baseline covers core service resources; validate newer features separately.
+
+## 8. References and approval
+- [REST API](https://learn.microsoft.com/en-us/rest/api/apimanagement/)
+- [API list](https://learn.microsoft.com/en-us/rest/api/apimanagement/apis/list-by-service?view=rest-apimanagement-2024-05-01)
+- [Subscription list](https://learn.microsoft.com/en-us/rest/api/apimanagement/subscription/list?view=rest-apimanagement-2024-05-01)
+- [Named value list](https://learn.microsoft.com/en-us/rest/api/apimanagement/named-value/list-by-service?view=rest-apimanagement-2024-05-01)
+- [Tier features](https://learn.microsoft.com/en-us/azure/api-management/api-management-features)
+- [Gateway capabilities](https://learn.microsoft.com/en-us/azure/api-management/api-management-gateways-overview)
+- [Service limits](https://learn.microsoft.com/en-us/azure/api-management/service-limits)
+- [PowerShell lifecycle](https://learn.microsoft.com/en-us/powershell/scripting/install/powershell-support-lifecycle?view=powershell-7.6)
+- [Azure CLI account](https://learn.microsoft.com/en-us/cli/azure/account)
+- [Pester](https://pester.dev/)
+- [Independent reference research](apiops-reference-research.md)
+
+Approval pending; no implementation or live Azure access in this iteration.

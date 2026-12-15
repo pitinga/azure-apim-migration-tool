@@ -7,8 +7,8 @@ Selective, dependency-aware migration between Azure API Management instances acr
 
 | Milestone | Scope | Status |
 |---|---|---|
-| M0 | Public-safe governance, requirements and independent reference research | Governance documented; research pending |
-| M1 | Read-only inventory of both instances, capability detection and relationships | Next |
+| M0 | Public-safe governance, requirements and independent reference research | Governance documented; initial reference study recorded |
+| M1 | Read-only inventory of both instances, capability detection and relationships | Design proposed; approval pending |
 | M2 | Selection, recursive dependencies, compatibility and approved plan | Planned |
 | M3 | Controlled generic Developer Classic to Standard v2 proof of concept | Planned |
 | M4 | Selective, idempotent migration engine | Planned |
