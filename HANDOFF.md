@@ -5,6 +5,11 @@
 ## Status
 M1 implementation started. Repository initialized from a governance template. The read-only resource catalog module and synthetic tests are present; no inventory executor, migration engine, cloud integration test or release exists yet. This document contains product-level planning only; never add real deployment information or operational evidence. License, remaining dependency versions and extended API contracts remain pending. The catalog pins the stable 2024-05-01 baseline.
 
+## P0 — ZERO DELETIONS / NO EXCEPTIONS
+**RULE 1 — P0 / ZERO AZURE DELETIONS / NON-NEGOTIABLE.** NEVER DELETE, REMOVE, PURGE, REPLACE OR CAUSE THE LOSS OF ANY AZURE RESOURCE, APIM CONFIGURATION, DATA OR RELATIONSHIP IN EITHER INSTANCE, INCLUDING SERVICE-GENERATED RESOURCES AND ASSOCIATIONS. No exception, no override, no force flag, no cleanup, no destructive rollback, no cascade or indirect deletion, regardless of permissions, plan approval, retry, failure, or engine. Source is read-only; destination is strictly additive with approved, verified non-destructive creates or reuse of equivalent existing resources. When safety cannot be established and enforced before execution, BLOCK the affected operation. A migration may fail or remain incomplete; deletion is never an acceptable outcome.
+
+Canonical enforcement requirements: [SECURITY.md](SECURITY.md#p0--zero-deletion-invariant-and-engine-qualification). APIOps CLI publisher is BLOCKED for Azure writes; the engine decision remains pending. No Azure writing capability is implemented or approved.
+
 ## Objective and scope
 Build a dependency-aware, selective configuration migration tool between distinct Azure API Management instances, preserving resource IDs, relationships, effective policies and subscription keys where supported. Any source and destination SKU, including same-tier migrations, is within the design scope. Classic-to-v2 is the priority; Developer Classic to Standard v2 is the first planned **generic** compatibility scenario. Consumption, Classic (Developer, Basic, Standard, Premium), and v2 (Basic v2, Standard v2, Premium v2) must be capability-checked rather than assumed equivalent. Workspaces, additional gateway types, region-specific features and cross-tenant access require assessment. This is not an in-place SKU upgrade or infrastructure provisioning tool. Track planned, tested, unsupported and unknown compatibility independently; do not promise full support.
 
@@ -15,8 +20,8 @@ Build a dependency-aware, selective configuration migration tool between distinc
 - REQ-03: Preserve both original keys of selected subscriptions; never print or persist them.
 - REQ-04: Resolve direct and transitive dependencies and relationship semantics.
 - REQ-05: Reviewable plan and explicit approval before target writes; no silent additions.
-- REQ-06: Reuse equivalent target resources; conflicts block; no automatic overwrite.
-- REQ-07: No deletion in either instance and no destructive rollback.
+- REQ-06: Reuse equivalent target resources; conflicts block; no overwrite or replacement.
+- REQ-07 (P0 / Rule 1): ZERO direct or indirect deletion in either instance, including newly created or service-generated resources and relationships. No destructive rollback, cleanup, force or exception. Unknown effect blocks execution.
 - REQ-08: No plaintext secret persistence, secret-bearing command lines, credential logs or telemetry.
 - REQ-09: Idempotent, resumable execution; distinguish partial failures and safe retries.
 - REQ-10: Detect actual SKU, gateway and resource compatibility and quotas; fail closed on unknown mandatory capability.
@@ -63,7 +68,7 @@ Build a typed directed graph from resource relationships, policy XML, fragments,
 
 Detect Named Value tokens such as {{ExampleValue}} by displayName and ID mapping; fragment-id, backend-id, certificate-id/thumbprint, logger-id, schema-id, credential provider/connection references, managed identity, OpenID/JWKS, send-request and other external URLs. Validate effective policy inheritance per section and subscription scope; product policies do not apply uniformly to API/all-API subscriptions. Global policy changes can affect unrelated APIs and require separate approval. Inspect policies and backend payloads for hard-coded secrets; never publish their real content.
 
-Plan actions: CREATE, SKIP (verified equivalent), CONFLICT, BLOCKED, UNSUPPORTED, REVIEW (unknown/external prerequisite). Never equate a matching name with matching configuration. Existing secret equality must be verified securely or reported unknown; no secret values in plans. Plan includes schema version, selected source and target identities (local only), capabilities, mappings, dependency reasons, actions and explicit approval. Revalidate target and plan drift before writes; avoid race-induced overwrites and use supported conditional requests when available.
+Plan actions: CREATE, SKIP (verified equivalent), CONFLICT, BLOCKED, UNSUPPORTED, REVIEW (unknown/external prerequisite). Never equate a matching name with matching configuration. Existing secret equality must be verified securely or reported unknown; no secret values in plans. Plan includes schema version, selected source and target identities (local only), capabilities, mappings, dependency reasons, actions and explicit approval. Revalidate target and plan drift before writes; require verified enforceable create-only/non-destructive contracts, including concurrency. If not provable, block. No reconcile-by-removal or destructive rollback.
 
 ## Credentials and execution safety
 Retrieve selected keys via documented listSecrets action only at execution; transfer both values to supported target create contracts. Retrieve eligible APIM-stored Named Values via listValue when needed. Preserve Key Vault reference semantics and verify target identity/access separately. Never convert linked secrets into plain values automatically. Avoid secrets in CLI arguments, shell history, debug traces, files or exception text; evaluate authenticated in-process HTTPS transport. Do not regenerate source keys or overwrite built-in all-access. Verify equality privately without exposing values. Use least privilege, bounded retries, Retry-After, pagination, asynchronous-operation polling and scoped error handling. Stage security policies and access controls before exposing migrated APIs or activating subscriptions. No live cloud access from public CI.
@@ -77,7 +82,7 @@ Outputs: private inventory, plan, reports, private operational text log (migrati
 Inventory and approve plan; verify external prerequisites; create shared resources in graph order; users/groups/memberships; version sets and API definitions/operations/schemas/revisions; products and authorized associations; policies and effective access controls before exposure; subscriptions last; compare destination and perform separately authorized safe runtime checks. Do not use a blind fixed sequence if dependencies require another order. No traffic cutover or infrastructure mutation in default execution.
 
 ## Reference research — independent implementation
-Azure APIOps (https://github.com/Azure/apiops) is a public research reference only. Study documented capabilities, architecture, public issues/PRs and limitations; record pinned links, verified observations and independent test hypotheses. Do not copy, translate, port or adapt source code or tests, fork it, or add it as a dependency. Derive requirements from official Azure contracts and this project's objectives, and implement independently. Test edge cases and regressions rather than inheriting assumptions or bugs. Initial documentary research is recorded in [docs/plans/apiops-reference-research.md](docs/plans/apiops-reference-research.md); no APIOps audit, adoption or reproduced defects are claimed.
+Azure APIOps (https://github.com/Azure/apiops) is a historical public research reference. Its successor [APIOps CLI](https://github.com/Azure/apiops-cli) is an unapproved engine candidate; evaluation must first satisfy Rule 1. Study documented capabilities, architecture, public issues/PRs and limitations; record pinned links, verified observations and independent test hypotheses. Do not copy, translate, port or adapt source code or tests, fork it, or add it as a dependency. Derive requirements from official Azure contracts and this project's objectives, and implement independently. Test edge cases and regressions rather than inheriting assumptions or bugs. Initial documentary research is recorded in [docs/plans/apiops-reference-research.md](docs/plans/apiops-reference-research.md); no APIOps audit, adoption or reproduced defects are claimed.
 
 ## Roadmap and acceptance
 M1 read-only inventory: detect both tiers/capabilities, enumerate metadata/hierarchy/relationships, handle pagination, permission errors and unsupported resources.
@@ -88,7 +93,7 @@ M5 validation and release readiness: public synthetic tests, independent securit
 M6 proposed broader compatibility: same-tier, reverse direction, Consumption and further v2 combinations.
 
 ## Pending decisions and next step
-License; remaining runtime/dependency compatibility and extended REST contracts; exact inventory schema and selection UX; workspace/cross-tenant coverage; nonportable credentials and historical revisions; safe staging/conflict resolution; integration test approach. M1-5 catalog implementation was authorized. Next: M1-6 shared configuration; M1-5 local catalog verification is complete. See the numbered [M1 implementation plan](docs/plans/feature-inventory-v1.md) and [resource catalog contract](docs/specifications/resource-catalog-v1.md). Separate authorization is required for live Azure access. Update HANDOFF after each iteration with public-safe project status only.
+License; remaining runtime/dependency compatibility and extended REST contracts; exact inventory schema and selection UX; workspace/cross-tenant coverage; nonportable credentials and historical revisions; safe staging/conflict resolution; integration test approach. M1-5 catalog implementation was authorized. Next: M1-5.11 engine safety/feasibility assessment before M1-6 shared configuration; M1-5.1 through M1-5.10 local catalog verification is complete. Do not invoke the CLI publisher against Azure; no engine adoption or live POC approved. See the numbered [M1 implementation plan](docs/plans/feature-inventory-v1.md) and [resource catalog contract](docs/specifications/resource-catalog-v1.md). Separate authorization is required for live Azure access. Update HANDOFF after each iteration with public-safe project status only.
 
 ## Public references
 - https://learn.microsoft.com/en-us/azure/api-management/api-management-features
@@ -98,6 +103,8 @@ License; remaining runtime/dependency compatibility and extended REST contracts;
 - https://learn.microsoft.com/en-us/azure/api-management/api-management-howto-policies
 - https://learn.microsoft.com/en-us/azure/api-management/api-management-policies
 - https://github.com/Azure/apiops
+- https://github.com/Azure/apiops-cli
+- https://github.com/Azure/apiops-cli/pull/310
 
 ## Iteration checkpoint — 2026-12-15
 - Baseline commit: 10353ef79961ca386a234b320781e544e1ec946b.
@@ -138,3 +145,9 @@ License; remaining runtime/dependency compatibility and extended REST contracts;
 - Baseline original suite: 16/16 Pester and 9/9 native tests PASS. Targeted synthetic mutation review detected 11/18 changes across the original combined suites; seven undetected mutations prompted strengthened Pester assertions. Production module unchanged.
 - Final: PowerShell 7.6.9, 20/20 Pester and 9/9 native tests PASS, 0 skipped or failed. Pester command coverage 6/6 (100 percent) in the catalog data module only; PSScriptAnalyzer 1.25.0 reported 0 findings across src and tests. The strengthened Pester suite detected all 18 of 18 intentional mutations; zero survived and zero were invalid. Tests used only generic catalog data and synthetic mutations; no Azure access, permissions change, private data or public raw artifacts.
 - M1-5 local catalog verification completed; WorkspaceGatewayLink remains explicitly unverified/non-executable. Next M1-6 Configuration.psm1; no merge or release.
+
+## Iteration checkpoint — 2026-12-16 — P0 zero deletion
+- Baseline commit: 10ab9edda61441c8224e83fba9c85784e96a5b52 (feature/m1-inventory-design, draft PR #1).
+- Accepted non-negotiable product invariant: zero deletion, direct or indirect, in either APIM, including newly created and service-generated resources and relationships; no exception or destructive rollback. Strictly additive writes only, with mandatory preventive enforcement and fail-closed behavior. Rule 0 confidentiality remains absolute.
+- Reviewed public merged [APIOps CLI PR #310](https://github.com/Azure/apiops-cli/pull/310) and the 1.0.5 changelog. Documented publisher behavior for newly created products includes removing product-scoped auto-created subscriptions; the PR also describes product-group cleanup. This is documentary evidence, not a reproduced live defect. Therefore APIOps CLI publish is blocked for all Azure writes pending independently enforceable proof of safe operations. No reliance on omitting --delete-unmatched or on dry-run alone.
+- M1-5.11 engine assessment recorded as pending before M1-6; no adoption or live POC approved. P0 gates carried into governance, security, architecture, roadmap and test plan. Documentation only; no runtime/test changes, new tests NOT RUN. Prior catalog test results unchanged. No Azure access, permission changes, merge or release.

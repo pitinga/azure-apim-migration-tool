@@ -4,6 +4,9 @@
 
 Testes automatizados, fixtures inteiramente sintéticas e utilitários de teste conforme stack; se a tecnologia usa testes junto ao código, preserve esse layout. Separe unit, integration e e2e quando necessário. Nomeie conforme framework; cubra regressão, falhas e critérios de aceite. Nunca derive fixtures de inventários ou evidências reais, mesmo anonimizados. Public CI only uses synthetic data and mocks; authorized live test evidence stays private. Consulte antes de alterar comportamento e atualize testes junto ao código. Registre somente comandos e resultados sintéticos efetivos no HANDOFF/PR.
 
+## P0 — Zero-deletion acceptance gate (planned; NOT RUN)
+No Azure write mode may be enabled until independently enforced deny-by-default non-destructive operation semantics and adversarial tests satisfy [SECURITY.md](../SECURITY.md#p0--zero-deletion-invariant-and-engine-qualification). Test direct DELETE, destructive actions, implicit cleanup of newly generated subscriptions and group associations, relationship removal/collection replacement, races, retries, partial failures, engine/subprocess guard bypass, and zero loss, overwrite or unauthorized mutation of existing resources. Use synthetic request recording and state models. Verify no forbidden operation is sent, not merely that a later report finds it. On failure retain resources, block execution, no cleanup or rollback by deletion. No live Azure in public CI. The current catalog tests do not establish this runtime guarantee.
+
 ## M1-5 catalog checks
 
 Use PowerShell 7.6 LTS. Native smoke tests have no external module dependencies. Pester 6.3.0 is pinned for the unit suite and PSScriptAnalyzer 1.25.0 for static checks. See the [catalog contract](../docs/specifications/resource-catalog-v1.md) for evidence and limitations.

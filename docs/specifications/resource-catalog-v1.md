@@ -90,4 +90,4 @@ The strengthened Pester suite detected all 18 of 18 intentional mutations; zero 
 
 ## Remaining work
 
-M1-6 shared configuration is next. Complete the workspace gateway association contract (or retain explicit unknown), refine resource field projections against contracts during M1-9, implement the ARM client, diagnostics and feature assessment in subsequent steps. Unknown capabilities, incomplete data and unverified child scopes must block dependent migration actions. No claim of complete APIM inventory or release readiness.
+M1-5.11 safety/feasibility assessment is pending before M1-6 shared configuration. Catalog success does not establish the [P0 zero-deletion execution gate](../../SECURITY.md#p0--zero-deletion-invariant-and-engine-qualification). Complete the workspace gateway association contract (or retain explicit unknown), refine resource field projections against contracts during M1-9, implement the ARM client, diagnostics and feature assessment in subsequent steps. Unknown capabilities, incomplete data and unverified child scopes must block dependent migration actions. No claim of complete APIM inventory or release readiness.

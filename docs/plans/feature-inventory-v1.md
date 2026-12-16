@@ -1,6 +1,6 @@
 ---
 goal: "Design a read-only dual-instance APIM inventory"
-version: "1.3"
+version: "1.4"
 date_created: "2026-12-15"
 last_updated: "2026-12-16"
 owner: "contributor"
@@ -20,6 +20,7 @@ tags: [inventory, security, m1]
 - CON-001: target PowerShell 7.6 LTS, supported Azure CLI, and stable ARM REST 2024-05-01 baseline for documented catalog operations. Pester 6.3.0 and PSScriptAnalyzer 1.25.0 are pinned for development verification; CLI version and supported OS matrix are pending transport implementation. No preview fallback by default.
 - PAT-001: separate transport, endpoint catalog, resource-specific projections and report serialization. No migration logic in M1.
 - REQ-002: single self-extracting entry point, modular source, one canonical owner for shared values and explicit injected dependencies.
+- SEC-005 (P0): zero Azure deletion, direct or indirect, in every phase and every engine; no exception, cleanup or destructive rollback. M1 remains GET-only. Any future write path needs preventive enforcement per [SECURITY.md](../../SECURITY.md#p0--zero-deletion-invariant-and-engine-qualification); unverified operations remain blocked.
 - SEC-004: two local log streams derived from the same structured events: human-readable migration-private.log and minimized/pseudonymized migration-ai.jsonl for reviewed AI diagnostics, both outside Git. No automatic upload; strict allowlists, run-local aliases and fail-closed export. See ADR-0001 and architecture.
 
 ## 2. Implementation steps
@@ -29,7 +30,7 @@ tags: [inventory, security, m1]
 | M1-2 | Central configuration design | Accepted | 2026-12-15 |
 | M1-3 | Access prerequisites and permissions | Accepted | 2026-12-15 |
 | M1-4 | Private text and minimized AI JSONL log formats | Accepted | 2026-12-15 |
-| M1-5 | REST resource catalog, contract evidence and offline tests | Completed — local catalog tests and analyzer passed | 2026-12-16 |
+| M1-5 | REST resource catalog, contract evidence, offline tests and engine assessment | M1-5.1–M1-5.10 completed — catalog tests and analyzer passed; M1-5.11 pending | 2026-12-16 |
 | M1-6 | Implement shared Configuration.psm1 | Pending |  |
 | M1-7 | Validate inputs; explicit subscription authentication and GET-only ARM transport | Pending |  |
 | M1-8 | Typed event pipeline, private logs and minimized AI diagnostics | Pending |  |
@@ -53,8 +54,9 @@ tags: [inventory, security, m1]
 | M1-5.8 | Implement Resource-Catalog.psm1 | Implemented |
 | M1-5.9 | Create and execute unit tests | 9/9 native tests; 20/20 Pester tests; 0 analyzer findings; 18/18 targeted mutations detected |
 | M1-5.10 | Document coverage and limitations | Updated; unverified workspace gateway link explicit |
+| M1-5.11 | Evaluate APIOps CLI feasibility against P0 zero-deletion invariant | Pending; publish blocked for any Azure write; no adoption or live POC approved |
 
-See the [versioned catalog contract](../specifications/resource-catalog-v1.md). M1-5 local catalog verification is complete; documented and unverified scopes remain distinct. M1-6 through M1-14 are separate implementation stages.
+See the [versioned catalog contract](../specifications/resource-catalog-v1.md). M1-5.1 through M1-5.10 local catalog verification is complete; documented and unverified scopes remain distinct. M1-5.11 is a separate pending feasibility assessment before M1-6. Review candidate license, pinned version, full operation/side-effect coverage, credential and network boundary, synthetic guard tests and coverage gaps; reject any unmediated destructive path. M1-6 through M1-14 are separate implementation stages.
 
 GOAL-001: every catalog entry has a result, including unimplemented, unsupported or incomplete entries; M2 must refuse affected incomplete dependencies. No unsupported migration claim follows from a successful GET.
 
@@ -103,6 +105,7 @@ Two private JSON files, source.json and target.json. Each envelope has schemaVer
 - TEST-007: mock both instance inventories with different tiers and unknown capabilities; assert no live connection in tests.
 - TEST-008: dual logs (human-readable text and schema-validated JSONL, one object per line), synthetic sensitive canaries, opaque alias consistency, unknown fields, no raw text or mapping, fail-closed unsafe export, no transfer.
 - TEST-009: centralized defaults, explicit dependencies, isolated imports, deterministic packaging, traversal/duplicate/corrupt archive rejection and cleanup.
+- TEST-010 (P0 gate for all engine qualification): synthetic observation of all dispatched operations; zero destructive requests or effects, including product-created subscriptions/groups, implicit collection replacement and retries. Block unverified operations or potential guard bypass before Azure access. Full requirements in SECURITY.md. NOT RUN; runtime guard is not implemented.
 
 ## 7. Risks and assumptions
 - RISK-001: tier and regional feature drift; pin contract versions and keep unknown capability blocking.

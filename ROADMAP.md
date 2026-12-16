@@ -8,7 +8,7 @@ Selective, dependency-aware migration between Azure API Management instances acr
 | Milestone | Scope | Status |
 |---|---|---|
 | M0 | Public-safe governance, requirements and independent reference research | Governance documented; initial reference study recorded |
-| M1 | Read-only modular inventory, capability detection, relationships and dual local diagnostics | M1-1 to M1-5 complete (catalog local verification passed); M1-6 next; inventory execution pending |
+| M1 | Read-only modular inventory, capability detection, relationships and dual local diagnostics | M1-1 through M1-5.10 complete (catalog verification passed); M1-5.11 engine safety assessment pending before M1-6; inventory execution pending |
 | M2 | Selection, recursive dependencies, compatibility and approved plan | Planned |
 | M3 | Controlled generic Developer Classic to Standard v2 proof of concept | Planned |
 | M4 | Selective, idempotent migration engine | Planned |
@@ -20,7 +20,7 @@ Selective, dependency-aware migration between Azure API Management instances acr
 See the [M1 plan](docs/plans/feature-inventory-v1.md) for numbered M1-1 through M1-14 stages and M1-5 subtasks, status and evidence. The [catalog contract](docs/specifications/resource-catalog-v1.md) contains current endpoint coverage and limits.
 
 ## Acceptance gates
-No source mutations; no unauthorized destination changes; no automatic overwrite/delete; preserve both subscription keys and effective access where supported; block unresolved mandatory dependencies and incompatible features; synthetic tests and mocks only in public CI. Actual operational evidence remains private, not in this roadmap. Maintain an explicit compatibility matrix distinguishing verified and unverified scenarios.
+**P0 — ZERO AZURE DELETIONS / NO EXCEPTIONS.** No direct or indirect deletion in either APIM, including resources generated during migration and their relationships. No source mutations; no overwrites, rollback by removal, cleanup or unverified destination writes. A preventive, fail-closed [security gate](SECURITY.md#p0--zero-deletion-invariant-and-engine-qualification) is mandatory before enabling any engine for writing. APIOps CLI publish remains blocked for Azure writes; preserve both subscription keys and effective access where supported; block unresolved mandatory dependencies and incompatible features; synthetic tests and mocks only in public CI. Actual operational evidence remains private, not in this roadmap. Maintain an explicit compatibility matrix distinguishing verified and unverified scenarios.
 
 ## Maintenance
 Record scope, milestones and decisions without duplicating the canonical issue queue. Use docs/plans for detailed plans. No invented dates, approvals or test results. See HANDOFF.md for requirements and current checkpoint. License, exact stack versions and release procedure remain pending.
