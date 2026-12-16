@@ -8,7 +8,7 @@ Selective, dependency-aware migration between Azure API Management instances acr
 | Milestone | Scope | Status |
 |---|---|---|
 | M0 | Public-safe governance, requirements and independent reference research | Governance documented; initial reference study recorded |
-| M1 | Read-only modular inventory, capability detection, relationships and dual local diagnostics | M1-1 through M1-5.10 complete (catalog verification passed); M1-5.11 engine safety assessment pending before M1-6; inventory execution pending |
+| M1 | Read-only modular inventory, capability detection, relationships and dual local diagnostics | M1-1 through M1-5 complete. [M1-5.11](docs/plans/architecture-apiops-cli-v1.md) rejected CLI 1.0.5. Next M1-6. Inventory execution pending |
 | M2 | Selection, recursive dependencies, compatibility and approved plan | Planned |
 | M3 | Controlled generic Developer Classic to Standard v2 proof of concept | Planned |
 | M4 | Selective, idempotent migration engine | Planned |

@@ -1,6 +1,6 @@
 ---
 goal: "Design a read-only dual-instance APIM inventory"
-version: "1.4"
+version: "1.5"
 date_created: "2026-12-15"
 last_updated: "2026-12-16"
 owner: "contributor"
@@ -30,7 +30,7 @@ tags: [inventory, security, m1]
 | M1-2 | Central configuration design | Accepted | 2026-12-15 |
 | M1-3 | Access prerequisites and permissions | Accepted | 2026-12-15 |
 | M1-4 | Private text and minimized AI JSONL log formats | Accepted | 2026-12-15 |
-| M1-5 | REST resource catalog, contract evidence, offline tests and engine assessment | M1-5.1–M1-5.10 completed — catalog tests and analyzer passed; M1-5.11 pending | 2026-12-16 |
+| M1-5 | REST resource catalog, contract evidence, offline tests and engine assessment | Completed through M1-5.11. CLI 1.0.5 disqualified | 2026-12-16 |
 | M1-6 | Implement shared Configuration.psm1 | Pending |  |
 | M1-7 | Validate inputs; explicit subscription authentication and GET-only ARM transport | Pending |  |
 | M1-8 | Typed event pipeline, private logs and minimized AI diagnostics | Pending |  |
@@ -54,9 +54,9 @@ tags: [inventory, security, m1]
 | M1-5.8 | Implement Resource-Catalog.psm1 | Implemented |
 | M1-5.9 | Create and execute unit tests | 9/9 native tests; 20/20 Pester tests; 0 analyzer findings; 18/18 targeted mutations detected |
 | M1-5.10 | Document coverage and limitations | Updated; unverified workspace gateway link explicit |
-| M1-5.11 | Evaluate APIOps CLI feasibility against P0 zero-deletion invariant | Pending; publish blocked for any Azure write; no adoption or live POC approved |
+| M1-5.11 | Evaluate APIOps CLI feasibility against P0 zero-deletion invariant | [Assessment complete](architecture-apiops-cli-v1.md) — reject CLI 1.0.5 for runtime use. No live POC |
 
-See the [versioned catalog contract](../specifications/resource-catalog-v1.md). M1-5.1 through M1-5.10 local catalog verification is complete; documented and unverified scopes remain distinct. M1-5.11 is a separate pending feasibility assessment before M1-6. Review candidate license, pinned version, full operation/side-effect coverage, credential and network boundary, synthetic guard tests and coverage gaps; reject any unmediated destructive path. M1-6 through M1-14 are separate implementation stages.
+See the [versioned catalog contract](../specifications/resource-catalog-v1.md). M1-5.1 through M1-5.10 local catalog verification is complete; documented and unverified scopes remain distinct. M1-5.11 ended at static rejection. TEST-010 remains mandatory for future write candidates. Apply the issue register to M1-7 through M1-13 and later planning and execution. M1-6 through M1-14 are separate implementation stages.
 
 GOAL-001: every catalog entry has a result, including unimplemented, unsupported or incomplete entries; M2 must refuse affected incomplete dependencies. No unsupported migration claim follows from a successful GET.
 
