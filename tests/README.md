@@ -3,3 +3,12 @@
 # Tests
 
 Testes automatizados, fixtures inteiramente sintéticas e utilitários de teste conforme stack; se a tecnologia usa testes junto ao código, preserve esse layout. Separe unit, integration e e2e quando necessário. Nomeie conforme framework; cubra regressão, falhas e critérios de aceite. Nunca derive fixtures de inventários ou evidências reais, mesmo anonimizados. Public CI only uses synthetic data and mocks; authorized live test evidence stays private. Consulte antes de alterar comportamento e atualize testes junto ao código. Registre somente comandos e resultados sintéticos efetivos no HANDOFF/PR.
+
+## M1-5 catalog checks
+
+Use PowerShell 7.6 LTS. Native smoke tests have no external module dependencies. Pester 6.3.0 is pinned for the separate unit suite. See the [catalog contract](../docs/specifications/resource-catalog-v1.md) for evidence and limitations.
+
+```powershell
+pwsh -NoProfile -NonInteractive -File ./tests/Test-ResourceCatalog.ps1
+pwsh -NoProfile -NonInteractive -Command 'Import-Module Pester -RequiredVersion 6.3.0; Invoke-Pester ./tests/Resource-Catalog.Tests.ps1 -CI'
+```

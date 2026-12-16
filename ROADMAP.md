@@ -8,12 +8,16 @@ Selective, dependency-aware migration between Azure API Management instances acr
 | Milestone | Scope | Status |
 |---|---|---|
 | M0 | Public-safe governance, requirements and independent reference research | Governance documented; initial reference study recorded |
-| M1 | Read-only modular inventory, capability detection, relationships and dual local diagnostics | Modular distribution direction accepted; detailed design pending review |
+| M1 | Read-only modular inventory, capability detection, relationships and dual local diagnostics | M1-1 to M1-4 accepted; M1-5 implemented, native checks passed, Pester/lint pending |
 | M2 | Selection, recursive dependencies, compatibility and approved plan | Planned |
 | M3 | Controlled generic Developer Classic to Standard v2 proof of concept | Planned |
 | M4 | Selective, idempotent migration engine | Planned |
 | M5 | Comparative validation, security review, single-file packaging and release readiness | Planned |
 | M6 | Expanded cross-SKU and same-tier compatibility | Proposed |
+
+## M1 stages
+
+See the [M1 plan](docs/plans/feature-inventory-v1.md) for numbered M1-1 through M1-14 stages and M1-5 subtasks, status and evidence. The [catalog contract](docs/specifications/resource-catalog-v1.md) contains current endpoint coverage and limits.
 
 ## Acceptance gates
 No source mutations; no unauthorized destination changes; no automatic overwrite/delete; preserve both subscription keys and effective access where supported; block unresolved mandatory dependencies and incompatible features; synthetic tests and mocks only in public CI. Actual operational evidence remains private, not in this roadmap. Maintain an explicit compatibility matrix distinguishing verified and unverified scenarios.

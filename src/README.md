@@ -3,3 +3,5 @@
 # Source
 
 Código-fonte do produto, organizado conforme convenções da stack aprovada. Não colocar testes, artefatos compilados, segredos ou documentação de governança aqui, salvo convenção nativa justificada. Consulte AGENTS, arquitetura e especificações antes de implementar. Distribuição: Azure-APIm-Migration-Tool.ps1 autoextraível; código em modules/*.psm1, com Inventory-APIm.psm1 como primeiro módulo funcional. Configuração centralizada, contratos REST em catálogo único e dependências explícitas. Consulte [arquitetura](../docs/architecture/overview.md). Build e lint exatos ainda pendentes. Não criar código fictício apenas para preencher a estrutura.
+
+M1-5: [Resource-Catalog.psm1](modules/Resource-Catalog.psm1) contains the first pure data module. It exposes Get-ApimResourceCatalog and performs no network or filesystem activity. See the [catalog contract](../docs/specifications/resource-catalog-v1.md) for current coverage and limits.

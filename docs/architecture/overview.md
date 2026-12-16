@@ -2,7 +2,7 @@
 
 # Architecture overview — proposed implementation
 
-Product direction accepted; exact internal interfaces, module boundaries, CLI flags and packaging details below remain subject to implementation review. No runtime or tests exist.
+Product direction accepted; exact internal interfaces, module boundaries, CLI flags and packaging details below remain subject to implementation review. M1-5 introduces the pure Resource-Catalog module and offline catalog tests. The remaining runtime modules, launcher and inventory execution are pending.
 
 ## Distribution and source layout
 ```text
@@ -62,4 +62,4 @@ Assign opaque random per-run aliases in memory, consistently for the same canoni
 If anonymization fails, fail closed on the AI sink, mark export invalid and do not share it; report generic failure locally without sensitive values. If required private audit logging fails during execution, stop further target writes safely. Test log handling with independent synthetic canaries including nested secrets, arbitrary errors, Unicode, encoded identifiers, alias collisions, malformed events, unknown fields, file path escapes, output failures, and correlation consistency. Tests must assert no forbidden values in either inappropriate sink, no alias mapping persisted and no network or public publication.
 
 ## Acceptance gates
-Source module import and generated package must exhibit equivalent behavior with synthetic mocks; check deterministic packaging, integrity failures, malicious archive entries, path safety, cleanup and offline execution excluding authorized ARM calls. Test independent modules with Pester and static analysis with a pinned supported PSScriptAnalyzer version after verification. Verify no duplicated shared defaults or hidden dependencies. Exact runtime, test tool versions and CI strategy remain pending. All tests NOT RUN.
+Source module import and generated package must exhibit equivalent behavior with synthetic mocks; check deterministic packaging, integrity failures, malicious archive entries, path safety, cleanup and offline execution excluding authorized ARM calls. Test independent modules with Pester and static analysis with a pinned supported PSScriptAnalyzer version after verification. Verify no duplicated shared defaults or hidden dependencies. PowerShell 7.6 LTS and Pester 6.3.0 are selected for the catalog; remaining runtime/dependency versions and CI strategy are pending. Catalog native offline checks passed; catalog Pester execution and analyzer pending. Remaining runtime/package tests NOT RUN. See the [catalog contract](../specifications/resource-catalog-v1.md).

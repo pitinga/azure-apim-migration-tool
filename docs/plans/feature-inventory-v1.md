@@ -1,45 +1,67 @@
 ---
 goal: "Design a read-only dual-instance APIM inventory"
-version: "1.1"
+version: "1.2"
 date_created: "2026-12-15"
-last_updated: "2026-12-15"
+last_updated: "2026-12-16"
 owner: "contributor"
-status: Planned
+status: In progress
 tags: [inventory, security, m1]
 ---
 
 > **RULE 0 — PUBLIC REPOSITORY / NON-NEGOTIABLE CONFIDENTIALITY.** Only generic, public-safe content and independently generated synthetic examples may be published. Never commit, upload, quote, link to, or expose any real private environment information: names, identifiers, topology, configuration, source code, inventories, migration plans, logs, screenshots, test results or other evidence, secrets or credentials. This includes issues, PRs, comments, branches, commit messages, history, Actions logs/artifacts, releases and all files. Redacted or anonymized real evidence is not a substitute for synthetic data. Keep operational data outside the repository and public CI. If uncertain, stop before publication. This rule overrides every other project instruction and applies to every human, agent and tool.
 
-# M1 — Inventory design (proposal; approval pending)
+# M1 — Read-only inventory implementation
 
 ## 1. Requirements and constraints
 - REQ-001: inventory both explicitly selected APIM ARM resource IDs; reject identical IDs after normalization. No assumption about SKU or shared subscription.
 - SEC-001: only allowlisted HTTPS ARM GET operations, including pagination. No secret actions (including listSecrets and listValue), data-plane calls or resource mutations. No Azure access from public CI.
 - SEC-002: never write raw ARM payloads, tokens, keys, passwords, credentials, named-value contents or policy bodies to logs or inventory. Policy bodies may be examined in memory to derive references; values and hard-coded credentials must not be persisted. All derived metadata remains private.
 - SEC-003: output to an explicit local private directory outside the Git working tree, resolving links/reparse points and rejecting unverified paths. No telemetry, cloud uploads or automatic sync. Fail if a safe destination cannot be established; document operator responsibility for storage ACLs and backups.
-- CON-001: propose PowerShell 7.6 LTS, supported Azure CLI, stable ARM REST 2024-05-01 baseline per endpoint. Exact CLI and Pester versions and supported OS matrix must be verified before implementation. No preview fallback by default.
+- CON-001: target PowerShell 7.6 LTS, supported Azure CLI, and stable ARM REST 2024-05-01 baseline for documented catalog operations. Pester 6.3.0 is pinned; CLI version and supported OS matrix are pending transport implementation. No preview fallback by default.
 - PAT-001: separate transport, endpoint catalog, resource-specific projections and report serialization. No migration logic in M1.
 - REQ-002: single self-extracting entry point, modular source, one canonical owner for shared values and explicit injected dependencies.
 - SEC-004: two local log streams derived from the same structured events: human-readable migration-private.log and minimized/pseudonymized migration-ai.jsonl for reviewed AI diagnostics, both outside Git. No automatic upload; strict allowlists, run-local aliases and fail-closed export. See ADR-0001 and architecture.
 
 ## 2. Implementation steps
-| Task | Description | Completed | Date |
+| Stage | Description | Status | Date |
 |---|---|---|---|
-| TASK-001 | Review stable REST contracts and create endpoint catalog with scope, parent, pagination, required fields and capability evidence. | No | |
-| TASK-002 | Implement input validation, explicit subscription authentication and GET-only transport. | No | |
-| TASK-003 | Implement paginated core collection projections and per-collection outcomes. | No | |
-| TASK-004 | Enumerate child resources and relationship references; parse policy XML securely in memory. | No | |
-| TASK-005 | Detect capabilities and record gaps, produce private schema-versioned output. | No | |
-| TASK-006 | Run independent synthetic tests; document exact commands, supported versions and coverage. | No | |
-| TASK-007 | Implement shared configuration and modular composition with typed event sinks and strict AI projection; establish before inventory I/O. | No | |
-| TASK-008 | Build and validate single-file package with synthetic inputs, safe extraction and equivalence; final release gate M5. | No | |
+| M1-1 | Modular single-file distribution design | Accepted | 2026-12-15 |
+| M1-2 | Central configuration design | Accepted | 2026-12-15 |
+| M1-3 | Access prerequisites and permissions | Accepted | 2026-12-15 |
+| M1-4 | Private text and minimized AI JSONL log formats | Accepted | 2026-12-15 |
+| M1-5 | REST resource catalog, contract evidence and offline tests | Implemented; Pester/lint review pending | 2026-12-16 |
+| M1-6 | Implement shared Configuration.psm1 | Pending |  |
+| M1-7 | Validate inputs; explicit subscription authentication and GET-only ARM transport | Pending |  |
+| M1-8 | Typed event pipeline, private logs and minimized AI diagnostics | Pending |  |
+| M1-9 | Implement paginated inventory projections and collection outcomes | Pending |  |
+| M1-10 | Child resource enumeration, relationship discovery and safe in-memory XML parsing | Pending |  |
+| M1-11 | Detect capabilities and record gaps | Pending |  |
+| M1-12 | Generate private schema-versioned output | Pending |  |
+| M1-13 | Run synthetic tests and security review; document exact versions and coverage | Pending |  |
+| M1-14 | Build and validate single-file package with synthetic inputs and safe extraction; final release gate M5 | Pending |  |
+
+### M1-5 — REST resource catalog
+| Substage | Description | Status/evidence |
+|---|---|---|
+| M1-5.1 | Identify resource types | 76 entries |
+| M1-5.2 | Validate list/detail paths | 129 GET operations matched to documentation |
+| M1-5.3 | Review stable contract versions | 2024-05-01 pinned; previews excluded |
+| M1-5.4 | Identify hierarchy and candidate relationships | Parent and reference types recorded; actual resolution M1-10 |
+| M1-5.5 | Map pagination and response shapes | Singleton and paged contracts recorded |
+| M1-5.6 | Classify fields | Private leaf candidates, required fields and memory-only exclusions; projection validation M1-9 |
+| M1-5.7 | Map SKU feature evidence | Documented partitions; actual capability testing M1-11 |
+| M1-5.8 | Implement Resource-Catalog.psm1 | Implemented |
+| M1-5.9 | Create and execute unit tests | 9 native offline tests passed; 16 Pester cases parsed, NOT RUN; lint NOT RUN |
+| M1-5.10 | Document coverage and limitations | Updated; unverified workspace gateway link explicit |
+
+See the [versioned catalog contract](../specifications/resource-catalog-v1.md). M1-5 implementation is present and native smoke checks pass; Pester and analyzer verification remain pending. M1-6 through M1-14 are separate implementation stages.
 
 GOAL-001: every catalog entry has a result, including unimplemented, unsupported or incomplete entries; M2 must refuse affected incomplete dependencies. No unsupported migration claim follows from a successful GET.
 
 ### Input and transport
 Proposed CLI: Azure-APIm-Migration-Tool.ps1 -Mode Inventory -SourceResourceId <ARM-ID> -TargetResourceId <ARM-ID> -OutputDirectory <private-path>. Validate resource IDs as APIM service IDs, reject query/fragment/path ambiguity and canonical equality. Azure public cloud and same-tenant cross-subscription are initial design targets; other clouds and cross-tenant require separate validation. Obtain an ARM access token using Azure CLI for the explicit subscription; capture only in process, do not change default account or log command output. Use in-process HTTPS with authorization header; disable automatic redirects; validate pagination URL scheme, host, port, service/scope and allowed API version before attaching credentials. Treat continuation URLs as opaque after validation, detect loops, bound pages and retries, honor Retry-After with a cap for 429 and transient 5xx; distinguish 401, 403, 404 and invalid response. Never infer unsupported from HTTP status alone.
 
-### Discovery catalog (proposed coverage, not implemented)
+### Discovery catalog (contract implemented; inventory execution pending)
 | Scope | Collections or metadata |
 |---|---|
 | Service | SKU, location, gateway and workspace presence, provisioning state; feature/limit assessment from documented tier matrix |
@@ -61,7 +83,7 @@ Two private JSON files, source.json and target.json. Each envelope has schemaVer
 
 ## 4. Dependencies
 - DEP-001: supported PowerShell runtime, Azure CLI and pre-established full APIM read access on source and read/write access on destination for in-scope resources, including applicable authorized secret-reading actions for later migration/verification. M1 itself uses only GET on both instances. No permission creation, role assignment, repair or elevation; the operator establishes access before execution. Permanent authorization failures are reported and block affected operations without remediation.
-- DEP-002: Pester stable supported version to pin after verification; mocks only for public testing.
+- DEP-002: Pester 6.3.0 pinned for catalog tests after official gallery review; mocks/synthetic only. Pester execution remains pending.
 - DEP-003: endpoint-by-endpoint REST and capability matrix review; no claim of comprehensive discovery until validated.
 
 ## 5. Files
@@ -71,7 +93,7 @@ Two private JSON files, source.json and target.json. Each envelope has schemaVer
 - FILE-003: tests/ — independent synthetic fixtures and tests.
 - FILE-004: docs/specifications/ — versioned inventory and endpoint catalog specification before implementation.
 
-## 6. Testing (all NOT RUN)
+## 6. Testing (inventory tests NOT RUN; catalog smoke checks passed)
 - TEST-001: same normalized ID, malformed ID, wrong provider, different subscriptions and unknown tenant.
 - TEST-002: empty collection, multiple pages, loop, invalid continuation host/scope, redirect, 429 retry and retry exhaustion; ensure transport never sends non-GET.
 - TEST-003: 401/403/404, malformed JSON, failed detail, partial page; never report empty or complete incorrectly.
@@ -103,4 +125,4 @@ Two private JSON files, source.json and target.json. Each envelope has schemaVer
 - [Pester](https://pester.dev/)
 - [Independent reference research](apiops-reference-research.md)
 
-Single-file modular distribution and dual local diagnostics direction accepted; remaining design and implementation approval pending. No implementation or live Azure access in this iteration.
+Single-file modular distribution and dual local diagnostics direction accepted. M1-5 catalog implementation authorized and added. Other stages remain pending. No live Azure access in this iteration.

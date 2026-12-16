@@ -13,7 +13,7 @@ superseded_by: ""
 # ADR-0001: Single-file distribution and modular PowerShell architecture
 
 ## Status
-Accepted product direction: one self-extracting entry point, PowerShell modules, centralized configuration, decoupled implementation and parallel anonymized diagnostics for authorized AI analysis. Implementation details below are proposals until validated. No implementation or release exists.
+Accepted product direction: one self-extracting entry point, PowerShell modules, centralized configuration, decoupled implementation and parallel anonymized diagnostics for authorized AI analysis. Implementation details below are proposals until validated. M1-5 catalog implementation is present; the launcher, distribution, remaining runtime modules and release are pending.
 
 ## Context
 Simplify acquisition and execution without sacrificing maintainability, testability or confidentiality. Operational data remains private under Rule 0, including anonymized diagnostics.

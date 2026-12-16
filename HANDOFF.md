@@ -3,7 +3,7 @@
 # Handoff — Azure APIM Migration Tool
 
 ## Status
-Planning baseline. Repository initialized from a governance template. No migration engine, inventory implementation, cloud integration test or release exists yet. This document contains product-level planning only; never add real deployment information or operational evidence. License and exact runtime/API versions remain pending.
+M1 implementation started. Repository initialized from a governance template. The read-only resource catalog module and synthetic tests are present; no inventory executor, migration engine, cloud integration test or release exists yet. This document contains product-level planning only; never add real deployment information or operational evidence. License, remaining dependency versions and extended API contracts remain pending. The catalog pins the stable 2024-05-01 baseline.
 
 ## Objective and scope
 Build a dependency-aware, selective configuration migration tool between distinct Azure API Management instances, preserving resource IDs, relationships, effective policies and subscription keys where supported. Any source and destination SKU, including same-tier migrations, is within the design scope. Classic-to-v2 is the priority; Developer Classic to Standard v2 is the first planned **generic** compatibility scenario. Consumption, Classic (Developer, Basic, Standard, Premium), and v2 (Basic v2, Standard v2, Premium v2) must be capability-checked rather than assumed equivalent. Workspaces, additional gateway types, region-specific features and cross-tenant access require assessment. This is not an in-place SKU upgrade or infrastructure provisioning tool. Track planned, tested, unsupported and unknown compatibility independently; do not promise full support.
@@ -88,7 +88,7 @@ M5 validation and release readiness: public synthetic tests, independent securit
 M6 proposed broader compatibility: same-tier, reverse direction, Consumption and further v2 combinations.
 
 ## Pending decisions and next step
-License; runtime/dependency and REST version strategy; exact inventory schema and selection UX; workspace/cross-tenant coverage; nonportable credentials and historical revisions; safe staging/conflict resolution; integration test approach. No implementation or live migration is authorized by this handoff. Next: review and approve the proposed [M1 inventory design](docs/plans/feature-inventory-v1.md), finalize endpoint catalog and dependency versions, then implement and test with synthetic mocks. Separate authorization is required for live Azure access. Update HANDOFF after each iteration with public-safe project status only.
+License; remaining runtime/dependency compatibility and extended REST contracts; exact inventory schema and selection UX; workspace/cross-tenant coverage; nonportable credentials and historical revisions; safe staging/conflict resolution; integration test approach. M1-5 catalog implementation was authorized. Next: complete pending M1-5 Pester/analyzer verification, then M1-6 shared configuration. See the numbered [M1 implementation plan](docs/plans/feature-inventory-v1.md) and [resource catalog contract](docs/specifications/resource-catalog-v1.md). Separate authorization is required for live Azure access. Update HANDOFF after each iteration with public-safe project status only.
 
 ## Public references
 - https://learn.microsoft.com/en-us/azure/api-management/api-management-features
@@ -124,3 +124,10 @@ License; runtime/dependency and REST version strategy; exact inventory schema an
 - Accepted: migration-private.log for human-readable local diagnostics and migration-ai.jsonl for structured minimized/pseudonymized AI diagnostics. Both derive from one typed event pipeline; no duplicated logging logic.
 - Rule 0 unchanged. No automatic transfer or publishing of either log. Implementation and tests NOT RUN. No Azure access, merge or release.
 - Next: finalize M1 endpoint catalog and interfaces.
+
+## Iteration checkpoint — 2026-12-16 — M1-5
+- Baseline commit: e514657ced71f4e52adbe043131531e55ca61a7f (feature/m1-inventory-design, draft PR #1).
+- M1-1 through M1-4 accepted at design level; M1-5 implemented and native verification passed. Numbered M1-1 to M1-14 and M1-5.1 to M1-5.10 recorded in the M1 plan.
+- First source module: Resource-Catalog.psm1, 76 entries, 129 documented GET operations at stable REST 2024-05-01. Workspace child/gateway association assessment remains explicit, including an unverified non-executable WorkspaceGatewayLink. No inventory execution or migration compatibility claims.
+- Verification: PowerShell 7.6.9 module import and 9/9 native offline tests PASS; independent static comparison verified 129 documented operation paths, pagination, hierarchy, references, excluded fields and feature partitions. Pester 6.3.0 suite (16 cases) parser PASS; execution NOT RUN (Pester unavailable). PSScriptAnalyzer NOT RUN (unavailable). One native regression caught omitted fragment-content exclusion; corrected and rerun successfully. No cloud access or operational data.
+- M1-5 remains in verification pending Pester/lint; M1-6 centralized configuration next. No merge or release. Public content is entirely generic and independently authored; no operational artifacts.
