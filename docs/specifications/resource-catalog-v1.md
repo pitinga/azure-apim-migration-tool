@@ -6,7 +6,7 @@
 
 Implemented as a pure PowerShell data module in [Resource-Catalog.psm1](../../src/modules/Resource-Catalog.psm1). REST contracts were reviewed against Microsoft Learn on 2026-12-16. The catalog contains 76 entries, 75 documented discovery operations and 129 documented GET operations including details. One entry (WorkspaceGatewayLink) has no verified service-scoped endpoint and is explicitly non-executable. This is contract and feature evidence only; no Azure access, runtime SKU compatibility or migration support is established.
 
-The PowerShell 7.6 LTS line is the runtime target. The [Microsoft ARM versions index](https://learn.microsoft.com/en-us/azure/templates/microsoft.apimanagement/allversions) lists newer preview versions. Use the verified stable baseline 2024-05-01; no automatic preview or version fallback. PowerShell module import and nine native offline tests passed in PowerShell 7.6.9. Pester 6.3.0 is the pinned development test framework ([PowerShell Gallery](https://www.powershellgallery.com/packages/Pester/6.3.0)); the 16-case Pester suite parsed successfully but was NOT RUN because Pester was unavailable. PSScriptAnalyzer NOT RUN (unavailable).
+The PowerShell 7.6 LTS line is the runtime target. The [Microsoft ARM versions index](https://learn.microsoft.com/en-us/azure/templates/microsoft.apimanagement/allversions) lists newer preview versions. Use the verified stable baseline 2024-05-01; no automatic preview or version fallback. PowerShell module import and nine native offline tests passed in PowerShell 7.6.9. The pinned development tools are [Pester 6.3.0](https://www.powershellgallery.com/packages/Pester/6.3.0) and [PSScriptAnalyzer 1.25.0](https://www.powershellgallery.com/packages/PSScriptAnalyzer/1.25.0). The strengthened 20-case Pester suite passed with no skipped or failed tests; PSScriptAnalyzer reported no findings across src and tests. Both packages were retrieved from PowerShell Gallery and their SHA-512 digests matched the gallery metadata. They were loaded from an isolated development directory, with no runtime dependency added.
 
 ## Consumer contract
 
@@ -70,10 +70,24 @@ From the repository root with an existing PowerShell 7.6 installation:
 ```powershell
 pwsh -NoProfile -NonInteractive -File ./tests/Test-ResourceCatalog.ps1
 pwsh -NoProfile -NonInteractive -Command 'Import-Module Pester -RequiredVersion 6.3.0; Invoke-Pester ./tests/Resource-Catalog.Tests.ps1 -CI'
+pwsh -NoProfile -NonInteractive -Command 'Import-Module PSScriptAnalyzer -RequiredVersion 1.25.0; $issues = @(Invoke-ScriptAnalyzer -Path ./src -Recurse) + @(Invoke-ScriptAnalyzer -Path ./tests -Recurse); $issues; if ($issues.Count -gt 0) { exit 1 }'
 ```
 
 The native suite tests actual module import and exports, relative paths, method/version, pagination metadata, parent chains, revision identity, explicit links, workspace scope, sensitive-field exclusions, required-field disposition, documented feature partitions and independent catalog instances. No Azure account, tokens, private files or network are required. An independent local static consistency check matched every documented path and pagination flag to the reviewed Microsoft Learn operations. It is not a substitute for live compatibility testing, which remains outside this milestone. The catalog cannot perform requests, sanitize inventory values, resolve relationships or validate a migration yet.
 
+## Targeted synthetic mutation review
+
+Starting from a passing baseline at commit 42585ec8bfa16cbb1cb9f4d5ab74ce2e035a88b0, test copies of the catalog were independently mutated one invariant at a time. No production module changes were needed. The initial combined suites detected 11 of 18 intentional mutations; seven mutations survived. The Pester suite was strengthened to test workspace detail scope, assessment restrictions, complete and disjoint feature partitions, operation response shapes, documented association targets, known feature references and catalog snapshot coverage. Existing checks for sensitive-field ancestors, required fields, and acyclic hierarchy were also extended.
+
+| Mutation category | Representative intentional changes |
+|---|---|
+| Boundary and version | method post, preview version, secret action, unknown field disposition |
+| Secrets and required fields | secret exposed, secret ancestor exposed, policy fragment exclusion removed, required field undeclared |
+| Scope and hierarchy | workspace detail scope escape, unverified endpoint exposed, parent cycle, workspace assessment bypassed |
+| Contract and feature consistency | contradictory sku, wrong response shape, unknown reference type, unknown feature reference, wrong related resource type, lost catalog entry |
+
+The strengthened Pester suite detected all 18 of 18 intentional mutations; zero survived and zero were invalid. Pester command coverage is 100 percent (6 of 6 analyzed commands in the data-only production module). That metric does not demonstrate the correctness of every literal contract or Azure behavior. The targeted campaign is bounded and is not an exhaustive mutation or fuzzing campaign. Raw test outputs, dependency packages and mutant modules are not stored in the repository. This closes the M1-5 local catalog verification gate while keeping unverified Azure capabilities explicit.
+
 ## Remaining work
 
-Run the Pester suite and static analyzer when available; complete the workspace gateway association contract (or retain explicit unknown), refine resource field projections against contracts during M1-9, implement the ARM client, diagnostics and feature assessment in subsequent steps. Unknown capabilities, incomplete data and unverified child scopes must block dependent migration actions. No claim of complete APIM inventory or release readiness.
+M1-6 shared configuration is next. Complete the workspace gateway association contract (or retain explicit unknown), refine resource field projections against contracts during M1-9, implement the ARM client, diagnostics and feature assessment in subsequent steps. Unknown capabilities, incomplete data and unverified child scopes must block dependent migration actions. No claim of complete APIM inventory or release readiness.

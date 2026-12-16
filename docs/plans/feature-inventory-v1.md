@@ -1,6 +1,6 @@
 ---
 goal: "Design a read-only dual-instance APIM inventory"
-version: "1.2"
+version: "1.3"
 date_created: "2026-12-15"
 last_updated: "2026-12-16"
 owner: "contributor"
@@ -17,7 +17,7 @@ tags: [inventory, security, m1]
 - SEC-001: only allowlisted HTTPS ARM GET operations, including pagination. No secret actions (including listSecrets and listValue), data-plane calls or resource mutations. No Azure access from public CI.
 - SEC-002: never write raw ARM payloads, tokens, keys, passwords, credentials, named-value contents or policy bodies to logs or inventory. Policy bodies may be examined in memory to derive references; values and hard-coded credentials must not be persisted. All derived metadata remains private.
 - SEC-003: output to an explicit local private directory outside the Git working tree, resolving links/reparse points and rejecting unverified paths. No telemetry, cloud uploads or automatic sync. Fail if a safe destination cannot be established; document operator responsibility for storage ACLs and backups.
-- CON-001: target PowerShell 7.6 LTS, supported Azure CLI, and stable ARM REST 2024-05-01 baseline for documented catalog operations. Pester 6.3.0 is pinned; CLI version and supported OS matrix are pending transport implementation. No preview fallback by default.
+- CON-001: target PowerShell 7.6 LTS, supported Azure CLI, and stable ARM REST 2024-05-01 baseline for documented catalog operations. Pester 6.3.0 and PSScriptAnalyzer 1.25.0 are pinned for development verification; CLI version and supported OS matrix are pending transport implementation. No preview fallback by default.
 - PAT-001: separate transport, endpoint catalog, resource-specific projections and report serialization. No migration logic in M1.
 - REQ-002: single self-extracting entry point, modular source, one canonical owner for shared values and explicit injected dependencies.
 - SEC-004: two local log streams derived from the same structured events: human-readable migration-private.log and minimized/pseudonymized migration-ai.jsonl for reviewed AI diagnostics, both outside Git. No automatic upload; strict allowlists, run-local aliases and fail-closed export. See ADR-0001 and architecture.
@@ -29,7 +29,7 @@ tags: [inventory, security, m1]
 | M1-2 | Central configuration design | Accepted | 2026-12-15 |
 | M1-3 | Access prerequisites and permissions | Accepted | 2026-12-15 |
 | M1-4 | Private text and minimized AI JSONL log formats | Accepted | 2026-12-15 |
-| M1-5 | REST resource catalog, contract evidence and offline tests | Implemented; Pester/lint review pending | 2026-12-16 |
+| M1-5 | REST resource catalog, contract evidence and offline tests | Completed — local catalog tests and analyzer passed | 2026-12-16 |
 | M1-6 | Implement shared Configuration.psm1 | Pending |  |
 | M1-7 | Validate inputs; explicit subscription authentication and GET-only ARM transport | Pending |  |
 | M1-8 | Typed event pipeline, private logs and minimized AI diagnostics | Pending |  |
@@ -51,10 +51,10 @@ tags: [inventory, security, m1]
 | M1-5.6 | Classify fields | Private leaf candidates, required fields and memory-only exclusions; projection validation M1-9 |
 | M1-5.7 | Map SKU feature evidence | Documented partitions; actual capability testing M1-11 |
 | M1-5.8 | Implement Resource-Catalog.psm1 | Implemented |
-| M1-5.9 | Create and execute unit tests | 9 native offline tests passed; 16 Pester cases parsed, NOT RUN; lint NOT RUN |
+| M1-5.9 | Create and execute unit tests | 9/9 native tests; 20/20 Pester tests; 0 analyzer findings; 18/18 targeted mutations detected |
 | M1-5.10 | Document coverage and limitations | Updated; unverified workspace gateway link explicit |
 
-See the [versioned catalog contract](../specifications/resource-catalog-v1.md). M1-5 implementation is present and native smoke checks pass; Pester and analyzer verification remain pending. M1-6 through M1-14 are separate implementation stages.
+See the [versioned catalog contract](../specifications/resource-catalog-v1.md). M1-5 local catalog verification is complete; documented and unverified scopes remain distinct. M1-6 through M1-14 are separate implementation stages.
 
 GOAL-001: every catalog entry has a result, including unimplemented, unsupported or incomplete entries; M2 must refuse affected incomplete dependencies. No unsupported migration claim follows from a successful GET.
 
@@ -83,7 +83,7 @@ Two private JSON files, source.json and target.json. Each envelope has schemaVer
 
 ## 4. Dependencies
 - DEP-001: supported PowerShell runtime, Azure CLI and pre-established full APIM read access on source and read/write access on destination for in-scope resources, including applicable authorized secret-reading actions for later migration/verification. M1 itself uses only GET on both instances. No permission creation, role assignment, repair or elevation; the operator establishes access before execution. Permanent authorization failures are reported and block affected operations without remediation.
-- DEP-002: Pester 6.3.0 pinned for catalog tests after official gallery review; mocks/synthetic only. Pester execution remains pending.
+- DEP-002: Pester 6.3.0 and PSScriptAnalyzer 1.25.0 pinned for catalog verification; execution passed with synthetic data only.
 - DEP-003: endpoint-by-endpoint REST and capability matrix review; no claim of comprehensive discovery until validated.
 
 ## 5. Files
@@ -93,7 +93,7 @@ Two private JSON files, source.json and target.json. Each envelope has schemaVer
 - FILE-003: tests/ — independent synthetic fixtures and tests.
 - FILE-004: docs/specifications/ — versioned inventory and endpoint catalog specification before implementation.
 
-## 6. Testing (inventory tests NOT RUN; catalog smoke checks passed)
+## 6. Testing (inventory tests NOT RUN; catalog verification passed)
 - TEST-001: same normalized ID, malformed ID, wrong provider, different subscriptions and unknown tenant.
 - TEST-002: empty collection, multiple pages, loop, invalid continuation host/scope, redirect, 429 retry and retry exhaustion; ensure transport never sends non-GET.
 - TEST-003: 401/403/404, malformed JSON, failed detail, partial page; never report empty or complete incorrectly.

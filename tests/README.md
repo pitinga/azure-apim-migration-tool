@@ -6,9 +6,10 @@ Testes automatizados, fixtures inteiramente sintéticas e utilitários de teste 
 
 ## M1-5 catalog checks
 
-Use PowerShell 7.6 LTS. Native smoke tests have no external module dependencies. Pester 6.3.0 is pinned for the separate unit suite. See the [catalog contract](../docs/specifications/resource-catalog-v1.md) for evidence and limitations.
+Use PowerShell 7.6 LTS. Native smoke tests have no external module dependencies. Pester 6.3.0 is pinned for the unit suite and PSScriptAnalyzer 1.25.0 for static checks. See the [catalog contract](../docs/specifications/resource-catalog-v1.md) for evidence and limitations.
 
 ```powershell
 pwsh -NoProfile -NonInteractive -File ./tests/Test-ResourceCatalog.ps1
 pwsh -NoProfile -NonInteractive -Command 'Import-Module Pester -RequiredVersion 6.3.0; Invoke-Pester ./tests/Resource-Catalog.Tests.ps1 -CI'
+pwsh -NoProfile -NonInteractive -Command 'Import-Module PSScriptAnalyzer -RequiredVersion 1.25.0; $issues = @(Invoke-ScriptAnalyzer -Path ./src -Recurse) + @(Invoke-ScriptAnalyzer -Path ./tests -Recurse); $issues; if ($issues.Count -gt 0) { exit 1 }'
 ```
