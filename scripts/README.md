@@ -3,3 +3,16 @@
 # Scripts
 
 Scripts auxiliares de build, manutenção, desenvolvimento e automação. Use nomes descritivos, parâmetros explícitos, validação, tratamento de erros e comportamento seguro; documente pré-requisitos e efeitos. Não guardar segredos, binários ou scripts externos não revisados. Operações destrutivas, produção e publicação exigem autorização. Prefira idempotência e dry-run quando pertinente. Consulte antes de executar e atualize documentação e testes ao alterar scripts.
+
+## M1-14 — Build local
+
+Use PowerShell 7.6 e Git em um checkout confiável. Revise o índice antes de gerar o pacote. O build lê os blobs do índice de Git para o launcher e 17 módulos permitidos, incluindo alterações já adicionadas ao índice. Alterações fora do índice ficam de fora. Não inclua dados operacionais. Aponte $OutputDirectory para uma pasta local existente e confiável, fora do Git e sem arquivo de mesmo nome.
+
+```powershell
+pwsh -NoProfile -NonInteractive -File ./scripts/Build-Distribution.ps1 -OutputDirectory $OutputDirectory
+if ($LASTEXITCODE -ne 0) { throw 'Build failed.' }
+pwsh -NoProfile -NonInteractive -File (Join-Path $OutputDirectory 'Azure-APIm-Migration-Tool.ps1') -Mode VerifyPackage
+if ($LASTEXITCODE -ne 0) { throw 'Verification failed.' }
+```
+
+O arquivo gerado é independente do checkout. A saída do build inclui SHA-256. Em caso de interrupção, descarte a saída incompleta e use outra pasta vazia. A verificação local não comprova a origem de um script alterado. A assinatura e a publicação de release continuam pendentes. Veja [testes](../tests/README.md) e [arquitetura](../docs/architecture/overview.md).

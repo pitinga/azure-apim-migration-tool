@@ -1,0 +1,130 @@
+#Requires -Version 7.6
+<#
+.SYNOPSIS
+    Verifies the standalone package or runs a GET-only APIM inventory.
+#>
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)][ValidateSet('Inventory','VerifyPackage','AnalyzeSelection','CreatePlan','VerifyApproval')][string] $Mode,
+    [string] $SourceResourceId,
+    [string] $TargetResourceId,
+    [string] $OutputDirectory,
+    [string] $InventoryDirectory
+)
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+$manifest = [ordered]@{
+# MODULE_MANIFEST
+}
+$digest = '__DIGEST__'
+$payload = '__ARCHIVE__'
+
+# STORAGE_BOOTSTRAP
+
+function Assert-PackageDirectory {
+    param([IO.DirectoryInfo] $Folder)
+    $Folder.Refresh()
+    Assert-ApimPrivateAccess $Folder
+}
+
+function Expand-VerifiedPackage {
+    param($Folder,$Created)
+    if ($payload.Length -gt 24MB) { throw 'Invalid package.' }
+    $bytes = [Convert]::FromBase64String($payload)
+    if ([Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData($bytes)) -cne $digest) { throw 'Archive mismatch.' }
+    $inputStream = [IO.MemoryStream]::new($bytes,$false)
+    try {
+        $zip = [IO.Compression.ZipArchive]::new($inputStream,'Read')
+        try {
+            if ($zip.Entries.Count -ne $manifest.Count) { throw 'Unexpected entry count.' }
+            $index = 0
+            foreach ($name in $manifest.Keys) {
+                $entry = $zip.Entries[$index++]
+                if ($name -cnotmatch '\A[A-Za-z-]+\.psm1\z' -or
+                    -not [string]::Equals($entry.FullName,$name,[StringComparison]::Ordinal) -or
+                    $entry.ExternalAttributes -ne 0 -or $entry.Length -lt 1 -or $entry.Length -gt 1MB) {
+                    throw 'Invalid module entry.'
+                }
+                $content = [byte[]]::new($entry.Length)
+                $reader = $entry.Open()
+                try {
+                    $reader.ReadExactly($content,0,$content.Length)
+                    if ($reader.ReadByte() -ne -1) { throw 'Unexpected bytes.' }
+                } finally { $reader.Dispose() }
+                $hash = [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData($content))
+                if ($hash -cne $manifest[$name]) { throw 'Module mismatch.' }
+                $path = [IO.Path]::Combine($Folder.FullName,$name)
+                $file = [IO.File]::Open($path,'CreateNew','Write','None')
+                try {
+                    $Created.Add($path)
+                    $file.Write($content)
+                } finally { $file.Dispose() }
+            }
+        } finally { $zip.Dispose() }
+    } finally { $inputStream.Dispose() }
+    Assert-PackageDirectory $Folder
+    foreach ($path in $Created) {
+        $item = [IO.FileInfo]::new($path)
+        if ($item.LinkTarget -or (Get-FileHash -LiteralPath $path).Hash -ne $manifest[$item.Name]) { throw 'Changed module.' }
+    }
+}
+
+$created = [Collections.Generic.List[string]]::new()
+$folder = $null
+$failure = 'PACKAGE_FAILED'
+$incomplete = $false
+try {
+    if (-not $manifest.Count) { throw 'Build required.' }
+    if ($IsWindows) { Assert-PackageDirectory ([IO.DirectoryInfo]::new([IO.Path]::GetTempPath())) }
+    $folder = [IO.Directory]::CreateTempSubdirectory('apim-modules-')
+    Assert-PackageDirectory $folder
+    Expand-VerifiedPackage -Folder $folder -Created $created
+    $module = Import-Module -Name ([IO.Path]::Combine($folder.FullName,'Inventory-APIm.psm1')) -Scope Local -PassThru -Force
+    $command = $module.ExportedCommands['Invoke-ApimInventory']
+    if (-not $command) { throw 'Missing entry point.' }
+    $planner = Import-Module -Name ([IO.Path]::Combine($folder.FullName,'Plan-Migration-APIm.psm1')) -Scope Local -PassThru -Force
+    $review = $planner.ExportedCommands['Get-ApimSelectionReview']
+    if (-not $review) { throw 'Missing review entry point.' }
+    if ($Mode -eq 'AnalyzeSelection') {
+        $failure = 'REVIEW_FAILED'
+        $data = $null
+        $status = & $review -Directory $InventoryDirectory -Data ([ref]$data)
+        $incomplete = $true
+    } elseif ($Mode -in 'CreatePlan','VerifyApproval') {
+        $failure = 'REVIEW_FAILED'
+        $approval = Import-Module -Name ([IO.Path]::Combine($folder.FullName,'Plan-Approval.psm1')) -Scope Local -PassThru -Force
+        if ($Mode -eq 'CreatePlan') {
+            $status = & $approval.ExportedCommands['Export-ApimReviewPlan'] -Directory $InventoryDirectory
+        } else {
+            $status = & $approval.ExportedCommands['Test-ApimReviewApproval'] -Directory $InventoryDirectory
+        }
+        $incomplete = $true
+    } elseif ($Mode -eq 'VerifyPackage') {
+        $status = 'PACKAGE_VERIFIED'
+    } else {
+        $failure = 'INVENTORY_FAILED'
+        foreach ($value in $SourceResourceId,$TargetResourceId,$OutputDirectory) {
+            if ([string]::IsNullOrWhiteSpace($value)) { throw 'Missing input.' }
+        }
+        $null = Get-Command az -CommandType Application -ErrorAction Stop
+        $configuration = Import-Module -Name ([IO.Path]::Combine($folder.FullName,'Configuration.psm1')) -Scope Local -PassThru
+        $settings = & $configuration.ExportedCommands['Get-ApimConfiguration']
+        $data = $null
+        $status = & $command -SourceResourceId $SourceResourceId -TargetResourceId $TargetResourceId -Directory $OutputDirectory -Data ([ref]$data)
+        $incomplete = $status -cne $settings.CollectionStates.Complete
+    }
+    if ($Mode -in 'AnalyzeSelection','CreatePlan','VerifyApproval') {
+        $status = ConvertTo-Json -InputObject $status -Depth 8 -Compress -WarningAction Stop -ErrorAction Stop
+    }
+} catch { throw $failure }
+finally {
+    if ($null -ne $folder) {
+        try {
+            Assert-PackageDirectory $folder
+            foreach ($path in $created) { [IO.File]::Delete($path) }
+            $folder.Delete($false)
+        } catch { throw 'PACKAGE_CLEANUP_FAILED' }
+    }
+}
+$status
+if ($incomplete) { exit 2 }

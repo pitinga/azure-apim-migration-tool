@@ -3,3 +3,6 @@
 # Architecture
 
 Finalidade: descrever arquitetura vigente, limites, componentes, interfaces, fluxos e restrições do produto genérico. Crie documentos como overview.md e diagrams.md quando a complexidade justificar. Inclua referências a código e ADRs, data e distinção entre arquitetura atual e proposta. Não guarde decisões isoladas (adr), planos de execução (plans), segredos ou topologia privada em projeto público. Consulte antes de alterar interfaces ou componentes e atualize após mudança validada.
+
+- [Overview — modular distribution and diagnostic streams](overview.md)
+- [ADR-0001](../adr/adr-0001-single-file-modular-distribution.md)

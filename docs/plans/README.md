@@ -3,3 +3,6 @@
 # Implementation plans
 
 Detalhe implementações complexas e autorizadas: requisitos, fases atômicas, dependências, arquivos, testes, riscos, rollback e critérios mensuráveis. Use TEMPLATE.md e nome purpose-component-version.md (feature, upgrade, refactor, data, infrastructure, process, architecture ou design). IDs únicos por declaração; referências podem repetir. Atualize com evidências sintéticas e preserve histórico. Não duplique fila oficial, autorize paralelismo ou declare aprovação. Consulte antes da execução e revise ao final. Operational migration plans are not project implementation plans and must remain outside Git.
+
+- [M1-13 offline security review](inventory-security-review-v1.md) — synthetic findings, command coverage, acceptance evidence and open gates.
+- [M2 offline planning](feature-selection-v1.md) — selection format, stages and limitations.

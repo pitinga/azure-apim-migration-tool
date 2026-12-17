@@ -3,7 +3,12 @@
 # Handoff — Azure APIM Migration Tool
 
 ## Status
-Planning baseline. Repository initialized from a governance template. No migration engine, inventory implementation, cloud integration test or release exists yet. This document contains product-level planning only; never add real deployment information or operational evidence. License and exact runtime/API versions remain pending.
+M1 completed offline. M2-1 through M2-7 completed offline; M2-8 Copilot review gate pending. Repository initialized from a governance template. The read-only catalog, shared configuration, GET-only transport, dual logging modules, service inventory, relationship discovery, offline capability assessment, private inventory output and synthetic tests are present. No migration engine, cloud integration test or release exists yet. This document contains product-level planning only; never add real deployment information or operational evidence. License, remaining dependency versions and extended API contracts remain pending. The catalog pins the stable 2024-05-01 baseline.
+
+## P0 — ZERO DELETIONS / NO EXCEPTIONS
+**RULE 1 — P0 / ZERO AZURE DELETIONS / NON-NEGOTIABLE.** NEVER DELETE, REMOVE, PURGE, REPLACE OR CAUSE THE LOSS OF ANY AZURE RESOURCE, APIM CONFIGURATION, DATA OR RELATIONSHIP IN EITHER INSTANCE, INCLUDING SERVICE-GENERATED RESOURCES AND ASSOCIATIONS. No exception, no override, no force flag, no cleanup, no destructive rollback, no cascade or indirect deletion, regardless of permissions, plan approval, retry, failure, or engine. Source is read-only; destination is strictly additive with approved, verified non-destructive creates or reuse of equivalent existing resources. When safety cannot be established and enforced before execution, BLOCK the affected operation. A migration may fail or remain incomplete; deletion is never an acceptable outcome.
+
+Canonical enforcement requirements: [SECURITY.md](SECURITY.md#p0--zero-deletion-invariant-and-engine-qualification). APIOps CLI publisher is BLOCKED for Azure writes; the [M1-5.11](docs/plans/architecture-apiops-cli-v1.md) assessment rejected version 1.0.5 for both migration and M1 inventory. No Azure writing capability is implemented or approved.
 
 ## Objective and scope
 Build a dependency-aware, selective configuration migration tool between distinct Azure API Management instances, preserving resource IDs, relationships, effective policies and subscription keys where supported. Any source and destination SKU, including same-tier migrations, is within the design scope. Classic-to-v2 is the priority; Developer Classic to Standard v2 is the first planned **generic** compatibility scenario. Consumption, Classic (Developer, Basic, Standard, Premium), and v2 (Basic v2, Standard v2, Premium v2) must be capability-checked rather than assumed equivalent. Workspaces, additional gateway types, region-specific features and cross-tenant access require assessment. This is not an in-place SKU upgrade or infrastructure provisioning tool. Track planned, tested, unsupported and unknown compatibility independently; do not promise full support.
@@ -15,8 +20,8 @@ Build a dependency-aware, selective configuration migration tool between distinc
 - REQ-03: Preserve both original keys of selected subscriptions; never print or persist them.
 - REQ-04: Resolve direct and transitive dependencies and relationship semantics.
 - REQ-05: Reviewable plan and explicit approval before target writes; no silent additions.
-- REQ-06: Reuse equivalent target resources; conflicts block; no automatic overwrite.
-- REQ-07: No deletion in either instance and no destructive rollback.
+- REQ-06: Reuse equivalent target resources; conflicts block; no overwrite or replacement.
+- REQ-07 (P0 / Rule 1): ZERO direct or indirect deletion in either instance, including newly created or service-generated resources and relationships. No destructive rollback, cleanup, force or exception. Unknown effect blocks execution.
 - REQ-08: No plaintext secret persistence, secret-bearing command lines, credential logs or telemetry.
 - REQ-09: Idempotent, resumable execution; distinguish partial failures and safe retries.
 - REQ-10: Detect actual SKU, gateway and resource compatibility and quotas; fail closed on unknown mandatory capability.
@@ -27,6 +32,9 @@ Build a dependency-aware, selective configuration migration tool between distinc
 - REQ-15: Verify configuration, relationships and credentials without disclosing them; distinguish runtime checks from static comparison.
 - REQ-16: Block affected migration when mandatory dependencies are missing, unsupported, unapproved or unresolved.
 - REQ-17: Explicit source/target selection across subscriptions where authorized; reject source=target. Cross-tenant support is not yet verified.
+- REQ-18: Single self-extracting PowerShell entry point with separately maintained .psm1 modules; shared constants and parameters have one canonical owner.
+- REQ-20: Execution identity must already have complete source APIM read access and destination APIM read/write access for scoped resources, including applicable authorized secret-reading actions. Permission provisioning, repair and elevation are out of scope; authorization failures block affected operations.
+- REQ-19: Generate parallel private and minimized/pseudonymized AI diagnostic logs locally; fail closed on unsafe export. Rule 0 applies to both; no automatic transfer.
 
 ## Inventory scope (discovery catalog, not an implementation claim)
 Inventory both instances, handle ARM pagination, distinguish unsupported, absent, unknown and permission-denied results. Never treat an error as an empty collection.
@@ -60,24 +68,21 @@ Build a typed directed graph from resource relationships, policy XML, fragments,
 
 Detect Named Value tokens such as {{ExampleValue}} by displayName and ID mapping; fragment-id, backend-id, certificate-id/thumbprint, logger-id, schema-id, credential provider/connection references, managed identity, OpenID/JWKS, send-request and other external URLs. Validate effective policy inheritance per section and subscription scope; product policies do not apply uniformly to API/all-API subscriptions. Global policy changes can affect unrelated APIs and require separate approval. Inspect policies and backend payloads for hard-coded secrets; never publish their real content.
 
-Plan actions: CREATE, SKIP (verified equivalent), CONFLICT, BLOCKED, UNSUPPORTED, REVIEW (unknown/external prerequisite). Never equate a matching name with matching configuration. Existing secret equality must be verified securely or reported unknown; no secret values in plans. Plan includes schema version, selected source and target identities (local only), capabilities, mappings, dependency reasons, actions and explicit approval. Revalidate target and plan drift before writes; avoid race-induced overwrites and use supported conditional requests when available.
+Plan actions: CREATE, SKIP (verified equivalent), CONFLICT, BLOCKED, UNSUPPORTED, REVIEW (unknown/external prerequisite). Never equate a matching name with matching configuration. Existing secret equality must be verified securely or reported unknown; no secret values in plans. Plan includes schema version, selected source and target identities (local only), capabilities, mappings, dependency reasons, actions and explicit approval. Revalidate target and plan drift before writes; require verified enforceable create-only/non-destructive contracts, including concurrency. If not provable, block. No reconcile-by-removal or destructive rollback.
 
 ## Credentials and execution safety
 Retrieve selected keys via documented listSecrets action only at execution; transfer both values to supported target create contracts. Retrieve eligible APIM-stored Named Values via listValue when needed. Preserve Key Vault reference semantics and verify target identity/access separately. Never convert linked secrets into plain values automatically. Avoid secrets in CLI arguments, shell history, debug traces, files or exception text; evaluate authenticated in-process HTTPS transport. Do not regenerate source keys or overwrite built-in all-access. Verify equality privately without exposing values. Use least privilege, bounded retries, Retry-After, pagination, asynchronous-operation polling and scoped error handling. Stage security policies and access controls before exposing migrated APIs or activating subscriptions. No live cloud access from public CI.
 
-## Proposed KISS implementation
-Initial design: PowerShell 7, Azure CLI authentication/context and ARM REST API. Use the latest supported LTS or equivalent stable runtime, declare tested minimum, pin supported stable REST API versions per resource if necessary. Validate before claiming support. Three scripts (names tentative):
-1. 01-Inventory-APIm.ps1 — READ ONLY metadata and relationships; no secret retrieval by default.
-2. 02-Plan-Migration-APIm.ps1 — READ ONLY selection, dependencies, compatibility and conflicts.
-3. 03-Execute-Migration-APIm.ps1 — approved target-only creation, private credential transfer and validation.
+## KISS implementation — accepted direction
+One self-extracting `Azure-APIm-Migration-Tool.ps1` distribution; source implementation in independently testable .psm1 modules. Inventory-APIm.psm1 (M1), Plan-Migration-APIm.psm1 (M2), Execute-Migration-APIm.psm1 (M3/M4), and validation as a distinct responsibility. Central Configuration.psm1 owns shared defaults and constants; Resource-Catalog.psm1 owns endpoint-specific contracts. Explicit dependency injection, Clean Code, DRY, SRP, appropriate SOLID and no mutable global state. Proposed package format and module details: [ADR-0001](docs/adr/adr-0001-single-file-modular-distribution.md) and [architecture](docs/architecture/overview.md).
 
-Outputs: source/target inventory, migration plan, dependency report and migration report, stored outside the repository by default. These operational files are private even without secrets. Only independently authored synthetic examples may be committed. Keep code in src, auxiliary scripts in scripts and synthetic/mocked tests in tests. Exact layout and plan schema still require validation.
+Outputs: private inventory, plan, reports, private operational text log (migration-private.log) and separately minimized/pseudonymized AI diagnostic JSONL (migration-ai.jsonl), all outside Git. No secret logging, automatic transmission or public CI data; even anonymized operational logs remain forbidden on GitHub. Manual AI sharing only after validation, review and applicable authorization. Development plugins: [.agents/skills/README.md](.agents/skills/README.md).
 
 ## Execution ordering
 Inventory and approve plan; verify external prerequisites; create shared resources in graph order; users/groups/memberships; version sets and API definitions/operations/schemas/revisions; products and authorized associations; policies and effective access controls before exposure; subscriptions last; compare destination and perform separately authorized safe runtime checks. Do not use a blind fixed sequence if dependencies require another order. No traffic cutover or infrastructure mutation in default execution.
 
 ## Reference research — independent implementation
-Azure APIOps (https://github.com/Azure/apiops) is a public research reference only. Study documented capabilities, architecture, public issues/PRs and limitations; record pinned links, verified observations and independent test hypotheses. Do not copy, translate, port or adapt source code or tests, fork it, or add it as a dependency. Derive requirements from official Azure contracts and this project's objectives, and implement independently. Test edge cases and regressions rather than inheriting assumptions or bugs. Reference research is pending; no APIOps audit or adoption is claimed.
+Azure APIOps (https://github.com/Azure/apiops) is a historical public research reference. Its successor [APIOps CLI](https://github.com/Azure/apiops-cli) 1.0.5 failed Rule 1 qualification. Study documented capabilities, architecture, public issues/PRs and limitations; record pinned links, verified observations and independent test hypotheses. Do not copy, translate, port or adapt source code or tests, fork it, or add it as a dependency. Derive requirements from official Azure contracts and this project's objectives, and implement independently. Test edge cases and regressions rather than inheriting assumptions or bugs. Initial documentary research is recorded in [docs/plans/apiops-reference-research.md](docs/plans/apiops-reference-research.md); no APIOps audit, adoption or reproduced defects are claimed.
 
 ## Roadmap and acceptance
 M1 read-only inventory: detect both tiers/capabilities, enumerate metadata/hierarchy/relationships, handle pagination, permission errors and unsupported resources.
@@ -88,7 +93,7 @@ M5 validation and release readiness: public synthetic tests, independent securit
 M6 proposed broader compatibility: same-tier, reverse direction, Consumption and further v2 combinations.
 
 ## Pending decisions and next step
-License; runtime/dependency and REST version strategy; exact inventory schema and selection UX; workspace/cross-tenant coverage; nonportable credentials and historical revisions; safe staging/conflict resolution; integration test approach. No implementation or live migration is authorized by this handoff. Next: perform public APIOps reference research and design M1 for approval before executing any Azure operations. Update HANDOFF after each iteration with public-safe project status only.
+License; remaining runtime/dependency compatibility and extended REST contracts; inventory schema evolution and selection UX; workspace/cross-tenant coverage; nonportable credentials and historical revisions; safe staging/conflict resolution; integration test approach. M1-5 catalog implementation was authorized. M1-14 passed offline. Next is M2-8 GitHub Copilot code review of the final M2-7 head before M3. Retain GET-only inventory. Do not invoke the CLI publisher against Azure; no engine adoption or live POC approved. See the numbered [M1 implementation plan](docs/plans/feature-inventory-v1.md) and [resource catalog contract](docs/specifications/resource-catalog-v1.md). Separate authorization is required for live Azure access. Update HANDOFF after each iteration with public-safe project status only.
 
 ## Public references
 - https://learn.microsoft.com/en-us/azure/api-management/api-management-features
@@ -98,3 +103,164 @@ License; runtime/dependency and REST version strategy; exact inventory schema an
 - https://learn.microsoft.com/en-us/azure/api-management/api-management-howto-policies
 - https://learn.microsoft.com/en-us/azure/api-management/api-management-policies
 - https://github.com/Azure/apiops
+- https://github.com/Azure/apiops-cli
+- https://github.com/Azure/apiops-cli/pull/310
+
+## Iteration checkpoint — 2026-12-15
+- Baseline commit: 10353ef79961ca386a234b320781e544e1ec946b.
+- Initial public APIOps documentation, release and issue-topic research recorded; independent regression hypotheses identified.
+- M1 design proposed, including GET-only transport, private output, collection states and acceptance tests. Approval pending.
+- No code implementation, tests, cloud access or migration. Tests: NOT RUN. License and exact dependencies remain pending.
+- Review branch: feature/m1-inventory-design; no merge or release authorized.
+
+## Iteration checkpoint — modular distribution and diagnostics
+- Baseline commit: 64694b75755e30b7f7c703d3d030da260025b7ca.
+- Accepted product direction recorded in ADR-0001; detailed architecture proposed; M1 plan and governance synchronized.
+- Ten requested development plugin names registered; use subject to availability and relevance. No private plugin sources published.
+- No implementation, packaging, tests or Azure operations; tests NOT RUN. Remaining design details: exact CLI, package signing/authentication, endpoint catalog, versions, output schema and log validation.
+- Next: finalize M1 endpoint catalog and implementation interfaces; implement only after applicable design approval. Review remains on feature/m1-inventory-design; no merge or release.
+
+## Iteration checkpoint — access prerequisites
+- Baseline commit: 636bf5aa05a730b626069f2b67fa19691741449b.
+- Operator-provided source read and destination read/write access established as mandatory prerequisite; no Azure permission management in scope. Existing read-only source and approved target-create restrictions unchanged.
+- JSONL versus text LOG discussed; private text LOG plus structured AI JSONL is a proposal only, awaiting format decision. Existing architecture filenames remain unchanged.
+- Documentation only; tests NOT RUN. No permission changes, Azure access, implementation, merge or release. Next: finalize M1 catalog and interfaces.
+
+## Iteration checkpoint — logging formats
+- Baseline commit: 189a2bf462e73fa7e1be1750cb73f611a3fdf559.
+- Accepted: migration-private.log for human-readable local diagnostics and migration-ai.jsonl for structured minimized/pseudonymized AI diagnostics. Both derive from one typed event pipeline; no duplicated logging logic.
+- Rule 0 unchanged. No automatic transfer or publishing of either log. Implementation and tests NOT RUN. No Azure access, merge or release.
+- Next: finalize M1 endpoint catalog and interfaces.
+
+## Iteration checkpoint — 2026-12-16 — M1-5
+- Baseline commit: e514657ced71f4e52adbe043131531e55ca61a7f (feature/m1-inventory-design, draft PR #1).
+- M1-1 through M1-4 accepted at design level; M1-5 implemented and native verification passed. Numbered M1-1 to M1-14 and M1-5.1 to M1-5.10 recorded in the M1 plan.
+- First source module: Resource-Catalog.psm1, 76 entries, 129 documented GET operations at stable REST 2024-05-01. Workspace child/gateway association assessment remains explicit, including an unverified non-executable WorkspaceGatewayLink. No inventory execution or migration compatibility claims.
+- Verification: PowerShell 7.6.9 module import and 9/9 native offline tests PASS; independent static comparison verified 129 documented operation paths, pagination, hierarchy, references, excluded fields and feature partitions. Pester 6.3.0 suite (16 cases) parser PASS; execution NOT RUN (Pester unavailable). PSScriptAnalyzer NOT RUN (unavailable). One native regression caught omitted fragment-content exclusion; corrected and rerun successfully. No cloud access or operational data.
+- M1-5 remains in verification pending Pester/lint; M1-6 centralized configuration next. No merge or release. Public content is entirely generic and independently authored; no operational artifacts.
+
+## Iteration checkpoint — 2026-12-16 — M1-5 verification
+- Baseline commit: 42585ec8bfa16cbb1cb9f4d5ab74ce2e035a88b0 (feature/m1-inventory-design, draft PR #1).
+- Downloaded Pester 6.3.0 and PSScriptAnalyzer 1.25.0 from PowerShell Gallery; package SHA-512 matched official gallery metadata. Loaded in an isolated development directory; no runtime dependency added.
+- Baseline original suite: 16/16 Pester and 9/9 native tests PASS. Targeted synthetic mutation review detected 11/18 changes across the original combined suites; seven undetected mutations prompted strengthened Pester assertions. Production module unchanged.
+- Final: PowerShell 7.6.9, 20/20 Pester and 9/9 native tests PASS, 0 skipped or failed. Pester command coverage 6/6 (100 percent) in the catalog data module only; PSScriptAnalyzer 1.25.0 reported 0 findings across src and tests. The strengthened Pester suite detected all 18 of 18 intentional mutations; zero survived and zero were invalid. Tests used only generic catalog data and synthetic mutations; no Azure access, permissions change, private data or public raw artifacts.
+- M1-5 local catalog verification completed; WorkspaceGatewayLink remains explicitly unverified/non-executable. Next M1-6 Configuration.psm1; no merge or release.
+
+## Iteration checkpoint — 2026-12-16 — P0 zero deletion
+- Baseline commit: 10ab9edda61441c8224e83fba9c85784e96a5b52 (feature/m1-inventory-design, draft PR #1).
+- Accepted non-negotiable product invariant: zero deletion, direct or indirect, in either APIM, including newly created and service-generated resources and relationships; no exception or destructive rollback. Strictly additive writes only, with mandatory preventive enforcement and fail-closed behavior. Rule 0 confidentiality remains absolute.
+- Reviewed public merged [APIOps CLI PR #310](https://github.com/Azure/apiops-cli/pull/310) and the 1.0.5 changelog. Documented publisher behavior for newly created products includes removing product-scoped auto-created subscriptions; the PR also describes product-group cleanup. This is documentary evidence, not a reproduced live defect. Therefore APIOps CLI publish is blocked for all Azure writes pending independently enforceable proof of safe operations. No reliance on omitting --delete-unmatched or on dry-run alone.
+- M1-5.11 engine assessment recorded as pending before M1-6; no adoption or live POC approved. P0 gates carried into governance, security, architecture, roadmap and test plan. Documentation only; no runtime/test changes, new tests NOT RUN. Prior catalog test results unchanged. No Azure access, permission changes, merge or release.
+
+## Iteration checkpoint — 2026-12-16 — M1-5.11
+
+- Baseline f92993a6f9588fe480f60031dd01bef6020c3cd4 on feature/m1-inventory-design. [M1-5.11](docs/plans/architecture-apiops-cli-v1.md) completed by static disqualification against P0. Reviewed upstream 1.0.5 at 129fb326e6878c2bedd45e8ae4ccb8526de688a4, mapped 76 catalog entries, analyzed 25 open issues and screened 18 open PRs.
+- New product cleanup can remove subscriptions and group links outside unmatched deletion reporting. Inventory can lose error-state distinctions and download specifications outside ARM. Reject the CLI for runtime use. Block OpenAPI reimport over existing APIs even through REST. No write engine is approved.
+- Offline catalog retest passed 9/9 native and 20/20 Pester. Research register coverage checked independently. No CLI execution, integration POC, P0 runtime tests, Azure access, permission changes, merge or release. No upstream code imported. Next M1-6 with GET-only M1 and no CLI dependency.
+
+## Iteration checkpoint — 2026-12-16 — M1-6
+
+- Baseline d69f37d44c928a8ca02a1106f7f68e3e1294cd63 on feature/m1-inventory-design. Added [Configuration.psm1](src/modules/Configuration.psm1) and [contract](docs/specifications/configuration-v1.md). Read-only per-call settings, four bounded numeric overrides, fixed inventory mode, public ARM endpoint, file names, schema version IDs and shared state/event/error codes. Defaults are initial engineering choices pending transport validation. No new runtime dependencies.
+- PowerShell 7.6.9 offline verification passed 10 configuration and 20 catalog Pester 6.3.0 tests, 9 native catalog checks and zero PSScriptAnalyzer 1.25.0 findings across src and tests. Pester command coverage for Configuration alone was 80/80. No live access or operational data.
+- Next M1-7. No transport, logging implementation, runtime P0 proof, packaging, cross-platform verification, Azure operations, permission changes, merge or release. APIOps CLI remains excluded. Neither input settings nor operator approval may authorize deletion.
+- The analyzer intermittently failed on cold start during command metadata resolution. Three complete scans passed after a synthetic rule initialization step documented in tests/README.md. No project rule was suppressed.
+
+## 2026-12-16 — M1-7 offline implementation
+
+- Baseline commit: 7a0db481573a6976e85ce61f4c5039f6df13e881 (feature/m1-inventory-design, draft PR #1).
+- Implemented [GET-only inventory transport](docs/specifications/inventory-transport-v1.md), explicit subscription credentials, tenant checks, service identity validation, pagination, bounded retries and shared error codes.
+- PowerShell 7.6.9 on Linux. Pester 6.3.0 passed 55/55 synthetic tests including 25 new cases. Native catalog checks passed 9/9. After a cold-start analyzer exception, PSScriptAnalyzer 1.25.0 completed per-file scans of source and tests with zero findings. A separate synthetic CLI process verified arguments and captured streams offline.
+- No live Azure access, Windows validation, permission changes, migration, merge or release. P0 remains mandatory. No deletion or write path. Next M1-8 typed events and dual local diagnostics.
+
+## 2026-12-16 — M1-8 local diagnostics
+
+- Baseline commit: 501b4d4d79448e10da7899fe1f9cd394de176a0d (feature/m1-inventory-design, draft PR #1).
+- Implemented [dual logging](docs/specifications/diagnostics-v1.md) with strict per-event fields, independent local renderers, run-local aliases and fail-closed publication. Added ignore rules for final and pending AI output. Neither output belongs in Git.
+- Linux, PowerShell 7.6.9. Pester 6.3.0 passed 88/88 synthetic tests including 33 logging cases. Native catalog checks passed 9/9. Following intermittent initialization exceptions, PSScriptAnalyzer 1.25.0 completed all 12 source and test files with zero findings.
+- Windows ACL behavior and inventory producer integration remain unverified. No Azure access, AI transfer, migration, merge or release. P0 unchanged. Next M1-9 paginated inventory projections and collection outcomes.
+
+## 2026-12-16 — M1-9 service inventory
+
+- Baseline commit: 1ffb1024a829a4f714ede6ec99631e2ad6e75875 (feature/m1-inventory-design, draft PR #1).
+- [Service projections](docs/specifications/inventory-projections-v1.md) cover the service and 21 direct collections. Shared identity checks, paired in-memory inventory and typed collection logs implemented. The remaining 54 catalog entries per side are explicitly deferred or unverified. Aggregate PARTIAL is expected.
+- Linux, PowerShell 7.6.9. Pester 6.3.0 passed 128/128 synthetic tests including 40 inventory cases. Native catalog checks passed 9/9. PSScriptAnalyzer 1.25.0 completed all 15 source and test files with zero findings.
+- No Windows or live Azure validation, permission changes, migration, transfer of logs, merge or release. P0 unchanged. Next M1-10 child enumeration, relationship discovery and safe in-memory XML parsing.
+
+## 2026-12-17 — M1-10 descendants and relationships
+
+- Baseline commit: f5033dc7e7f5f797463b05a351b330d3ad44dd49 (feature/m1-inventory-design, draft PR #1).
+- Implemented [child discovery and relationship resolution](docs/specifications/inventory-relationships-v1.md), exact revision checks, bounded in-memory XML analysis and empty terminal continuation support. Each side now covers 46 types. The 30 assessment-only or unverified types remain blocked. Aggregate PARTIAL is expected.
+- Linux, PowerShell 7.6.9. Pester 6.3.0 passed 148/148 synthetic tests, including 19 relationship cases and a new pagination case. Native catalog checks passed 9/9. An explicit length check fixed the oversized XML regression. After an intermittent initialization exception, PSScriptAnalyzer 1.25.0 completed all 17 source and test files with zero findings.
+- Static references do not prove dependency closure. No Windows validation, Azure access, permission changes, migration, log transfer, merge or release. P0 unchanged. Next M1-11 capability detection and gap reporting.
+
+## 2026-12-17 — M1-11 capability assessment
+
+- Baseline commit: 0d9e1d531eb1af5463912513088a0538146adf3b (feature/m1-inventory-design, draft PR #1).
+- [Offline assessment](docs/specifications/capabilities-v1.md) now separates read evidence, documented support and unknowns, compares usage across eight SKU mappings and records seven published limit scenarios. No additional requests or write paths. The 30 deferred or unverified types remain blocked.
+- Linux, PowerShell 7.6.9. Pester 6.3.0 passed 177/177 synthetic tests including 28 capability cases and a reserved gateway check. Native catalog checks passed 9/9. After intermittent initialization exceptions, PSScriptAnalyzer 1.25.0 completed all 19 files with zero findings using DOTNET_PROCESSOR_COUNT=1.
+- Effective quotas, runtime compatibility, Windows and live Azure remain unverified. No migration, permission changes, log transfer, merge or release. P0 unchanged. Next M1-12 private versioned inventory files.
+
+## 2026-12-17 — M1-12 private inventory files
+
+- Baseline commit: 6074e45355535323b631b60554bd6589d2151174 (feature/m1-inventory-design, draft PR #1).
+- Implemented [private output v1](docs/specifications/inventory-output-v1.md), shared private storage and field checks, pair integrity verification, protected pending names and no-overwrite publication. Each file moves separately. Never use a singleton or a pending file. Successful integrity checks can still describe a PARTIAL inventory.
+- Linux, PowerShell 7.6.9. Pester 6.3.0 passed 199/199 synthetic tests including 22 file cases. Native catalog checks passed 9/9. PSScriptAnalyzer 1.25.0 completed all 23 files with zero findings using DOTNET_PROCESSOR_COUNT=1. The final digest recheck detects changes during the second move.
+- Windows ACLs, large inventories, Azure and packaging remain unverified. No permissions changed on Azure, no migration, operational data transfer, merge or release. P0 unchanged. Next M1-13 synthetic security review and coverage evidence.
+
+## 2026-12-17 — M1-13 offline review
+
+- Baseline commit: 7e3acae3c703e5f2ff040bf19199c61e7b965b38 (feature/m1-inventory-design, draft PR #1).
+- [Security review and coverage](docs/plans/inventory-security-review-v1.md). Hardened ARM selectors, pagination and dispatch, CLI metadata and diagnostic file verification. The synthetic handler recorded 158 bodyless GET requests across 79 eligible operations per role. Added isolated import and source boundary tests.
+- Debian 13 x86-64, PowerShell 7.6.9, .NET 10.0.14, Pester 6.3.0. Passed 218/218 synthetic tests with 1,670/1,787 commands covered (93.45%). Native checks passed 9/9. PSScriptAnalyzer 1.25.0 found zero issues in 24 files with DOTNET_PROCESSOR_COUNT=1.
+- No real Azure access, operational evidence transfer, permission changes, merge or release. TEST-010, Windows, actual CLI and packaged execution remain unverified. No write mode approved. Next M1-14 deterministic single-file packaging and safe extraction tests.
+
+## 2026-12-17 — M1-13 exact coverage gate
+
+- Base 19f1dd0c962459e06d9322775cdbd7eae71ceb21, feature/m1-inventory-design, draft PR #1. Added [mandatory offline coverage checks](tests/README.md#m1-13-offline-review) and [follow-up evidence](docs/plans/inventory-security-review-v1.md).
+- Linux, PowerShell 7.6.9, Pester 6.3.0. All 247 tests passed, 1,799/1,799 commands covered across 13 modules. Native catalog 9/9, PSScriptAnalyzer 1.25.0 clean on 26 files. Verified rejection of a synthetic coverage shortfall.
+- Windows behavior simulated only. No live Azure access, write authorization, merge or release. P0 zero deletions remains mandatory. TEST-010 remains open. Resource coverage remains 46/76 eligible per side. Next M1-14 single-file packaging and extraction validation.
+
+## 2026-12-17 — M1-14 standalone inventory
+
+- Base 57eb4e4c543967cb93139af7bdb2e607f98dd051 on feature/m1-inventory-design, draft PR #1. Added the [build](scripts/README.md), launcher and [distribution tests](tests/README.md). Keep generated scripts outside Git. VerifyPackage runs offline. Inventory remains GET-only, returns 2 for PARTIAL and preserves the 46/76 scope.
+- PowerShell 7.6.9 on Debian 13, Git 2.56.1, Pester 6.3.0. Passed 262/262 including 15 distribution tests, 9/9 native checks and 1,799/1,799 measured commands across 13 modules. PSScriptAnalyzer 1.25.0 clean on 29 files. Same-platform builds matched. Ten invalid packages rejected. Compared both inventories under synthetic CLI denial.
+- No Azure access, credential or permission changes, merge, signing or release. Windows, live integration, TEST-010 and M5 release qualification remain open. Next M2 offline selection and dependency planning. P0 zero Azure deletions remains mandatory.
+
+## 2026-12-17 — M2-1 through M2-3
+
+- Base efd53013ca980a61a2a577caeea1fc42f86e4304 on feature/m1-inventory-design, draft PR #1. Added [offline selection review](docs/plans/feature-selection-v1.md) in the standalone package. Validated snapshots, exact include/exclude IDs, transitive outgoing edges, cycles, unavailable dependencies and target ID observations. Summary only on the pipeline, private details by reference. Always BLOCKED, no executable plan.
+- Debian 13, PowerShell 7.6.9, Pester 6.3.0. Passed 279/279 tests, 1,982/1,982 measured commands in 14 modules, 9/9 native checks. PSScriptAnalyzer 1.25.0 clean on 31 files. Standalone verification passed.
+- No real Azure access, write permissions, merge or release authorized by this stage. P0 zero deletions remains mandatory. Native Windows and live integration unverified. Next M2-4 child, policy, link and access semantics before compatibility, conflicts and approval.
+
+## 2026-12-17 — M2-4 scope review
+
+- Base 65bd1d958624741d8cb24c696617bcf7e7974149 on feature/m1-inventory-design, draft PR #1. Added Selection-Scope.psm1 and [scope review evidence](docs/plans/feature-selection-v1.md#m2-4--scope-review). Review both sides' recursive observed children and revision scopes, explicit link endpoint dependencies, view/link discrepancies, connected product/group/member/subscription relationships, global and conditional policies and incomplete access collections. No silent expansion of approved selection; all results remain BLOCKED.
+- Debian 13, PowerShell 7.6.9, Pester 6.3.0. Passed 286/286 tests, 2,357/2,357 measured commands across 15 modules, 9/9 native checks. PSScriptAnalyzer 1.25.0 clean on 33 files. Standalone VerifyPackage passed. No actual Azure calls or permission changes, operational data transfer, merge, signing or release.
+- Effective policies and access equality are unverified. Native Windows and live integration remain pending. P0 ZERO AZURE DELETIONS remains mandatory. Next M2-5 compatibility, quotas, conflicts, equivalence and blocked dependents. No writes approved.
+
+## 2026-12-17 — M2-5 compatibility review
+
+- Base 8ed4187983ef899876d5700e63358833b79e65a1 on feature/m1-inventory-design, draft PR #1. Added Selection-Compatibility.psm1, centralized feature/collision evidence in the resource catalog and shared physical resource indexing. AnalyzeSelection now reviews selected and inferred items against documented SKU feature evidence, exact mapped IDs, persisted projection differences, potential alternate-ID collisions, selected additive published-limit scenarios and direct/transitive dependency blockers. Detailed IDs, counts and reason codes remain private; output is aggregate only.
+- Debian 13, PowerShell 7.6.9, Pester 6.3.0: 291/291 offline tests, 2,646/2,646 commands measured across 16 modules, 9/9 native catalog checks. PSScriptAnalyzer 1.25.0 reported zero findings on 35 files. Final suite and package verification ran with network isolation and telemetry opt-out. Standalone VerifyPackage passed. No live Azure calls, Azure writes, permission changes, merge, signing or release.
+- M2-5 is complete offline only. A projection match cannot prove equivalence; a published limit is not effective capacity. Collision review is limited to observed exact keys, with case-insensitive conservative matching. No automatic selection expansion, conflict resolution or reuse. Workspaces, unselected descendants, policies, access, secrets, operation side effects, native Windows and live Azure remain unverified. P0 ZERO AZURE DELETIONS. Next M2-6: private plan, explicit immutable-content-bound approval and freshness checks; approval does not authorize writes.
+
+## 2026-12-17 — M2-6 private review plan
+
+- Base 20c4e9e35a29fa1ffd5d02125386a3ee5bd9b358 on feature/m1-inventory-design, draft PR #1. Added Plan-Approval.psm1 and standalone CreatePlan / VerifyApproval modes. A private deterministic plan.json binds the exact inventory pair, selection bytes and full blocked review. The operator must separately provide approval.json with the exact plan SHA-256 and APPROVE_REVIEW_ONLY decision. Verification reconstructs the expected plan from the current validated local snapshots, checks expiry and digest, and never emits a write permission or execution token. Plan publication is non-replacing; private pending artifacts block reuse. Configuration owns file names, schema versions, size bounds, age and decision vocabulary. The initial local inventory age bound is strictly less than 60 minutes; this is not live freshness.
+- Debian 13, PowerShell 7.6.9, Pester 6.3.0: 319/319 tests, 2,794/2,794 module commands (100%) in 17 modules; 9/9 native catalog checks; PSScriptAnalyzer 1.25.0 found zero issues across 37 PowerShell files after retrying an analyzer initialization exception. Final tests and package verification ran with network isolation and telemetry opt-out. Standalone VerifyPackage passed; synthetic cross-process plan parity and approval checks returned blocked exit 2. No live Azure access or writes, operational data transfer, permission changes, merge, signing or release.
+- Every result remains BLOCKED and non-executable. Approval is an unsigned local review acknowledgement, not proof of signer identity, trusted timestamp or current Azure state. M2-7 final offline validation is next. At the user's request, M2-8 is a mandatory GitHub Copilot review gate before M3: request review of the final M2 PR head, inspect and triage findings, fix applicable issues and rerun the quality gates. PR #1 had no recorded review submissions or requested reviewer at the M2-6 check. Copilot review is pending, not yet requested. Do not merge, release or send any private evidence. P0 ZERO AZURE DELETIONS.
+
+## 2026-12-17 — M2-7 final offline verification
+
+- Base 112cd8661ec076387744820602c60676bd0c5ac1 on feature/m1-inventory-design, draft PR #1. Hardened persisted identity validation against catalog routes, parent scopes, explicit revisions, related views and reserved singleton identities. AnalyzeSelection now emits the same machine-readable aggregate JSON as the other offline planning modes. Tested rehashed identity substitutions, complex graph package/module parity and identical plan digests, linked and competing plan paths, generic packaged errors and preservation of existing inputs. All outputs remain BLOCKED and non-executable.
+- Debian 13, PowerShell 7.6.9, Pester 6.3.0: 333/333 synthetic tests, 2,839/2,839 measured commands (100%) in 17 modules; 9/9 native catalog checks; PSScriptAnalyzer 1.25.0 zero findings on 37 files. Final suite and standalone VerifyPackage passed with network isolation and telemetry opt-out. No live Azure access or writes, permission changes, operational data transfer, signing, merge or release.
+- Next M2-8: request one Copilot review on the resulting M2 head and record the actual request and findings in PR #1. No completed review has been observed. Triage findings and rerun gates before M3; keep the PR draft and do not alter repository settings. Native Windows, large inventories, provenance, live compatibility and effective access remain unverified. P0 ZERO AZURE DELETIONS.
+
+## 2026-12-17 — M2-8 Copilot review gate
+
+- Base ac4c5f3d777b17e2175ac0ca735a5537a61c44c8 and follow-up b223a82a3774a67aa18c067373c66f4062a2f7b1 on feature/m1-inventory-design, draft PR #1. Two GitHub Copilot Lite reviews (`copilot-pull-request-reviewer[bot]`) were completed:
+  - Review `6390464826` (`2026-12-17T11:40:43Z`, commit `ac4c5f3d`): 1 medium finding (`discussion_r4961549942`) on one-character APIM service names in `src/modules/Resource-Identity.psm1` (confirmed resolved in the second review); 16 larger files noted as potentially unreviewed under Lite effort.
+  - Review `6398042815` (`2026-12-17T18:53:26Z`, commit `b223a82a`): 2 medium findings (`discussion_r4967450231` mutable arrays in `src/modules/Configuration.psm1`; `discussion_r4967450307` related-resource views added to `OutsideClosure` in `src/modules/Selection-Scope.psm1`) and 1 low finding (`discussion_r4967450377` inconsistent M2-8 status across `docs/plans/feature-selection-v1.md`, `ROADMAP.md` and PR #1 description).
+- Triaged and fixed all four findings: allowed 1–50 character APIM service names in `src/modules/Resource-Identity.psm1` (`tests/Boundaries.Tests.ps1`), wrapped `AccessEvidenceTypes` and `AccessEdgeKinds` with `[Array]::AsReadOnly` in `src/modules/Configuration.psm1` (`tests/Configuration.Tests.ps1`), restricted `OutsideClosure` to physical descendants in `src/modules/Selection-Scope.psm1` (`tests/Scope-Review.Tests.ps1`), and reconciled M2-8 status across project documents and PR #1 description.
+- Ubuntu 24.04 x86-64, PowerShell 7.6.11, Pester 6.3.0: 334/334 synthetic tests, 2,839/2,839 measured commands (100%) in 17 modules; 9/9 native catalog checks; PSScriptAnalyzer 1.25.0 zero findings on 37 files; standalone build and `VerifyPackage` passed (`PACKAGE_VERIFIED`) with telemetry opt-out.
+- No live Azure access or writes, permission changes, operational data transfer, signing, merge or release; PR #1 remains draft. Native Windows, large inventories, provenance, live compatibility, effective access and the Lite-skipped files remain unverified beyond the offline test/lint gates. P0 ZERO AZURE DELETIONS remains mandatory. Next: authorize and plan M3 (controlled generic Developer Classic to Standard v2 POC).

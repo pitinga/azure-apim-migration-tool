@@ -4,13 +4,39 @@
 
 Dependency-aware, selective migration tool for Azure API Management instances across service tiers, designed to preserve resource IDs, relationships, policies and subscription keys where supported.
 
+## P0 — ZERO DELETIONS / NO EXCEPTIONS
+**THE TOOL MUST NEVER DELETE OR CAUSE THE LOSS OF ANY RESOURCE, DATA, CONFIGURATION OR RELATIONSHIP IN THE SOURCE OR DESTINATION APIM — EVEN RESOURCES CREATED DURING THE MIGRATION OR BY APIM ITSELF.** No cleanup, destructive rollback, overwrite, removal, replacement or force option. Uncertain or unsafe operations are blocked. This is a release-blocking safety invariant; see [Rule 1](AGENTS.md) and [security gate](SECURITY.md#p0--zero-deletion-invariant-and-engine-qualification).
+
 ## Goals
 - Support selection of any source and destination SKU, prioritizing Classic-to-v2 migrations.
 - Inventory both instances, resolve transitive dependencies, detect incompatible resources and produce an explicitly approved migration plan.
-- Preserve source integrity, avoid automatic overwrites/deletes, and prevent unintended expansion of API access.
+- Preserve source integrity and all pre-existing target state; strictly additive approved creates or verified reuse only. Prevent unintended expansion of API access.
 - Transfer eligible credentials securely without exposing them in logs or artifacts.
 
-The project is in planning; no migration implementation or supported SKU combination has yet been validated. Proposed implementation: PowerShell 7 and Azure ARM REST APIs. License is pending. This project is independent of Azure APIOps; APIOps is a research reference, not a code base or dependency.
+M1-1 through M1-14 have offline evidence. The [read-only resource catalog](docs/specifications/resource-catalog-v1.md) and [shared configuration](docs/specifications/configuration-v1.md) are implemented. [Service inventory](docs/specifications/inventory-projections-v1.md) and [relationship discovery](docs/specifications/inventory-relationships-v1.md) have synthetic coverage. [Capability assessment](docs/specifications/capabilities-v1.md) compares published tier features and limits with read observations. The paired inventory writes [private versioned files](docs/specifications/inventory-output-v1.md) with offline integrity checks. Full discovery, migration and runtime compatibility remain unverified. Implementation direction: PowerShell 7 and Azure ARM REST APIs, distributed as one self-extracting Azure-APIm-Migration-Tool.ps1 with modular .psm1 source. Separate human-readable private logs (migration-private.log) and minimized structured AI diagnostic logs (migration-ai.jsonl) are [implemented as local modules](docs/specifications/diagnostics-v1.md). The service inventory emits collection outcomes to both logs. No automatic transfer and no publication of real logs, even anonymized. See [architecture](docs/architecture/overview.md). License is pending. This project is independent of Azure APIOps; the legacy Toolkit is a historical reference. [M1-5.11](docs/plans/architecture-apiops-cli-v1.md) rejected APIOps CLI 1.0.5 for execution and inventory. No Azure writes are qualified.
+
+## Prerequisites
+The executing identity must already have complete APIM configuration read access on the source and complete APIM configuration read/write access on the destination for all resources in scope, including the documented secret-reading actions needed during authorized migration and verification. Ordinary read permissions alone may not cover these actions. Provisioning, assigning, repairing or elevating Azure permissions (RBAC, roles, identities or external access policies) is strictly outside scope. The operator is responsible for establishing access beforehand; the tool handles authorization failures explicitly, does not retry permanent permission denials, and blocks affected operations without modifying permissions. Available write privileges never authorize source changes, target overwrites/deletions or unapproved writes.
+
+## Standalone preview
+
+Build from a trusted checkout using the [build instructions](scripts/README.md). The script under src is the template. Run the generated file in a fresh PowerShell 7.6 process. This unsigned preview has no release approval. Verify provenance independently before execution.
+
+```powershell
+pwsh -NoProfile -NonInteractive -File ./Azure-APIm-Migration-Tool.ps1 -Mode VerifyPackage
+```
+
+Verification checks the archive, extracts and imports modules, and cleans up its temporary files. It needs no Azure CLI, credentials or network. For a separately authorized inventory, supply two distinct APIM service ARM IDs, an authenticated Azure CLI and an existing private output directory outside Git. Use a trusted local temp directory. Live Azure and native Windows validation are pending.
+
+```powershell
+pwsh -NoProfile -NonInteractive -File ./Azure-APIm-Migration-Tool.ps1 -Mode Inventory -SourceResourceId $SourceResourceId -TargetResourceId $TargetResourceId -OutputDirectory $OutputDirectory
+```
+
+Exit 0 indicates successful package verification or complete inventory. Exit 2 indicates incomplete inventory. Other execution errors also return nonzero. Expect PARTIAL with the current 46 of 76 eligible types. Never promote a partial result to an executable migration plan. Keep the entire output private.
+
+## M2 offline selection preview
+
+The [selection guide](docs/plans/feature-selection-v1.md) describes the private selection.json input and the AnalyzeSelection mode. It reviews explicit roots, outgoing dependencies, observed descendants, policy scopes, links and access context across a verified inventory pair without Azure access. It also assesses documented SKU features, additive selected-resource estimates against published limits, projection differences, potential alternate-ID collisions and blocked dependents. Effective capacity, policy and access equivalence, and safe writes remain unverified. Results remain BLOCKED with exit 2. AnalyzeSelection emits a machine-readable aggregate JSON summary and generates no files. CreatePlan creates a private, non-replacing plan.json; VerifyApproval checks an explicit local review-only decision bound to the exact plan bytes and revalidated inputs. Even successful verification returns BLOCKED and exit 2; no executable plan or migration authorization is generated.
 
 ## Navigation
 - [AGENTS.md](AGENTS.md): mandatory governance.
@@ -21,3 +47,5 @@ The project is in planning; no migration implementation or supported SKU combina
 - [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md), [CHANGELOG.md](CHANGELOG.md): contribution, security and releases.
 
 Do not submit real environment configurations, inventories, logs or evidence even if masked. Reproduce problems with independently generated synthetic fixtures. No public CI access to real cloud instances.
+
+M2-1 through M2-7 have passed the synthetic offline gate. M2-8 Copilot review is required before M3. No migration engine is enabled.

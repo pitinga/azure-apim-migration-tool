@@ -1,0 +1,462 @@
+#Requires -Version 7.6
+Set-StrictMode -Version Latest
+foreach ($dependency in 'Configuration','Resource-Catalog','Arm-Client','Resource-Identity','Logging','Relationships','Capabilities','Inventory-Fields','Inventory-Output') {
+    Import-Module "$PSScriptRoot/$dependency.psm1" -Scope Local -ErrorAction Stop
+}
+
+function Get-InventoryLeaf {
+    param($Record, [string] $Path)
+    $node = $Record
+    foreach ($segment in $Path.Split('.')) {
+        if ($null -eq $node) { return $null }
+        if ($node -isnot [Collections.IDictionary]) { throw 'Invalid object.' }
+        foreach ($key in $node.psbase.Keys) {
+            if ($key -ieq $segment -and -not [string]::Equals($key,$segment,[StringComparison]::Ordinal)) {
+                throw 'Ambiguous property.'
+            }
+        }
+        $node = $node[$segment]
+    }
+    # Never let the pipeline unwrap single-element arrays into scalar fields.
+    return ,$node
+}
+
+function Test-ResourceIdentity {
+    param($Record, $Entry, [string] $ServiceId, $Bindings)
+    $id = Get-InventoryLeaf $Record 'id'
+    $name = Get-InventoryLeaf $Record 'name'
+    $type = Get-InventoryLeaf $Record 'type'
+    if ($id -isnot [string] -or $type -isnot [string] -or
+        -not (Test-ApimResourceSegment -Value $name -AllowRevision:($Entry.ResourceType -eq 'Api'))) { return $false }
+    # Reserved managed gateway identity is never a self-hosted gateway.
+    if ($Entry.ResourceType -eq 'Gateway' -and $name -eq 'managed') { return $false }
+    $suffix = $Entry.Discovery.Path
+    $typeSuffix = $suffix -replace '/\{\w+\}', ''
+    foreach ($slot in $Bindings.Keys) { $suffix = $suffix.Replace("{$slot}",$Bindings[$slot]) }
+    $expected = $ServiceId
+    if ($suffix) {
+        $expected += "$suffix/$name"
+        if ($Entry.Detail -and $Entry.Detail.Path.EndsWith('/policies/policy') -and $name -cne 'policy') { return $false }
+    } elseif (-not $ServiceId.EndsWith("/$name",[StringComparison]::OrdinalIgnoreCase)) { return $false }
+    return [string]::Equals($id,$expected,[StringComparison]::OrdinalIgnoreCase) -and
+        [string]::Equals($type,"Microsoft.ApiManagement/service$typeSuffix",[StringComparison]::OrdinalIgnoreCase)
+}
+
+function ConvertTo-InventoryResource {
+    param($Entry, $Records, $ServiceId, $Settings, [ref] $Failure, $Hints)
+    $metadata = [ordered]@{}
+    $references = [ordered]@{}
+    $availability = [ordered]@{}
+    # A schema stub alone cannot establish that the detail body was available.
+    if ($Entry.ResourceType -in 'ServiceSchema','ApiSchema') {
+        $Failure.Value = $Settings.Errors.MissingField
+        $document = Get-InventoryLeaf $Records[-1] 'properties.document'
+        if ($Entry.ResourceType -eq 'ApiSchema' -and $null -eq $document) {
+            $document = Get-InventoryLeaf $Records[-1] 'properties.value'
+        }
+        if ($document -is [Collections.IDictionary]) {
+            if ($document.psbase.Count -eq 0) { return }
+            if ($document.Contains('value') -and ($document['value'] -isnot [string] -or
+                [string]::IsNullOrWhiteSpace($document['value']))) { return }
+        } elseif ($document -isnot [string] -or [string]::IsNullOrWhiteSpace($document)) { return }
+        $availability['properties.document'] = $Settings.Availability.MemoryOnly
+    }
+    $fields = @($Entry.MetadataFields) + @($Entry.ReferenceFields.psbase.Keys)
+    foreach ($required in $Entry.RequiredFields) {
+        if ($required -notin $fields) { $fields += $required }
+    }
+    foreach ($path in $fields) {
+        $value = $null
+        foreach ($record in $Records) {
+            $Failure.Value = $Settings.Errors.InvalidField
+            $candidate = Get-InventoryLeaf $record $path
+            if ($null -eq $candidate) { continue }
+            if (-not (Test-InventoryScalar -Path $path -Value $candidate -ServiceId $ServiceId)) { return }
+            if ($null -ne $value -and -not [object]::Equals($candidate,$value)) {
+                $Failure.Value = $Settings.Errors.ConflictingField
+                return
+            }
+            $value = $candidate
+        }
+        if ($null -eq $value) {
+            if ($path -in $Entry.RequiredFields) {
+                $Failure.Value = $Settings.Errors.MissingField
+                return
+            }
+            $availability[$path] = $Settings.Availability.Missing
+            continue
+        }
+        if ($path -in $Entry.MemoryOnlyFields) {
+            if ($path -eq 'properties.value') {
+                $Failure.Value = $Settings.Errors.InvalidPolicy
+                foreach ($hint in Get-ApimPolicyReference -Xml $value) {
+                    $hint.From = $Records[0]['id']
+                    $hint.Evidence = 'Policy'
+                    $Hints.Add($hint)
+                }
+            }
+            $availability[$path] = $Settings.Availability.MemoryOnly
+            continue
+        }
+        $availability[$path] = $Settings.Availability.Present
+        if ($Entry.ReferenceFields.Contains($path)) { $references[$path] = $value }
+        elseif ($path -in $Entry.MetadataFields) { $metadata[$path] = $value }
+        else { return }
+    }
+    if ($Entry.ResourceType -eq 'Backend') {
+        foreach ($record in $Records) {
+            foreach ($hint in Get-ApimBackendReference -Properties $record['properties']) {
+                $hint.From = $record['id']
+                $hint.Evidence = 'Backend'
+                $Hints.Add($hint)
+            }
+        }
+    }
+    $name = $Records[0]['name']
+    if ($name -cmatch ';rev=([0-9]+)\z' -and $metadata['properties.apiRevision'] -cne $Matches[1]) {
+        $Failure.Value = $Settings.Errors.IdentityMismatch
+        return
+    }
+    $Failure.Value = $null
+    return [pscustomobject]@{
+        Type=$Entry.ResourceType; LocalId=$name; ArmId=$Records[0]['id']
+        ParentId=if ($Entry.ParentType) { $ServiceId } else { $null }
+        Scope=$Entry.Scope; Metadata=$metadata; References=$references; FieldAvailability=$availability
+    }
+}
+
+function Invoke-ApimInventoryCollection {
+    <#
+    .SYNOPSIS
+        Collects one service or top-level inventory type for one role.
+    .DESCRIPTION
+        Returns a collection outcome. Data is private and set only on complete projection.
+        Never pipe Data to diagnostics or a public destination.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string] $SourceResourceId,
+        [Parameter(Mandatory)][string] $TargetResourceId,
+        [Parameter(Mandatory)][string] $Role,
+        [Parameter(Mandatory)][string] $ResourceType,
+        [Parameter(Mandatory)][ref] $Data,
+        [object] $Overrides = @{}
+    )
+    $Data.Value = $null
+    $settings = Get-ApimConfiguration -Overrides $Overrides
+    $states = $settings.CollectionStates
+    $errors = $settings.Errors
+    $result = [pscustomobject]@{
+        Type=$null; Scope=$null; State=$states.NotImplemented; Code=$errors.UnverifiedOperation
+        PageCount=0; ItemCount=$null; Completeness=$false
+    }
+    $catalog = Get-ApimResourceCatalog
+    foreach ($candidate in $catalog.Resources) {
+        if ([string]::Equals($candidate.ResourceType,$ResourceType,[StringComparison]::Ordinal)) {
+            $entry = $candidate
+            $result.Type = $entry.ResourceType
+            $result.Scope = $entry.Scope
+            break
+        }
+    }
+    if (-not $result.Type -or $entry.ContractStatus -ne 'Documented') { return $result }
+    if ($entry.AssessmentOnly -or ($entry.ParentType -and $entry.ParentType -ne 'Service')) {
+        $result.Code = $errors.DeferredScope
+        return $result
+    }
+    $read = @{SourceResourceId=$SourceResourceId;TargetResourceId=$TargetResourceId;Role=$Role;Overrides=$Overrides}
+    $entries = @{}
+    foreach ($definition in $catalog.Resources) { $entries[$definition.ResourceType] = $definition }
+    $context = @{Read=$read;Settings=$settings;Entries=$entries;Hints=[Collections.Generic.List[object]]::new()}
+    return Read-InventoryScope -Context $context -Entry $entry -Data $Data
+}
+
+function Read-InventoryScope {
+    param($Context, $Entry, $Parent, [ref] $Data)
+    $read = $Context.Read.Clone()
+    $read.ResourceType = $Entry.ResourceType
+    $settings = $Context.Settings
+    $states = $settings.CollectionStates
+    $errors = $settings.Errors
+    $serviceId = $read["$($read.Role)ResourceId"].TrimEnd('/')
+    $result = [pscustomobject]@{
+        Type=$Entry.ResourceType; Scope=$Entry.Scope; State=$null; Code=$null
+        PageCount=0; ItemCount=$null; Completeness=$false
+    }
+    $Data.Value = $null
+    $route = @{}
+    $identityEntry = $Entry
+    if ($Entry.IdentityKind -eq 'RelatedResource') { $identityEntry = $Context.Entries[$Entry.RelatedResourceType] }
+    $result.State = $states.Error
+    $result.Code = $errors.TransportFailed
+    $failure = $null
+    try {
+        if ($Parent) {
+            $result.Code = $errors.IdentityMismatch
+            $parts = $Parent.ArmId.Substring($serviceId.Length).Split('/')
+            $template = $Entry.Discovery.Path.Split('/')
+            if ($template.Count -ne $parts.Count + 1) { return $result }
+            for ($i = 1; $i -lt $parts.Count; $i++) {
+                if ($template[$i] -match '^\{(\w+)\}$') { $route[$Matches[1]] = $parts[$i] }
+                elseif ($template[$i] -ne $parts[$i]) { return $result }
+            }
+        }
+        $result.Code = $errors.TransportFailed
+        $items = $null
+        $response = Invoke-ApimInventoryRead @read -Operation Discovery -Identifiers $route -Data ([ref]$items)
+        $result.PageCount = $response.Pages
+        if ($response.Status -ne $states.Complete) {
+            $result.State = $response.Status
+            $result.Code = $response.Code
+            return $result
+        }
+        $result.State = $states.Partial
+        $result.Code = $errors.InvalidResponse
+        if ($items -isnot [array] -or ($entry.Discovery.Shape -eq 'Singleton' -and $items.Count -ne 1)) { return $result }
+        $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        $projected = [Collections.Generic.List[object]]::new()
+        foreach ($item in $items) {
+            $result.Code = $errors.IdentityMismatch
+            if ($Entry.IdentityKind -eq 'Revision') {
+                $failure = $errors.IdentityMismatch
+                $revision = Read-ApiRevision -Record $item -Parent $Parent -Context $Context -Failure ([ref]$failure)
+                $result.Code = $failure
+                if (-not $revision) { return $result }
+                if (-not $seen.Add($revision.ArmId)) { $result.Code = $errors.DuplicateIdentity; return $result }
+                $projected.Add($revision)
+                continue
+            }
+            if (-not (Test-ResourceIdentity -Record $item -Entry $identityEntry -ServiceId $serviceId -Bindings $route)) { return $result }
+            if (-not $seen.Add($item['id'])) {
+                $result.Code = $errors.DuplicateIdentity
+                return $result
+            }
+            $records = @($item)
+            if ($null -ne $entry.Detail) {
+                $bindings = $route.Clone()
+                if ($entry.Detail.Path -match '/\{(\w+)\}$') { $bindings[$Matches[1]] = $item['name'] }
+                $detail = $null
+                $result.Code = $errors.TransportFailed
+                $lookup = Invoke-ApimInventoryRead @read -Operation Detail -Identifiers $bindings -Data ([ref]$detail)
+                if ($lookup.Status -ne $states.Complete) {
+                    $result.Code = $lookup.Code
+                    return $result
+                }
+                $result.Code = $errors.IdentityMismatch
+                if ($detail -isnot [array] -or $detail.Count -ne 1 -or
+                    -not (Test-ResourceIdentity -Record $detail[0] -Entry $entry -ServiceId $serviceId -Bindings $route) -or
+                    -not [string]::Equals($detail[0]['id'],$item['id'],[StringComparison]::OrdinalIgnoreCase)) { return $result }
+                $records += $detail
+            }
+            $failure = $null
+            $result.Code = $errors.InvalidField
+            $resource = ConvertTo-InventoryResource -Entry $entry -Records $records -ServiceId $serviceId -Settings $settings -Failure ([ref]$failure) -Hints $Context.Hints
+            if ($null -eq $resource) {
+                $result.Code = $failure
+                return $result
+            }
+            if ($Parent) { $resource.ParentId = $Parent.ArmId }
+            $projected.Add($resource)
+        }
+        $Data.Value = $projected.ToArray()
+        $result.ItemCount = $projected.Count
+        $result.State = $states.Complete
+        $result.Completeness = $true
+        $result.Code = $null
+        return $result
+    } catch { if ($failure) { $result.Code = $failure }; return $result }
+}
+
+function Read-ApiRevision {
+    param($Record, $Parent, $Context, [ref] $Failure)
+    $id = Get-InventoryLeaf $Record 'apiId'
+    $number = Get-InventoryLeaf $Record 'apiRevision'
+    $current = Get-InventoryLeaf $Record 'isCurrent'
+    $online = Get-InventoryLeaf $Record 'isOnline'
+    if ($id -isnot [string] -or $number -isnot [string] -or $number -cnotmatch '\A[0-9]+\z' -or
+        $current -isnot [bool] -or ($null -ne $online -and $online -isnot [bool]) -or
+        -not [string]::Equals($id,"$($Parent.ArmId);rev=$number",[StringComparison]::OrdinalIgnoreCase)) { return }
+    $version = $Parent.Metadata['properties.apiRevision']
+    if ($version -and ($version -eq $number) -ne $current) { return }
+    $local = "$($Parent.LocalId);rev=$number"
+    $read = $Context.Read
+    $service = $read["$($read.Role)ResourceId"].TrimEnd('/')
+    $detail = $null
+    $response = Invoke-ApimInventoryRead @read -ResourceType Api -Operation Detail -Identifiers @{apiId=$local} -Data ([ref]$detail)
+    if ($response.Status -ne $Context.Settings.CollectionStates.Complete) { $Failure.Value=$response.Code; return }
+    if ($detail -isnot [array] -or $detail.Count -ne 1 -or
+        -not (Test-ResourceIdentity -Record $detail[0] -Entry $Context.Entries.Api -ServiceId $service -Bindings @{}) -or
+        -not [string]::Equals($detail[0]['id'],$id,[StringComparison]::OrdinalIgnoreCase)) { return }
+    $revision = Get-InventoryLeaf $detail[0] 'properties.apiRevision'
+    $flag = Get-InventoryLeaf $detail[0] 'properties.isCurrent'
+    if ($revision -isnot [string] -or $revision -cne $number -or
+        ($null -ne $flag -and ($flag -isnot [bool] -or $flag -ne $current))) { return }
+    $metadata = [ordered]@{apiRevision=$number;isCurrent=$current}
+    $available = $Context.Settings.Availability
+    $fields = [ordered]@{apiRevision=$available.Present;isCurrent=$available.Present;isOnline=$available.Missing}
+    if ($null -ne $online) { $metadata.isOnline = $online; $fields.isOnline = $available.Present }
+    $Failure.Value = $null
+    return [pscustomobject]@{
+        Type='ApiRevision'; LocalId=$local; ArmId=$id; ParentId=$Parent.ArmId
+        Scope=$Context.Entries.ApiRevision.Scope; Metadata=$metadata; References=@{}; FieldAvailability=$fields
+    }
+}
+
+function Read-InventoryType {
+    param($Context, $Entry, $Side, [ref] $Data)
+    $states = $Context.Settings.CollectionStates
+    $errors = $Context.Settings.Errors
+    $result = [pscustomobject]@{
+        Type=$Entry.ResourceType; Scope=$Entry.Scope; State=$states.NotImplemented
+        Code=$errors.DeferredScope; PageCount=0; ItemCount=$null; Completeness=$false
+    }
+    $Data.Value = $null
+    if ($Entry.ContractStatus -ne 'Documented') { $result.Code=$errors.UnverifiedOperation; return $result }
+    if ($Entry.AssessmentOnly) { return $result }
+    if (-not $Entry.ParentType -or $Entry.ParentType -eq 'Service') {
+        return Read-InventoryScope -Context $Context -Entry $Entry -Data $Data
+    }
+    $result.State = $states.Partial
+    $result.Code = $errors.ParentIncomplete
+    if (-not $Side.Resources.Contains($Entry.ParentType)) { return $result }
+    $parents = $Side.Resources[$Entry.ParentType]
+    if ($Entry.ParentType -eq 'Api') {
+        if ($Entry.ResourceType -eq 'ApiRevision') {
+            $parents = @($parents | Where-Object { $_.LocalId -notlike '*;rev=*' })
+            if (-not $parents.Count -and $Side.Resources.Api.Count) { return $result }
+        } else {
+            if (-not $Side.Resources.Contains('ApiRevision')) { return $result }
+            $known = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+            foreach ($api in $parents) { [void]$known.Add($api.ArmId) }
+            $parents = @($parents) + @($Side.Resources.ApiRevision | Where-Object {
+                -not $_.Metadata.isCurrent -and $known.Add($_.ArmId)
+            })
+        }
+    }
+    $combined = [Collections.Generic.List[object]]::new()
+    foreach ($parent in $parents) {
+        $children = $null
+        $part = Read-InventoryScope -Context $Context -Entry $Entry -Parent $parent -Data ([ref]$children)
+        $result.PageCount += $part.PageCount
+        if (-not $part.Completeness) { $result.Code=$part.Code; return $result }
+        if ($Entry.ResourceType -eq 'ApiRevision' -and @($children | Where-Object { $_.Metadata.isCurrent }).Count -ne 1) {
+            $result.Code = $errors.IdentityMismatch
+            return $result
+        }
+        $combined.AddRange([object[]]$children)
+    }
+    $Data.Value = $combined.ToArray()
+    $result.ItemCount = $combined.Count
+    $result.State = $states.Complete
+    $result.Completeness = $true
+    $result.Code = $null
+    return $result
+}
+
+function Invoke-ApimInventory {
+    <#
+    .SYNOPSIS
+        Runs both service inventories and publishes the private inventory pair and diagnostics.
+    .DESCRIPTION
+        Directory must be private and outside Git. Data receives private in-memory
+        collections only after logging succeeds. Deferred types prevent overall success.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string] $SourceResourceId,
+        [Parameter(Mandatory)][string] $TargetResourceId,
+        [Parameter(Mandatory)][string] $Directory,
+        [Parameter(Mandatory)][ref] $Data,
+        [object] $Overrides = @{}
+    )
+    $Data.Value = $null
+    $config = Get-ApimConfiguration -Overrides $Overrides
+    try {
+        $source = Resolve-ApimServiceIdentity $SourceResourceId
+        $target = Resolve-ApimServiceIdentity $TargetResourceId
+        if ($source.Path -eq $target.Path) { throw 'Identical services.' }
+    } catch { throw $config.Errors.InvalidInput }
+    Assert-ApimInventoryDestination -Directory $Directory
+    $request = @{SourceResourceId=$source.Path;TargetResourceId=$target.Path;Overrides=$Overrides}
+    $catalog = Get-ApimResourceCatalog
+    $entries = @{}
+    foreach ($entry in $catalog.Resources) { $entries[$entry.ResourceType] = $entry }
+    # Read root collections first, then revisions before any revision-scoped descendants.
+    $ordered = @($catalog.Resources | Where-Object { -not $_.ParentType -or $_.ParentType -eq 'Service' })
+    $ordered += $entries.ApiRevision
+    $ordered += @($catalog.Resources | Where-Object {
+        $_.ParentType -and $_.ParentType -ne 'Service' -and $_.ResourceType -ne 'ApiRevision'
+    })
+    $inventory = [ordered]@{Status=$config.CollectionStates.Complete}
+    & {
+        $unresolved = $false
+        @{Event=$config.Events.InventoryStarted}
+        foreach ($role in 'Source','Target') {
+            $side = [ordered]@{Collections=[ordered]@{};Resources=[ordered]@{};Relationships=@()}
+            $inventory[$role] = $side
+            $read = $request.Clone()
+            $read.Role = $role
+            $context = @{Read=$read;Settings=$config;Entries=$entries}
+            $hints = [Collections.Generic.List[object]]::new()
+            foreach ($entry in $ordered) {
+                $type = $entry.ResourceType
+                $items = $null
+                $context.Hints = [Collections.Generic.List[object]]::new()
+                $outcome = Read-InventoryType -Context $context -Entry $entry -Side $side -Data ([ref]$items)
+                $side.Collections[$type] = $outcome
+                if ($outcome.Completeness) {
+                    $side.Resources[$type] = $items
+                    $hints.AddRange($context.Hints)
+                } else { $inventory.Status = $config.CollectionStates.Partial }
+            }
+            $side.Relationships = @(Resolve-ApimRelationship -Resources $side.Resources -Entries $entries -Hints $hints -ServiceId $request["${role}ResourceId"])
+            $side.RelationshipState = $config.CollectionStates.Complete
+            foreach ($summary in $side.Collections.psbase.Values) {
+                if (-not $summary.Completeness -and $summary.State -ne $config.CollectionStates.NotImplemented) {
+                    $side.RelationshipState = $config.CollectionStates.Partial
+                    break
+                }
+            }
+            foreach ($edge in $side.Relationships) {
+                if ($edge.Resolution -ne 'RESOLVED') {
+                    $unresolved = $true
+                    $side.RelationshipState = $config.CollectionStates.Partial
+                    $inventory.Status = $config.CollectionStates.Partial
+                }
+            }
+            foreach ($type in $side.Collections.psbase.Keys) {
+                $outcome = $side.Collections[$type]
+                $eventRecord = @{
+                    Event=$config.Events.CollectionFinished; Role=$role; ResourceType=$type
+                    Identity=$request["${role}ResourceId"]; Status=$outcome.State
+                }
+                if ($outcome.Code) { $eventRecord.Code = $outcome.Code }
+                $eventRecord
+            }
+        }
+        $assessment = Get-ApimCapabilityAssessment -Source $inventory.Source -Target $inventory.Target
+        foreach ($role in 'Source','Target') {
+            $inventory[$role].Capabilities = $assessment[$role].Capabilities
+            $inventory[$role].Issues = $assessment[$role].Issues
+        }
+        $inventory.Comparison = $assessment.Comparison
+        if ($assessment.Comparison.HasGaps) { $inventory.Status = $config.CollectionStates.Partial }
+        try {
+            Write-ApimInventoryPair -Inventory $inventory -Directory $Directory -SourceId $source.Path -TargetId $target.Path
+        } catch {
+            $inventory.Status = $config.CollectionStates.Error
+            @{Event=$config.Events.InventoryFinished; Status=$inventory.Status; Code=$config.Errors.OutputFailed}
+            return
+        }
+        $finish = @{Event=$config.Events.InventoryFinished; Status=$inventory.Status}
+        if ($unresolved) {
+            $finish.Code = $config.Errors.UnresolvedReference
+        }
+        $finish
+    } | Write-ApimDiagnosticLog -Directory $Directory -Overrides $Overrides
+    if ($inventory.Status -eq $config.CollectionStates.Error) { throw $config.Errors.OutputFailed }
+    $Data.Value = $inventory
+    return $inventory.Status
+}
+
+Export-ModuleMember -Function Invoke-ApimInventoryCollection,Invoke-ApimInventory

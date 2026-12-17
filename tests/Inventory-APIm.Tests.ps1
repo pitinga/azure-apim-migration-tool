@@ -1,0 +1,302 @@
+#Requires -Version 7.6
+#Requires -Modules @{ ModuleName = 'Pester'; RequiredVersion = '6.3.0' }
+BeforeAll {
+    Import-Module "$PSScriptRoot/../src/modules/Inventory-APIm.psm1" -Force -ErrorAction Stop
+}
+Describe 'Service inventory projections' {
+    BeforeEach {
+        $script:source = '/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/demo/providers/Microsoft.ApiManagement/service/source-demo'
+        $script:target = $source.Replace('source-demo','target-demo')
+        $script:resources = 'stale'
+        $script:parameters = @{
+            SourceResourceId=$source
+            TargetResourceId=$target
+            Role='Source'
+            ResourceType='Api'
+            Data=[ref]$script:resources
+        }
+        $script:item = @{id="$source/apis/demo";name='demo';type='Microsoft.ApiManagement/service/apis';properties=@{path='';isCurrent=$false;apiRevision='2';serviceUrl='SyntheticCanary'}}
+        $script:discovery = @($item)
+        $script:detail = $item
+        Mock -ModuleName Inventory-APIm Invoke-ApimInventoryRead {
+            $Data.Value = if ($Operation -eq 'Detail') { ,@($script:detail) } else { ,$script:discovery }
+            [pscustomobject]@{Status='COMPLETE';Code=$null;Pages=1}
+        }
+    }
+    It 'keeps a valid empty root API path and false flag without leaking raw data' {
+        $result = Invoke-ApimInventoryCollection @parameters
+        $result.State | Should -Be COMPLETE
+        $resources[0].metadata['properties.path'] | Should -BeExactly ''
+        $resources[0].metadata['properties.isCurrent'] | Should -BeFalse
+        ($resources,$result | ConvertTo-Json -Depth 12) | Should -Not -Match 'SyntheticCanary|serviceUrl'
+    }
+
+    It 'reports verified emptiness only after traversal' {
+        $script:discovery = @()
+        $result = Invoke-ApimInventoryCollection @parameters
+        $result.Completeness | Should -BeTrue
+        $result.ItemCount | Should -Be 0
+        ($resources -is [array]) | Should -BeTrue
+        Should -Invoke Invoke-ApimInventoryRead -ModuleName Inventory-APIm -Exactly -Times 1
+    }
+
+    It 'rejects <_> before detail' -ForEach 'foreign','type','traversal','name','array' {
+        switch ($_) {
+            foreign { $item.id = "$target/apis/demo" }
+            type { $item.type = 'Microsoft.ApiManagement/service/users' }
+            traversal { $item.name = '..'; $item.id = "$source/apis/.." }
+            name { $item.name = 'other' }
+            array { $item.id = @($item.id) }
+        }
+        $result = Invoke-ApimInventoryCollection @parameters
+        $result.Code | Should -Be IDENTITY_MISMATCH
+        $result.Completeness | Should -BeFalse
+        $resources | Should -BeNullOrEmpty
+        Should -Invoke Invoke-ApimInventoryRead -ModuleName Inventory-APIm -Exactly -Times 1
+    }
+
+    It 'rejects repeated identities without yielding a partial array' {
+        $script:discovery = @($item,$item)
+        (Invoke-ApimInventoryCollection @parameters).Code | Should -Be DUPLICATE_IDENTITY
+        $resources | Should -BeNullOrEmpty
+    }
+
+    It 'fills a missing field from detail and records optional omissions' {
+        $script:detail = $item.Clone()
+        $detail.properties = @{path='demo'}
+        $item.properties = @{}
+        (Invoke-ApimInventoryCollection @parameters).State | Should -Be COMPLETE
+        $resources[0].Metadata['properties.path'] | Should -BeExactly 'demo'
+        $resources[0].FieldAvailability['properties.apiVersion'] | Should -Be MISSING
+    }
+
+    It 'preserves exact revision identities and bindings' {
+        $item.name = 'demo;rev=2'
+        $item.id += ';rev=2'
+        (Invoke-ApimInventoryCollection @parameters).State | Should -Be COMPLETE
+        $resources[0].LocalId | Should -BeExactly 'demo;rev=2'
+        Should -Invoke Invoke-ApimInventoryRead -ModuleName Inventory-APIm -Exactly -Times 1 -ParameterFilter {
+            $Operation -eq 'Detail' -and $Identifiers.apiId -ceq 'demo;rev=2'
+        }
+        $item.properties.apiRevision = '3'
+        (Invoke-ApimInventoryCollection @parameters).Code | Should -Be IDENTITY_MISMATCH
+    }
+
+    It 'fails closed on missing, contradictory and malformed values' {
+        $script:detail = $item.Clone()
+        $detail.properties = @{path='other'}
+        (Invoke-ApimInventoryCollection @parameters).Code | Should -Be CONFLICTING_FIELD
+        $script:detail = $item
+        $item.properties = @{}
+        (Invoke-ApimInventoryCollection @parameters).Code | Should -Be MISSING_FIELD
+        foreach ($bad in @(@{password='SyntheticCanary'},$false,1,"demo`r`nsecret")) {
+            $item.properties.path = $bad
+            (Invoke-ApimInventoryCollection @parameters).Code | Should -Be INVALID_FIELD
+        }
+        $item.properties.path = @('SyntheticCanary')
+        (Invoke-ApimInventoryCollection @parameters).Code | Should -Be INVALID_FIELD
+        $resources | Should -BeNullOrEmpty
+    }
+
+    It 'does not mix conflicting list and detail IDs' {
+        $script:detail = $item.Clone()
+        $detail.name = 'another'
+        $detail.id = "$source/apis/another"
+        (Invoke-ApimInventoryCollection @parameters).Code | Should -Be IDENTITY_MISMATCH
+    }
+
+    It 'keeps a detail denial partial' {
+        Mock -ModuleName Inventory-APIm Invoke-ApimInventoryRead -ParameterFilter { $Operation -eq 'Detail' } {
+            @{Status='DENIED';Code='ACCESS_DENIED';Pages=0}
+        }
+        $result = Invoke-ApimInventoryCollection @parameters
+        $result.State | Should -Be PARTIAL
+        $result.Code | Should -Be ACCESS_DENIED
+        $result.ItemCount | Should -BeNullOrEmpty
+        $resources | Should -BeNullOrEmpty
+    }
+
+    It 'defers deeper and unverified operations without transport' {
+        foreach ($type in 'Operation','WorkspaceApi','WorkspaceGatewayLink','Unknown') {
+            $parameters.ResourceType = $type
+            (Invoke-ApimInventoryCollection @parameters).State | Should -Be NOT_IMPLEMENTED
+        }
+        Should -Invoke Invoke-ApimInventoryRead -ModuleName Inventory-APIm -Exactly -Times 0
+    }
+
+    It 'validates references and limits subscriptions to metadata' {
+        $parameters.ResourceType = 'Subscription'
+        $item.id = "$source/subscriptions/demo"
+        $item.type = 'Microsoft.ApiManagement/service/subscriptions'
+        $item.properties = @{ownerId='/users/demo';scope='/apis';state='active';primaryKey='SyntheticCanary';secondaryKey='SyntheticCanary'}
+        (Invoke-ApimInventoryCollection @parameters).State | Should -Be COMPLETE
+        $resources[0].References['properties.ownerId'] | Should -BeExactly '/users/demo'
+        ($resources | ConvertTo-Json -Depth 10) | Should -Not -Match 'Canary|primaryKey|secondaryKey'
+        $item.properties.ownerId = "$target/users/demo"
+        (Invoke-ApimInventoryCollection @parameters).Code | Should -Be INVALID_FIELD
+    }
+
+    It 'projects <Resource> without secret-bearing properties' -ForEach @(
+        @{Resource='NamedValue';Route='namedValues';Props=@{displayName='demo';secret=$true;value='SyntheticCanary'}}
+        @{Resource='Backend';Route='backends';Props=@{protocol='http';credentials=@{header='SyntheticCanary'}}}
+        @{Resource='User';Route='users';Props=@{state='active';email='SyntheticCanary'}}
+        @{Resource='Certificate';Route='certificates';Props=@{password='SyntheticCanary';data='SyntheticCanary'}}
+        @{Resource='ServicePolicy';Route='policies';Props=@{format='xml';value='<policy>SyntheticCanary</policy>'}}
+        @{Resource='PolicyFragment';Route='policyFragments';Props=@{value='<fragment>SyntheticCanary</fragment>'}}
+        @{Resource='ServiceSchema';Route='schemas';Props=@{schemaType='json';document=@{value='SyntheticCanary'}}}
+    ) {
+        $parameters.ResourceType = $Resource
+        if ($Resource -eq 'ServicePolicy') { $item.name = 'policy' }
+        $item.id = "$source/$Route/$($item.name)"
+        $item.type = "Microsoft.ApiManagement/service/$Route"
+        $item.properties = $Props
+        (Invoke-ApimInventoryCollection @parameters).State | Should -Be COMPLETE
+        ($resources | ConvertTo-Json -Depth 10) | Should -Not -Match 'SyntheticCanary'
+        if ($Resource -in 'ServicePolicy','PolicyFragment') {
+            $resources[0].FieldAvailability['properties.value'] | Should -Be MEMORY_ONLY
+            $item.properties.value = $null
+            (Invoke-ApimInventoryCollection @parameters).Code | Should -Be MISSING_FIELD
+        }
+    }
+
+    It 'projects <Resource> from nonempty service collections' -ForEach @(
+        @{Resource='Product';Route='products';Props=@{subscriptionRequired=$false;subscriptionsLimit=0}}
+        @{Resource='Group';Route='groups';Props=@{displayName='demo'}}
+        @{Resource='ApiVersionSet';Route='apiVersionSets';Props=@{versioningScheme='Segment'}}
+        @{Resource='Tag';Route='tags';Props=@{displayName='demo'}}
+        @{Resource='Logger';Route='loggers';Props=@{loggerType='demo';credentials=@{secret='SyntheticCanary'}}}
+        @{Resource='ServiceDiagnostic';Route='diagnostics';Props=@{loggerId='/loggers/demo'}}
+        @{Resource='AuthorizationServer';Route='authorizationServers';Props=@{clientSecret='SyntheticCanary'}}
+        @{Resource='OpenIdConnectProvider';Route='openidConnectProviders';Props=@{clientSecret='SyntheticCanary'}}
+        @{Resource='CredentialProvider';Route='authorizationProviders';Props=@{oauth2=@{token='SyntheticCanary'}}}
+        @{Resource='ExternalCache';Route='caches';Props=@{connectionString='SyntheticCanary'}}
+        @{Resource='Gateway';Route='gateways';Props=@{}}
+        @{Resource='Workspace';Route='workspaces';Props=@{displayName='demo'}}
+    ) {
+        $parameters.ResourceType = $Resource
+        $item.id = "$source/$Route/demo"
+        $item.type = "Microsoft.ApiManagement/service/$Route"
+        $item.properties = $Props
+        (Invoke-ApimInventoryCollection @parameters).State | Should -Be COMPLETE
+        $resources[0].ParentId | Should -BeExactly $source
+        ($resources | ConvertTo-Json -Depth 10) | Should -Not -Match 'SyntheticCanary'
+    }
+
+    It 'rejects a secret reference with appended query data' {
+        $parameters.ResourceType = 'NamedValue'
+        $item.id = "$source/namedValues/demo"
+        $item.type = 'Microsoft.ApiManagement/service/namedValues'
+        $item.properties = @{displayName='demo';keyVault=@{secretIdentifier='https://example.invalid/secrets/demo?key=SyntheticCanary'}}
+        (Invoke-ApimInventoryCollection @parameters).Code | Should -Be INVALID_FIELD
+        $resources | Should -BeNullOrEmpty
+    }
+
+    It 'blocks the reserved managed gateway before any gateway detail read' {
+        $parameters.ResourceType = 'Gateway'
+        $item.id = "$source/gateways/managed"
+        $item.name = 'managed'
+        $item.type = 'Microsoft.ApiManagement/service/gateways'
+        (Invoke-ApimInventoryCollection @parameters).Code | Should -Be IDENTITY_MISMATCH
+        Should -Invoke Invoke-ApimInventoryRead -ModuleName Inventory-APIm -Times 1 -Exactly
+    }
+
+    It 'projects both roles and produces only typed log records' {
+        Mock -ModuleName Inventory-APIm Invoke-ApimInventoryRead {
+            $id = if ($Role -eq 'Source') { $SourceResourceId } else { $TargetResourceId }
+            $sku = if ($Role -eq 'Source') { 'Developer' } else { 'StandardV2' }
+            $Data.Value = @()
+            if ($ResourceType -eq 'Service') {
+                $Data.Value = @(@{name=$id.Split('/')[-1];id=$id;type='Microsoft.ApiManagement/service';sku=@{name=$sku;capacity=0};identity='SyntheticCanary'})
+            }
+            @{Status='COMPLETE';Pages=1;Code=$null}
+        }
+        $dir = [IO.Directory]::CreateDirectory((Join-Path $TestDrive 'pair')).FullName
+        if (-not $IsWindows) { [IO.File]::SetUnixFileMode($dir,[IO.UnixFileMode]448) }
+        $pair = $null
+        Invoke-ApimInventory -SourceResourceId $source -TargetResourceId $target -Directory $dir -Data ([ref]$pair) | Should -Be PARTIAL
+        $pair.Source.Resources.Service[0].Metadata['sku.name'] | Should -Be Developer
+        $pair.Target.Resources.Service[0].Metadata['sku.name'] | Should -Be StandardV2
+        $pair.Source.Capabilities.Sku | Should -Be Developer
+        $pair.Target.Capabilities.Sku | Should -Be StandardV2
+        $pair.Target.Capabilities.Collections.WorkspaceApi.ReadState | Should -Be NOT_IMPLEMENTED
+        $pair.Target.Capabilities.Collections.WorkspaceApi.Presence | Should -Be UNKNOWN
+        $pair.Target.Issues.Code | Should -Contain INCOMPLETE_COLLECTION
+        $pair.Comparison.HasGaps | Should -BeTrue
+        $pair.Comparison.WriteSupport | Should -Be UNKNOWN
+        $pair.Source.Collections.Count | Should -Be 76
+        $pair.Target.Collections.WorkspaceApi.State | Should -Be NOT_IMPLEMENTED
+        $pair.Source.Resources.Count | Should -Be 46
+        Should -Invoke Invoke-ApimInventoryRead -ModuleName Inventory-APIm -Times 44 -Exactly
+        ($pair | ConvertTo-Json -Depth 12) | Should -Not -Match 'SyntheticCanary'
+        foreach ($file in Get-ChildItem -LiteralPath $dir -Filter '*.json') {
+            [IO.File]::ReadAllText($file.FullName) | Should -Not -Match 'SyntheticCanary|MissingCanary'
+        }
+        foreach ($file in Get-ChildItem -LiteralPath $dir | Where-Object { $_.Extension -in '.log','.jsonl' }) {
+            [IO.File]::ReadAllText($file.FullName) | Should -Not -Match 'SyntheticCanary|source-demo|target-demo|StandardV2'
+        }
+        (Get-Content -LiteralPath (Join-Path $dir 'migration-ai.jsonl')).Count | Should -Be 154
+    }
+}
+
+Describe 'Inventory and GET transport integration' {
+    BeforeEach {
+        $script:service = '/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/demo/providers/Microsoft.ApiManagement/service/source-demo'
+        $script:output = 'stale'
+        $script:args9 = @{
+            SourceResourceId=$service; TargetResourceId=$service.Replace('source-demo','target-demo')
+            Role='Source'; ResourceType='Api'; Data=[ref]$script:output
+        }
+        Mock -ModuleName Arm-Client Get-ApimReadToken { [Net.NetworkCredential]::new('', 'SyntheticToken').SecurePassword }
+        Mock -ModuleName Arm-Client Invoke-ArmPage {
+            $url = [uri]$Address
+            $second = $url.Query.Contains('skip')
+            if ($second -and $script:denySecond) { return @{Status=403;Body='SyntheticCanary'} }
+            $name = if ($second -or $url.AbsolutePath.EndsWith('/two')) { 'two' } else { 'one' }
+            $api = @{id="$service/apis/$name";name=$name;type='Microsoft.ApiManagement/service/apis';properties=@{path=$name;serviceUrl='SyntheticCanary'}}
+            if ($url.AbsolutePath.EndsWith('/apis')) {
+                $payload = @{value=@($api)}
+                if (-not $second) { $payload.nextLink = $url.AbsoluteUri + '&$skip=1' }
+            } else { $payload = $api }
+            @{Status=200;Body=($payload | ConvertTo-Json -Depth 8)}
+        }
+    }
+
+    It 'checks details for resources from both pages' {
+        $script:denySecond = $false
+        $result = Invoke-ApimInventoryCollection @args9
+        $result.State | Should -Be COMPLETE
+        $result.PageCount | Should -Be 2
+        $result.ItemCount | Should -Be 2
+        $output.LocalId | Should -Be @('one','two')
+        ($output | ConvertTo-Json -Depth 10) | Should -Not -Match 'SyntheticCanary'
+        Should -Invoke Invoke-ArmPage -ModuleName Arm-Client -Times 4 -Exactly
+    }
+
+    It 'discards page one after a failed continuation without reading details' {
+        $script:denySecond = $true
+        $result = Invoke-ApimInventoryCollection @args9
+        $result.State | Should -Be PARTIAL
+        $result.PageCount | Should -Be 1
+        $result.Code | Should -Be ACCESS_DENIED
+        $output | Should -BeNullOrEmpty
+        Should -Invoke Invoke-ArmPage -ModuleName Arm-Client -Times 2 -Exactly
+    }
+
+    It 'does not mistake an absent schema body for verified detail' {
+        $args9.ResourceType = 'ServiceSchema'
+        Mock -ModuleName Arm-Client Invoke-ArmPage {
+            $schema = @{id="$service/schemas/demo";name='demo';type='Microsoft.ApiManagement/service/schemas';properties=@{schemaType='json'}}
+            if (([uri]$Address).AbsolutePath.EndsWith('/schemas')) { $schema = @{value=@($schema)} }
+            @{Status=200;Body=($schema | ConvertTo-Json -Depth 8)}
+        }
+        (Invoke-ApimInventoryCollection @args9).Code | Should -Be MISSING_FIELD
+        $output | Should -BeNullOrEmpty
+    }
+
+    It 'blocks an identical pair before creating logs or requesting tokens' {
+        $pair = 'stale'
+        { Invoke-ApimInventory -SourceResourceId $service -TargetResourceId ($service.ToUpperInvariant()+'/') -Directory $TestDrive -Data ([ref]$pair) } | Should -Throw -ExpectedMessage 'INVALID_INPUT'
+        $pair | Should -BeNullOrEmpty
+        Should -Invoke Get-ApimReadToken -ModuleName Arm-Client -Times 0 -Exactly
+    }
+}

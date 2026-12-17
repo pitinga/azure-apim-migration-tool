@@ -3,3 +3,19 @@
 # Specifications
 
 Armazene requisitos funcionais e não funcionais, contratos de API, formatos e critérios de aceite versionados. Nomeie por componente (api-contract.md, requirements.md). Identifique requisitos de forma estável; diferencie proposta, aprovado e implementado. Não misture planos de execução ou logs de testes. Consulte antes de implementar, testar ou mudar contratos; atualize com aprovação e referências verificadas.
+
+- [Resource catalog v1](resource-catalog-v1.md) — M1-5 contract, module interface, REST scope, feature evidence and verification limits.
+
+- [Configuration v1](configuration-v1.md) — read-only shared inventory settings and supported limits.
+
+- [Inventory transport v1](inventory-transport-v1.md) — M1-7 GET-only reads and credential boundaries.
+
+- [Local diagnostic events v1](diagnostics-v1.md) — M1-8 producer contract, pseudonymization and local output safety.
+
+- [Service inventory projections v1](inventory-projections-v1.md) — M1-9 collection outcomes and private in-memory data.
+
+- [Child discovery and relationship resolution v1](inventory-relationships-v1.md) — M1-10 scope, revision checks and policy boundaries.
+
+- [Capability evidence and gaps v1](capabilities-v1.md) — M1-11 tier support, read observations and published limit scenarios.
+
+- [Private inventory files v1](inventory-output-v1.md) — M1-12 schema, integrity checks and partial output handling.
