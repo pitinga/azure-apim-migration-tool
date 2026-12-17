@@ -50,9 +50,11 @@ function Get-ChildObservation {
                 foreach ($child in $Index.Children[$key]) {
                     $ids.Add($child.ArmId)
                     # Related views represent associations, not physical children.
-                    if ($entry.IdentityKind -eq 'RelatedResource' -or -not $Candidates.ContainsKey($child.ArmId)) { $outside.Add($child.ArmId) }
+                    if ($entry.IdentityKind -ne 'RelatedResource') {
+                        if (-not $Candidates.ContainsKey($child.ArmId)) { $outside.Add($child.ArmId) }
+                        $queue.Enqueue($child)
+                    }
                     if ($Excluded.Contains($child.ArmId)) { $denied.Add($child.ArmId) }
-                    if ($entry.IdentityKind -ne 'RelatedResource') { $queue.Enqueue($child) }
                 }
             }
             $result.Add([pscustomobject]@{

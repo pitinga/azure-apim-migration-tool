@@ -114,8 +114,8 @@ function Get-ApimConfiguration {
                 ProductApi='ProductApiLink'; ProductGroup='ProductGroupLink'
                 ApiTag='TagApiLink'; ProductTag='TagProductLink'; OperationTag='TagOperationLink'
             }
-            AccessEvidenceTypes = @('Subscription','User','Group','GroupMember','Product','ProductApi','ProductApiLink','ProductGroup','ProductGroupLink','Api','CredentialAccessPolicy')
-            AccessEdgeKinds = @('ProductApi','ProductGroup','GroupMember','properties.ownerId','properties.scope','AllApis')
+            AccessEvidenceTypes = [Array]::AsReadOnly([string[]]@('Subscription','User','Group','GroupMember','Product','ProductApi','ProductApiLink','ProductGroup','ProductGroupLink','Api','CredentialAccessPolicy'))
+            AccessEdgeKinds = [Array]::AsReadOnly([string[]]@('ProductApi','ProductGroup','GroupMember','properties.ownerId','properties.scope','AllApis'))
         }
         CollectionStates = ConvertTo-ReadOnlyMap @{
             Complete = 'COMPLETE'

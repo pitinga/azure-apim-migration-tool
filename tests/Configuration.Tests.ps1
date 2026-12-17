@@ -74,10 +74,17 @@ Describe 'M1 inventory configuration' {
         $options.maxretries = 2
         $first.Limits.MaxRetries | Should -Be 0
         { $first['Mode'] = 'Other' } | Should -Throw
-        foreach ($section in @('Limits','Schemas','Files','CollectionStates','Availability','CapabilityIssues','Events','Errors')) {
+        foreach ($section in @('Limits','Schemas','Files','Planning','CollectionStates','Availability','CapabilityIssues','Events','Errors')) {
             $map = $first[$section]
             $key = @($map.Keys)[0]
             { $map[$key] = 42 } | Should -Throw
+        }
+        foreach ($listName in @('AccessEvidenceTypes','AccessEdgeKinds')) {
+            $list = $first.Planning[$listName]
+            $original = $list[0]
+            { $list[0] = 'Mutated' } | Should -Throw
+            { $list.Add('Mutated') } | Should -Throw
+            $list[0] | Should -BeExactly $original
         }
         (Get-ApimConfiguration).Limits.MaxRetries | Should -Be 3
     }

@@ -126,6 +126,11 @@ Describe 'Scope and access observations' {
         $links.Evidence | Should -Contain UNRESOLVED
         $links.Evidence | Should -Contain INCONSISTENT
         ($links | Where-Object Evidence -eq MISSING_EDGE).LinkIds | Should -Be '/source/products/p/apiLinks/orphan'
+        $productApiView = $scope.Source.Children | Where-Object { $_.ParentId -eq '/source/products/p' -and $_.Type -eq 'ProductApi' }
+        $productApiView.Observed | Should -Be '/source/apis/a'
+        $productApiView.OutsideClosure | Should -BeNullOrEmpty
+        $productApiLinks = $scope.Source.Children | Where-Object { $_.ParentId -eq '/source/products/p' -and $_.Type -eq 'ProductApiLink' }
+        $productApiLinks.OutsideClosure | Should -Be '/source/products/p/apiLinks/orphan'
         foreach ($association in $scope.Target.Associations) { $association.ExplicitLinks.Count | Should -Be 0 }
     }
 
