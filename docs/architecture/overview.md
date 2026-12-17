@@ -2,7 +2,7 @@
 
 # Architecture overview — proposed implementation
 
-Product direction accepted; exact internal interfaces, module boundaries, CLI flags and packaging details below remain subject to implementation review. M1-5 introduces the pure Resource-Catalog module and offline catalog tests. The remaining runtime modules, launcher and inventory execution are pending.
+Product direction accepted; exact internal interfaces, module boundaries, CLI flags and packaging details below remain subject to implementation review. M1-5 provides the resource catalog. M1-6 adds [read-only configuration](../specifications/configuration-v1.md) and offline tests. The remaining runtime modules, launcher and inventory execution are pending.
 
 ## Distribution and source layout
 ```text

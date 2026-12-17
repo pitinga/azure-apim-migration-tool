@@ -14,5 +14,17 @@ Use PowerShell 7.6 LTS. Native smoke tests have no external module dependencies.
 ```powershell
 pwsh -NoProfile -NonInteractive -File ./tests/Test-ResourceCatalog.ps1
 pwsh -NoProfile -NonInteractive -Command 'Import-Module Pester -RequiredVersion 6.3.0; Invoke-Pester ./tests/Resource-Catalog.Tests.ps1 -CI'
-pwsh -NoProfile -NonInteractive -Command 'Import-Module PSScriptAnalyzer -RequiredVersion 1.25.0; $issues = @(Invoke-ScriptAnalyzer -Path ./src -Recurse) + @(Invoke-ScriptAnalyzer -Path ./tests -Recurse); $issues; if ($issues.Count -gt 0) { exit 1 }'
+pwsh -NoProfile -NonInteractive -Command '$ErrorActionPreference="Stop"; Import-Module PSScriptAnalyzer -RequiredVersion 1.25.0; [void](Invoke-ScriptAnalyzer -ScriptDefinition "Export-ModuleMember -Function Get-SyntheticItem" -IncludeRule PSAvoidReservedCharInCmdlet); $issues = @(Invoke-ScriptAnalyzer -Path ./src -Recurse) + @(Invoke-ScriptAnalyzer -Path ./tests -Recurse); $issues; if ($issues.Count -gt 0) { exit 1 }'
 ```
+
+## M1-6 configuration and catalog regression
+
+Run from the repository root with the versions above. These offline tests require no Azure identity.
+
+```powershell
+pwsh -NoProfile -NonInteractive -Command 'Import-Module Pester -RequiredVersion 6.3.0 -ErrorAction Stop; Invoke-Pester -Path ./tests -CI'
+```
+
+Configuration tests cover defaults, override boundaries and types, snapshot isolation, rejected settings and catalog separation. They do not exercise a transport or write guard.
+
+PowerShell 7.6.9 and PSScriptAnalyzer 1.25.0 intermittently threw an internal exception resolving Export-ModuleMember metadata on cold startup. The analyzer command initializes the affected rule on a synthetic declaration before scanning both trees with the full default rules. Treat any analyzer exception as a failed check.
