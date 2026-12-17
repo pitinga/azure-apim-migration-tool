@@ -32,11 +32,11 @@ Verification checks the archive, extracts and imports modules, and cleans up its
 pwsh -NoProfile -NonInteractive -File ./Azure-APIm-Migration-Tool.ps1 -Mode Inventory -SourceResourceId $SourceResourceId -TargetResourceId $TargetResourceId -OutputDirectory $OutputDirectory
 ```
 
-Exit 0 indicates successful package verification or complete inventory. Exit 2 indicates incomplete inventory. Other execution errors also return nonzero. Expect PARTIAL with the current 46 of 76 eligible types. Never promote a partial result to an approved plan. Keep the entire output private.
+Exit 0 indicates successful package verification or complete inventory. Exit 2 indicates incomplete inventory. Other execution errors also return nonzero. Expect PARTIAL with the current 46 of 76 eligible types. Never promote a partial result to an executable migration plan. Keep the entire output private.
 
 ## M2 offline selection preview
 
-The [selection guide](docs/plans/feature-selection-v1.md) describes the private selection.json input and the AnalyzeSelection mode. It reviews explicit roots, outgoing dependencies, observed descendants, policy scopes, links and access context across a verified inventory pair without Azure access. It also assesses documented SKU features, additive selected-resource estimates against published limits, projection differences, potential alternate-ID collisions and blocked dependents. Effective capacity, policy and access equivalence, and safe writes remain unverified. Results remain BLOCKED with exit 2. No executable plan or approval is generated.
+The [selection guide](docs/plans/feature-selection-v1.md) describes the private selection.json input and the AnalyzeSelection mode. It reviews explicit roots, outgoing dependencies, observed descendants, policy scopes, links and access context across a verified inventory pair without Azure access. It also assesses documented SKU features, additive selected-resource estimates against published limits, projection differences, potential alternate-ID collisions and blocked dependents. Effective capacity, policy and access equivalence, and safe writes remain unverified. Results remain BLOCKED with exit 2. AnalyzeSelection generates no files. CreatePlan creates a private, non-replacing plan.json; VerifyApproval checks an explicit local review-only decision bound to the exact plan bytes and revalidated inputs. Even successful verification returns BLOCKED and exit 2; no executable plan or migration authorization is generated.
 
 ## Navigation
 - [AGENTS.md](AGENTS.md): mandatory governance.

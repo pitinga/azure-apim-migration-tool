@@ -70,12 +70,16 @@ function Get-ApimConfiguration {
         Limits = $limits
         Schemas = ConvertTo-ReadOnlyMap @{
             Inventory = 1
+            Plan = 1
+            Approval = 1
             Event = 1
             AiLog = 1
         }
         Files = ConvertTo-ReadOnlyMap @{
             PendingSuffix = '.pending'
             Selection = 'selection.json'
+            Plan = 'plan.json'
+            Approval = 'approval.json'
             Source = 'source.json'
             Target = 'target.json'
             PrivateLog = 'migration-private.log'
@@ -83,6 +87,13 @@ function Get-ApimConfiguration {
         }
         Planning = ConvertTo-ReadOnlyMap @{
             SelectionLimitBytes = 1MB
+            PlanLimitBytes = 64MB
+            ApprovalLimitBytes = 8KB
+            InventoryMaxAgeMinutes = 60
+            ApprovalDecision = 'APPROVE_REVIEW_ONLY'
+            ApprovalScope = 'REVIEW_ONLY'
+            PlanFailed = 'PLAN_FAILED'
+            ApprovalFailed = 'APPROVAL_FAILED'
             Failed = 'SELECTION_FAILED'
             Blocked = 'BLOCKED'
             Compatibility = ConvertTo-ReadOnlyMap @{

@@ -50,13 +50,14 @@ Describe 'Source review of inventory dispatch boundaries' {
             'Azure-Authentication $process.Start()'
             'Inventory-Output [IO.File]::Move($Pending,$Path,$false)'
             'Logging [IO.File]::Move($pending,$path,$false)'
+            'Plan-Approval [IO.File]::Move($pending,$path,$false)'
         )
     }
 }
 
 Describe 'Isolated source imports' {
     It 'loads each module alone with explicit exports and no unexpected output' {
-        $modules.Count | Should -Be 16
+        $modules.Count | Should -Be 17
         foreach ($module in $modules) {
             $shell = [powershell]::Create()
             try {

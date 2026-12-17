@@ -2,7 +2,7 @@
 
 # Architecture overview — proposed implementation
 
-Product direction accepted; exact internal interfaces, module boundaries, CLI flags and packaging details below remain subject to implementation review. M1-5 provides the resource catalog. M1-6 adds [read-only configuration](../specifications/configuration-v1.md) and offline tests. M1-7 adds [GET-only transport](../specifications/inventory-transport-v1.md) with explicit subscription selection. M1-9 adds [service inventory projections](../specifications/inventory-projections-v1.md). M1-10 adds [child discovery and private relationship graphs](../specifications/inventory-relationships-v1.md). M1-11 adds [offline capability assessment](../specifications/capabilities-v1.md). M1-12 adds [private versioned output](../specifications/inventory-output-v1.md). M1-14 adds the [offline-tested standalone build](../../scripts/README.md). [M2 selection review](../plans/feature-selection-v1.md) consumes verified inventory snapshots without Azure access. Selection-Scope reviews physical descendants, observed associations, effective policy evidence and access risks independently of the selection closure. Selection-Compatibility compares only verified private projections and documented feature/limit evidence. It propagates evidence-related blockers without authorizing writes. Every review is blocked.
+Product direction accepted; exact internal interfaces, module boundaries, CLI flags and packaging details below remain subject to implementation review. M1-5 provides the resource catalog. M1-6 adds [read-only configuration](../specifications/configuration-v1.md) and offline tests. M1-7 adds [GET-only transport](../specifications/inventory-transport-v1.md) with explicit subscription selection. M1-9 adds [service inventory projections](../specifications/inventory-projections-v1.md). M1-10 adds [child discovery and private relationship graphs](../specifications/inventory-relationships-v1.md). M1-11 adds [offline capability assessment](../specifications/capabilities-v1.md). M1-12 adds [private versioned output](../specifications/inventory-output-v1.md). M1-14 adds the [offline-tested standalone build](../../scripts/README.md). [M2 selection review](../plans/feature-selection-v1.md) consumes verified inventory snapshots without Azure access. Selection-Scope reviews physical descendants, observed associations, effective policy evidence and access risks independently of the selection closure. Selection-Compatibility compares only verified private projections and documented feature/limit evidence. It propagates evidence-related blockers without authorizing writes. Plan-Approval publishes deterministic private blocked reviews and verifies an explicit content-bound review-only decision with a local age check; it cannot produce migration authorization. Every review is blocked.
 
 ## Distribution and source layout
 ```text
@@ -17,6 +17,7 @@ src/
     Logging.psm1
     Anonymization.psm1
     Inventory-APIm.psm1
+    Plan-Approval.psm1
     Plan-Migration-APIm.psm1
     Execute-Migration-APIm.psm1
     Validate-Migration-APIm.psm1
@@ -41,6 +42,7 @@ The source launcher is maintained separately from the generated standalone relea
 | Anonymization | Pure allowlisted projection, alias assignment and validation for AI diagnostics |
 | Inventory-APIm | Read-only inventory and collection outcomes |
 | Plan-Migration-APIm | Selection, compatibility, conflict and dependency plan |
+| Plan-Approval | Private review plan publication and review-only acknowledgment |
 | Execute-Migration-APIm | Approved strictly additive target-only operations through the P0 gate; transient credential handling |
 | Validate-Migration-APIm | Static and separately authorized runtime verification |
 

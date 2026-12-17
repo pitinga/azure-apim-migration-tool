@@ -94,4 +94,31 @@ function Assert-ApimFileDigest {
     } finally { $stream.Dispose() }
 }
 
-Export-ModuleMember -Function Assert-ApimFileDigest,Assert-ApimPrivateAccess,Assert-ApimPrivateDirectory,Open-ApimPrivateWriter
+function Read-ApimPrivateSnapshot {
+    <#
+    .SYNOPSIS
+        Reads a bounded snapshot from a trusted private directory.
+    #>
+    param([string] $Path,[long] $Limit)
+    $file = [IO.FileInfo]::new($Path)
+    Assert-ApimPrivateAccess $file
+    $stream = $file.OpenRead()
+    try {
+        $length = $stream.Length
+        if ($length -gt $Limit) { throw 'Oversized private input.' }
+        $bytes = [byte[]]::new($length)
+        $stream.ReadExactly($bytes,0,$bytes.Length)
+        return ,$bytes
+    } finally { $stream.Dispose() }
+}
+
+function Get-ApimByteDigest {
+    <#
+    .SYNOPSIS
+        Computes the lowercase SHA-256 of an in-memory byte snapshot.
+    #>
+    param([byte[]] $Bytes)
+    return [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData($Bytes))
+}
+
+Export-ModuleMember -Function Assert-ApimFileDigest,Assert-ApimPrivateAccess,Assert-ApimPrivateDirectory,Open-ApimPrivateWriter,Read-ApimPrivateSnapshot,Get-ApimByteDigest

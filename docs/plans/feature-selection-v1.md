@@ -1,6 +1,6 @@
 ---
 goal: "Review an explicit selection and dependencies offline"
-version: "1.2"
+version: "1.3"
 date_created: "2026-12-17"
 last_updated: "2026-12-17"
 owner: "contributor"
@@ -27,8 +27,9 @@ tags: [planning, security, m2]
 | M2-3 | Review reachable outgoing dependencies, exclusions, unresolved edges, cycles and target ID observations | Complete offline |
 | M2-4 | Review child coverage, explicit links, access implications and effective policy evidence by resource type | Complete offline |
 | M2-5 | Evaluate mandatory capabilities, quotas, conflicts, equivalence and blocked dependents | Complete offline |
-| M2-6 | Generate a private reviewable plan, bind explicit approval to its immutable content and require freshness checks | Pending |
+| M2-6 | Generate a private reviewable plan, bind explicit approval to its immutable content and require freshness checks | Complete offline |
 | M2-7 | Verify negative cases, deterministic results, confidentiality and package parity before further stages | Pending |
+| M2-8 | Request GitHub Copilot code review of the final M2 PR head, triage findings and reverify applicable fixes before M3 | Pending; required |
 
 ## 3. Input and alternatives
 
@@ -52,7 +53,7 @@ DEP-001 — Use the [M1 inventory contract](../specifications/inventory-output-v
 pwsh -NoProfile -NonInteractive -File ./Azure-APIm-Migration-Tool.ps1 -Mode AnalyzeSelection -InventoryDirectory $privateDirectory
 ```
 
-Valid analysis returns an aggregate summary and exit 2. Invalid input produces an error and nonzero exit. Issues counts unresolved or rejected outgoing edges. HasCycle, inventory gaps and target evidence are separate. Zero issues never grants authorization. The standalone command creates no plan, logs or approval files.
+Valid analysis returns an aggregate summary and exit 2. Invalid input produces an error and nonzero exit. Issues counts unresolved or rejected outgoing edges. HasCycle, inventory gaps and target evidence are separate. Zero issues never grants authorization. AnalyzeSelection creates no plan, logs or approval files. The separate CreatePlan and VerifyApproval modes are described below.
 
 For local inspection from the checkout, hold detailed data in memory. Treat the entire result as private.
 
@@ -83,7 +84,7 @@ A physical link selected by exact ID contributes its parent and referenced endpo
 
 SourceScope and TargetScope in the aggregate summary count observed associations, association gaps, policy scopes, incomplete policy collections, access review items, incomplete access collections, children outside the dependency closure and incomplete child collections. Counts describe observations, so overlapping scopes or incomplete collection states can be counted repeatedly. A target-only observation may require review even when the source has no matching association. No effective-access equality or safe-create conclusion follows. The command still returns BLOCKED and exit 2.
 
-Microsoft Learn documents [policy scopes and inheritance](https://learn.microsoft.com/en-us/azure/api-management/api-management-howto-policies), including the effect of subscription scope on product policies, and [developer groups and product visibility](https://learn.microsoft.com/en-us/azure/api-management/api-management-howto-create-groups). The review applies these as conservative risks. It does not compute runtime authorization, prove policy equivalence, approve subscription key use, or create permissions. M2-5 adds compatibility and conflict observations below. M2-6 must bind explicit approval to a private plan.
+Microsoft Learn documents [policy scopes and inheritance](https://learn.microsoft.com/en-us/azure/api-management/api-management-howto-policies), including the effect of subscription scope on product policies, and [developer groups and product visibility](https://learn.microsoft.com/en-us/azure/api-management/api-management-howto-create-groups). The review applies these as conservative risks. It does not compute runtime authorization, prove policy equivalence, approve subscription key use, or create permissions. M2-5 adds compatibility and conflict observations below. M2-6 binds a review-only acknowledgment to a private plan, without write authorization.
 
 ### M2-5 — Compatibility review
 
@@ -102,9 +103,51 @@ Published quota scenarios are service-only and not actual create counts or effec
 
 The published feature/limit references are [tier features](https://learn.microsoft.com/en-us/azure/api-management/api-management-features), [gateway features](https://learn.microsoft.com/en-us/azure/api-management/api-management-gateways-overview) and [service limits](https://learn.microsoft.com/en-us/azure/api-management/service-limits), reviewed December 17, 2026. The separate PlanningEvidence rules in the resource catalog do not change the M1 persisted inventory contract. No new ARM endpoint or operation was added.
 
+### M2-6 — Private plan and review-only approval
+
+CreatePlan accepts the existing trusted private inventory directory. The current inventory pair must pass M1 verification and the selection must pass M2 validation. A plan can describe a PARTIAL inventory, but remains BLOCKED.
+
+```powershell
+pwsh -NoProfile -NonInteractive -File ./Azure-APIm-Migration-Tool.ps1 -Mode CreatePlan -InventoryDirectory $privateDirectory
+```
+
+The plan is UTF-8 without BOM, schema v1, indented JSON with normalized LF endings. It includes the same in-memory pair digest and capture time, source/target service identities, exact selection byte digest and included/excluded IDs, dependency and scope evidence, compatibility and blocker observations. Object keys and observation arrays are sorted ordinally for deterministic comparison; arrays describe sets of observations, not execution order. The plan also records REVIEW_ONLY approval scope and the active inventory age bound. No raw resource payload or secret is included. Treat the entire plan and digest as private.
+
+The tool creates plan.json.pending exclusively with private access, checks its complete digest and moves it to plan.json without replacement. Existing plan, approval or pending paths (including links) block creation. There is no automatic cleanup on failure. Keep interrupted artifacts private and use a new trusted directory with fresh verified inputs. The exported module function Export-ApimReviewPlan supports WhatIf without writing. The standalone mode is an explicit creation request. It writes only the private plan, never approval.json.
+
+Read the plan locally, including all blockers and inferred dependencies; do not edit it. If the operator explicitly acknowledges the review, compute its SHA-256 locally:
+
+```powershell
+(Get-FileHash -LiteralPath (Join-Path $privateDirectory 'plan.json') -Algorithm SHA256).Hash.ToLowerInvariant()
+```
+
+Manually create approval.json in the same private directory with owner-restricted access, UTF-8 without BOM and exactly these three properties. The digest is a placeholder, not a real approval. No automatic approval is allowed.
+
+```json
+{
+  "schemaVersion": 1,
+  "decision": "APPROVE_REVIEW_ONLY",
+  "planSha256": "<lowercase SHA-256 of the reviewed plan.json bytes>"
+}
+```
+
+```powershell
+pwsh -NoProfile -NonInteractive -File ./Azure-APIm-Migration-Tool.ps1 -Mode VerifyApproval -InventoryDirectory $privateDirectory
+```
+
+VerifyApproval checks strict approval shape (duplicate, additional or invalid fields rejected), pending paths, private access and bounded byte snapshots. It checks the exact lowercase SHA-256 against the current plan bytes; then independently reconstructs the expected plan from the currently verified pair and selection and requires the same digest. A rehashed but altered plan, selection edits (including whitespace), changed inventory pair or changed review evidence fail verification. Never reopen inputs to use them for execution; this stage cannot execute anything.
+
+The initial fixed, conservative freshness bound is strictly less than 60 minutes from the inventory's capturedAtUtc through local generation and verification. Future/expired timestamps are rejected. The inventory timestamp is assigned during output preparation after collection, not the age of every cloud read. The bound is a local clock check only: it cannot prove live source/target freshness, file provenance, operator identity or signature. The trust boundary is the local operator and private directory; the file digest does not defend against an actor who can rewrite every trusted input. Live revalidation and actual create qualification are separate future gates; no override or force option exists.
+
+The configuration limits plan.json to 64 MiB and approval.json to 8 KiB; these are byte-size limits, not a bound on all computation or memory during review. Both standalone modes return a small JSON status with no private IDs/digests, exit 2 even for successful creation or acknowledgment, and fail nonzero with a generic error on invalid input. Successful VerifyApproval means ReviewApproved=true, Status=BLOCKED and Executable=false. It is not permission to migrate, reuse, overwrite, delete, or approve changes in Azure. An unsigned decision is not an execution authorization or a transferable token.
+
+### M2-8 — Copilot review gate
+
+At the end of M2, after the M2-7 validation passes, request one GitHub Copilot code review of the final M2 head in the existing draft PR. Only public-safe source and synthetic tests may be reviewed; never include operational files or logs in the PR. Record the reviewed commit, review status and findings, triage each actionable finding and rerun the offline gates after applicable fixes. If Copilot cannot be requested or no review is delivered, report the blocker; do not represent the gate as passed or silently substitute another reviewer. No merge or release is authorized. M3 must not start before this gate is resolved.
+
 ## 6. Testing
 
-TEST-001 — Run the [full offline suite](../../tests/README.md). Include a real synthetic M1 pair, exclusions, cyclic and shared dependencies, malformed requests, missing evidence and a fresh process with no Azure CLI.
+TEST-001 — Run the [full offline suite](../../tests/README.md). Include a real synthetic M1 pair, exclusions, cyclic and shared dependencies, malformed requests, missing evidence, review-only approval, digest tampering, age expiry and fresh processes with no Azure CLI.
 
 ## 7. Risks and assumptions
 

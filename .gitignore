@@ -6,6 +6,10 @@
 migration-ai.jsonl
 migration-ai.jsonl.pending
 selection.json
+plan.json
+plan.json.pending
+approval.json
+approval.json.pending
 source.json
 target.json
 source.json.pending

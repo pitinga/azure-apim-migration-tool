@@ -25,3 +25,5 @@ M2 adds [Plan-Migration-APIm.psm1](modules/Plan-Migration-APIm.psm1) for [offlin
 M2-4 adds [Selection-Scope.psm1](modules/Selection-Scope.psm1) to review child, association, policy and access observations for both sides without mutating selections or Azure. See the [scope review](../docs/plans/feature-selection-v1.md#m2-4--scope-review).
 
 M2-5 adds [Selection-Compatibility.psm1](modules/Selection-Compatibility.psm1) for [offline compatibility review](../docs/plans/feature-selection-v1.md#m2-5--compatibility-review). It consumes the same verified pair, review graph and scope evidence. Configuration and the catalog own shared codes and documented rules; Resource-Identity owns the shared physical resource index. A projection match never authorizes reuse.
+
+M2-6 adds [Plan-Approval.psm1](modules/Plan-Approval.psm1) for [private review plan publication and review-only approval](../docs/plans/feature-selection-v1.md#m2-6--private-plan-and-review-only-approval). Private-Storage provides bounded byte reads and SHA-256 for shared use. No automatic approval, Azure calls or executor are added.

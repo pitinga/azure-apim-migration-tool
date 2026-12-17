@@ -5,7 +5,7 @@
 #>
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][ValidateSet('Inventory','VerifyPackage','AnalyzeSelection')][string] $Mode,
+    [Parameter(Mandatory)][ValidateSet('Inventory','VerifyPackage','AnalyzeSelection','CreatePlan','VerifyApproval')][string] $Mode,
     [string] $SourceResourceId,
     [string] $TargetResourceId,
     [string] $OutputDirectory,
@@ -89,6 +89,16 @@ try {
         $failure = 'REVIEW_FAILED'
         $data = $null
         $status = & $review -Directory $InventoryDirectory -Data ([ref]$data)
+        $incomplete = $true
+    } elseif ($Mode -in 'CreatePlan','VerifyApproval') {
+        $failure = 'REVIEW_FAILED'
+        $approval = Import-Module -Name ([IO.Path]::Combine($folder.FullName,'Plan-Approval.psm1')) -Scope Local -PassThru -Force
+        if ($Mode -eq 'CreatePlan') {
+            $status = & $approval.ExportedCommands['Export-ApimReviewPlan'] -Directory $InventoryDirectory
+        } else {
+            $status = & $approval.ExportedCommands['Test-ApimReviewApproval'] -Directory $InventoryDirectory
+        }
+        $status = ConvertTo-Json -InputObject $status -Compress -WarningAction Stop -ErrorAction Stop
         $incomplete = $true
     } elseif ($Mode -eq 'VerifyPackage') {
         $status = 'PACKAGE_VERIFIED'

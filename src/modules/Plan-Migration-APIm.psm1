@@ -7,14 +7,7 @@ foreach ($dependency in 'Configuration','Resource-Catalog','Resource-Identity','
 function Read-SelectionRequest {
     param($Directory,$Settings,$Digest)
     $path = [IO.Path]::Combine($Directory,$Settings.Files.Selection)
-    $file = [IO.FileInfo]::new($path)
-    Assert-ApimPrivateAccess $file
-    $stream = $file.OpenRead()
-    try {
-        if ($stream.Length -gt $Settings.Planning.SelectionLimitBytes) { throw 'Oversized selection.' }
-        $bytes = [byte[]]::new($stream.Length)
-        $stream.ReadExactly($bytes,0,$bytes.Length)
-    } finally { $stream.Dispose() }
+    $bytes = Read-ApimPrivateSnapshot -Path $path -Limit $Settings.Planning.SelectionLimitBytes
     $text = [Text.UTF8Encoding]::new($false,$true).GetString($bytes)
     $options = [Text.Json.JsonDocumentOptions]::new()
     $options.AllowDuplicateProperties = $false
@@ -37,6 +30,7 @@ function Read-SelectionRequest {
             $request[$field] = $ids.ToArray()
         }
         if (-not $request.include.Count) { throw 'Empty selection.' }
+        $request.Sha256 = Get-ApimByteDigest $bytes
         return $request
     } finally { $doc.Dispose() }
 }
@@ -128,6 +122,7 @@ function Get-DependencyReview {
     return [pscustomobject]@{
         Status=$Settings.Planning.Blocked; Executable=$false; PairSha256=$Pair.Digest
         InventoryStatus=$Pair.Source.status; RelationshipState=$Pair.Source.relationshipState
+        Selection=$Request; CapturedAtUtc=$null; SourceServiceId=$Pair.Source.serviceIdentity; TargetServiceId=$Pair.Target.serviceIdentity
         HasCycle=($visited -ne $rows.Count); Items=@($rows.Values); Issues=$issues.ToArray(); Scope=$null; Compatibility=$null
     }
 }
@@ -166,6 +161,7 @@ function Get-ApimSelectionReview {
                 if ($child.CollectionState -ne $settings.CollectionStates.Complete) { $scopeCounts[$role].IncompleteChildCollections++ }
             }
         }
+        $review.CapturedAtUtc = $pair.Source.capturedAtUtc
         $review.Scope = $scope
         $review.Compatibility = Get-ApimCompatibilityReview -Pair $pair -Review $review
         $Data.Value = $review

@@ -28,7 +28,7 @@ function Assert-ApimInventoryDestination {
 function Get-TextDigest {
     param([string] $Text)
     $bytes = [Text.UTF8Encoding]::new($false,$true).GetBytes($Text)
-    return [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData($bytes))
+    return Get-ApimByteDigest $bytes
 }
 
 function Get-PairDigest {

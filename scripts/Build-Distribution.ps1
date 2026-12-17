@@ -12,7 +12,7 @@ $git = (Get-Command git -CommandType Application | Select-Object -First 1).Sourc
 $launcher = 'Azure-APIm-Migration-Tool.ps1'
 $names = @(
     'Anonymization','Arm-Client','Azure-Authentication','Capabilities','Configuration',
-    'Inventory-APIm','Inventory-Fields','Inventory-Output','Logging','Plan-Migration-APIm','Private-Storage',
+    'Inventory-APIm','Inventory-Fields','Inventory-Output','Logging','Plan-Approval','Plan-Migration-APIm','Private-Storage',
     'Relationships','Resource-Catalog','Resource-Identity','Selection-Compatibility','Selection-Scope'
 )
 
