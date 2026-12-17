@@ -27,6 +27,14 @@ function Resolve-ExecutionPayload {
             $payload[$key] = $srcProps[$key]
         }
     }
+    if ($Contract.ResourceType -ceq 'Api') {
+        if (-not $payload.ContainsKey('apiType') -and $srcProps.ContainsKey('type') -and $null -ne $srcProps['type']) {
+            $payload['apiType'] = [string]$srcProps['type']
+        }
+        if ($payload.ContainsKey('apiType') -and [string]$payload['apiType'] -ine 'http') {
+            return @{ Ok = $false; Status = $execStates.Blocked; Code = $codes.P0GuardBlocked }
+        }
+    }
     if ($Contract.ResourceType -ceq 'NamedValue' -and $payload.ContainsKey('secret') -and ($payload['secret'] -eq $true)) {
         $secret = $null
         $secRes = Invoke-ApimSecretRead -SourceResourceId $SourceServiceId -TargetResourceId $TargetServiceId -Role 'Source' -ActionId 'NamedValueListValue' -Mode 'Execute' -Identifiers $Item.Identifiers -Data ([ref]$secret) -Overrides $Overrides
@@ -121,7 +129,7 @@ function Invoke-ApimMigrationExecution {
     $events = $settings.Events
     $context = $null
     $null = Test-ApimExecutionApproval -Directory $InventoryDirectory -Context ([ref]$context)
-    $total = $context.Review.Items.Count
+    $total = if ($context.ContainsKey('ExecutionItems')) { @($context.ExecutionItems).Count } else { @($context.Review.Items).Count }
     $session = $null
     try {
         $session = Open-ApimDiagnosticSession -Directory $LogDirectory -Phase 'Execute' -Overrides $Overrides

@@ -209,6 +209,7 @@ function Get-ApimConfiguration {
             LroTimeout = 'LRO_TIMEOUT'
             AuditLogFailed = 'AUDIT_LOG_FAILED'
             UncertainWriteOutcome = 'UNCERTAIN_WRITE_OUTCOME'
+            OverwriteSuspected = 'OVERWRITE_SUSPECTED'
         }
     }
 }

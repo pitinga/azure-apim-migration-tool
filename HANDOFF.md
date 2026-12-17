@@ -362,3 +362,15 @@ License; remaining runtime/dependency compatibility and extended REST contracts;
   - Standalone build (`scripts/Build-Distribution.ps1`) + `-Mode VerifyPackage`: **PACKAGE_VERIFIED** (exit 0).
 - No live Azure access or writes, permission changes, operational data transfer, signing, merge or release. P0 ZERO AZURE DELETIONS remains mandatory.
 - **Pending gates before M3-8 live POC**: (1) cross-model final code review (Claude Sonnet/Opus) requested by user, (2) GitHub Copilot PR #2 review once quota resets (prior request `6399972522` hit quota exhaustion), (3) Linux 100% no-skip coverage run, and (4) explicit operator authorization for dedicated non-production live M3-8 POC.
+
+## 2026-12-17 — Cross-model review triage & Batch 1 fixes (`A1`–`A6`, `M1`)
+
+- Conducted an independent full-repository read-only cross-model review (`M1`–`M3`) on `feature/m3-execution-poc` (`e92161c`), confirming zero deletion paths, zero `If-Match`/`PATCH`/`DELETE` bypasses, zero unallowlisted `POST` actions, and identifying high/medium/low contract & reliability gaps to remediate in three batches.
+- **Batch 1 remediations completed offline**:
+  - **A1**: Updated `Invoke-ApimTargetCreate` in `src/modules/Arm-Client.psm1` and added `OVERWRITE_SUSPECTED` in `src/modules/Configuration.psm1` so HTTP `200` on `IfNoneMatchWildcard` entity PUTs fails closed as `UNCERTAIN` (`OVERWRITE_SUSPECTED`), covered by adversarial `P0-ZeroDeletion.Tests.ps1` and `Arm-Client.Tests.ps1` cases.
+  - **A2**: Hardened `Test-ApimExecutionApproval` (`src/modules/Plan-Approval.psm1`) to reject `DEPENDENCY_CYCLE` / `WORKSPACE_COVERAGE_UNKNOWN` global blockers, Source `OutsideClosure` child gaps (such as unselected `ApiPolicy`), `INCONSISTENT`/`UNRESOLVED`/`MISSING_EDGE` associations, and non-HTTP `Api` types.
+  - **A3**: Allowed pre-existing built-in groups (`administrators`/`developers`/`guests`) with `ID_OCCUPIED` in `Test-ApimExecutionApproval` to resolve to `SkipExisting` in preflight while preserving strict creation blocking.
+  - **A4**: Exported `Get-ApimDerivedGroupMember` from `Plan-Approval.psm1` to derive canonical `<svc>/groups/<groupId>/users/<userId>` execution and validation items from `GroupMember` graph relationships across preflight and `Validate-Migration-APIm.psm1`.
+  - **A5**: Enforced live `Service` ARM ID, SKU name match, and projected Source metadata drift checks inside `Invoke-ApimExecutionPreflight`.
+  - **A6 & M1**: Swapped `Resource-Catalog.psm1` write ordering so `ApiPolicy` (`Order = 6`) executes before `Operation` (`Order = 7`), mapped `Api.properties.type` → `apiType` in `Execute-Migration-APIm.psm1` (blocking non-`http` APIs in both executor and guard), and compared `Api.properties.type` in `Validate-Migration-APIm.psm1`.
+- Verification on native Windows (`143/143` executed unit/boundary/approval/executor/validator tests passed, `3` Linux-only skipped, `9/9` `Test-ResourceCatalog.ps1`, `0` PSScriptAnalyzer findings across 12 Batch 1 files, standalone `Distribution.Tests.ps1` verified). Next: Batch 2 (`M2`–`M15`, `B1`, `B2`, `B6`) and Batch 3 (`M11`, `M13`, `.gitattributes`, E2E test).

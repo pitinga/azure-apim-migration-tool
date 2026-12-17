@@ -23,10 +23,10 @@ BeforeAll {
             @{ Approved = $true; Decision = 'APPROVE_EXECUTION_ADDITIVE_ONLY'; Action = 'Create'; Order = 10; ResourceType = 'ProductApiLink'; SourceArmId = "$src/products/prod-1/apiLinks/api-1"; TargetArmId = "$tgt/products/prod-1/apis/api-1"; Identifiers = @{ productId = 'prod-1'; apiId = 'api-1' }; SourceRecord = @{ properties = @{ apiId = "$src/apis/api-1" } } }
             @{ Approved = $true; Decision = 'APPROVE_EXECUTION_ADDITIVE_ONLY'; Action = 'Create'; Order = 9; ResourceType = 'ProductGroupLink'; SourceArmId = "$src/products/prod-1/groupLinks/grp-1"; TargetArmId = "$tgt/products/prod-1/groups/grp-1"; Identifiers = @{ productId = 'prod-1'; groupId = 'grp-1' }; SourceRecord = @{ properties = @{ groupId = "$src/groups/grp-1" } } }
             @{ Approved = $true; Decision = 'APPROVE_EXECUTION_ADDITIVE_ONLY'; Action = 'Create'; Order = 8; ResourceType = 'Product'; SourceArmId = "$src/products/prod-1"; TargetArmId = "$tgt/products/prod-1"; Identifiers = @{ productId = 'prod-1' }; SourceRecord = @{ properties = @{ displayName = 'Demo Prod'; subscriptionRequired = $true; state = 'published' } } }
-            @{ Approved = $true; Decision = 'APPROVE_EXECUTION_ADDITIVE_ONLY'; Action = 'Create'; Order = 7; ResourceType = 'ApiPolicy'; SourceArmId = "$src/apis/api-1/policies/policy"; TargetArmId = "$tgt/apis/api-1/policies/policy"; Identifiers = @{ apiId = 'api-1' }; SourceRecord = @{ properties = @{ format = 'rawxml'; value = '<policies/>' } } }
-            @{ Approved = $true; Decision = 'APPROVE_EXECUTION_ADDITIVE_ONLY'; Action = 'Create'; Order = 6; ResourceType = 'Operation'; SourceArmId = "$src/apis/api-1/operations/op-1"; TargetArmId = "$tgt/apis/api-1/operations/op-1"; Identifiers = @{ apiId = 'api-1'; operationId = 'op-1' }; SourceRecord = @{ properties = @{ displayName = 'Get'; method = 'GET'; urlTemplate = '/items' } } }
-            @{ Approved = $true; Decision = 'APPROVE_EXECUTION_ADDITIVE_ONLY'; Action = 'Create'; Order = 5; ResourceType = 'Api'; SourceArmId = "$src/apis/api-1"; TargetArmId = "$tgt/apis/api-1"; Identifiers = @{ apiId = 'api-1' }; SourceRecord = @{ properties = @{ displayName = 'Demo API'; path = 'demo'; protocols = @('https'); subscriptionRequired = $true } } }
-            @{ Approved = $true; Decision = 'APPROVE_EXECUTION_ADDITIVE_ONLY'; Action = 'Create'; Order = 4; ResourceType = 'GroupMember'; SourceArmId = "$src/users/user-1"; TargetArmId = "$tgt/groups/grp-1/users/user-1"; Identifiers = @{ groupId = 'grp-1'; userId = 'user-1' }; SourceRecord = @{ id = "$src/users/user-1" } }
+            @{ Approved = $true; Decision = 'APPROVE_EXECUTION_ADDITIVE_ONLY'; Action = 'Create'; Order = 6; ResourceType = 'ApiPolicy'; SourceArmId = "$src/apis/api-1/policies/policy"; TargetArmId = "$tgt/apis/api-1/policies/policy"; Identifiers = @{ apiId = 'api-1' }; SourceRecord = @{ properties = @{ format = 'rawxml'; value = '<policies/>' } } }
+            @{ Approved = $true; Decision = 'APPROVE_EXECUTION_ADDITIVE_ONLY'; Action = 'Create'; Order = 7; ResourceType = 'Operation'; SourceArmId = "$src/apis/api-1/operations/op-1"; TargetArmId = "$tgt/apis/api-1/operations/op-1"; Identifiers = @{ apiId = 'api-1'; operationId = 'op-1' }; SourceRecord = @{ properties = @{ displayName = 'Get'; method = 'GET'; urlTemplate = '/items' } } }
+            @{ Approved = $true; Decision = 'APPROVE_EXECUTION_ADDITIVE_ONLY'; Action = 'Create'; Order = 5; ResourceType = 'Api'; SourceArmId = "$src/apis/api-1"; TargetArmId = "$tgt/apis/api-1"; Identifiers = @{ apiId = 'api-1' }; SourceRecord = @{ properties = @{ displayName = 'Demo API'; path = 'demo'; protocols = @('https'); type = 'http'; subscriptionRequired = $true } } }
+            @{ Approved = $true; Decision = 'APPROVE_EXECUTION_ADDITIVE_ONLY'; Action = 'Create'; Order = 4; ResourceType = 'GroupMember'; SourceArmId = "$src/groups/grp-1/users/user-1"; TargetArmId = "$tgt/groups/grp-1/users/user-1"; Identifiers = @{ groupId = 'grp-1'; userId = 'user-1' }; SourceRecord = @{ id = "$src/users/user-1" } }
             @{ Approved = $true; Decision = 'APPROVE_EXECUTION_ADDITIVE_ONLY'; Action = 'Create'; Order = 3; ResourceType = 'Group'; SourceArmId = "$src/groups/grp-1"; TargetArmId = "$tgt/groups/grp-1"; Identifiers = @{ groupId = 'grp-1' }; SourceRecord = @{ properties = @{ displayName = 'Custom'; type = 'custom' } } }
             @{ Approved = $true; Decision = 'APPROVE_EXECUTION_ADDITIVE_ONLY'; Action = 'Create'; Order = 2; ResourceType = 'User'; SourceArmId = "$src/users/user-1"; TargetArmId = "$tgt/users/user-1"; Identifiers = @{ userId = 'user-1' }; SourceRecord = @{ properties = @{ email = 'dev@example.invalid'; firstName = 'Dev'; lastName = 'One'; state = 'active' } } }
             @{ Approved = $true; Decision = 'APPROVE_EXECUTION_ADDITIVE_ONLY'; Action = 'Create'; Order = 1; ResourceType = 'NamedValue'; SourceArmId = "$src/namedValues/nv-1"; TargetArmId = "$tgt/namedValues/nv-1"; Identifiers = @{ namedValueId = 'nv-1' }; SourceRecord = @{ properties = @{ displayName = 'nv-1'; secret = $true } } }
@@ -77,9 +77,10 @@ Describe 'M3-5 Execute-Migration-APIm additive execution engine' {
         ($res | ConvertTo-Json) | Should -Not -Match 'SyntheticExecNvSecretCanary|SyntheticExecPrimaryCanary|SyntheticExecSecondaryCanary'
 
         @($script:dispatched | ForEach-Object { $_.ResourceType }) | Should -BeExactly @(
-            'NamedValue','User','Group','GroupMember','Api','Operation','ApiPolicy',
+            'NamedValue','User','Group','GroupMember','Api','ApiPolicy','Operation',
             'Product','ProductGroupLink','ProductApiLink','Subscription'
         )
+        ($script:dispatched | Where-Object ResourceType -eq 'Api').Properties.apiType | Should -BeExactly 'http'
         $script:dispatched[0].Properties.value | Should -BeExactly 'SyntheticExecNvSecretCanary'
         $script:dispatched[10].Properties.scope | Should -BeExactly '/products/prod-1'
         $script:dispatched[10].Properties.ownerId | Should -BeExactly '/users/user-1'
@@ -141,6 +142,14 @@ Describe 'M3-5 Execute-Migration-APIm additive execution engine' {
     }
 
     It 'blocks Key Vault named values and stops on secret-read failure without deleting earlier resources' {
+        Mock -ModuleName Execute-Migration-APIm Invoke-ApimExecutionPreflight {
+            $soap = @{ Approved = $true; Decision = 'APPROVE_EXECUTION_ADDITIVE_ONLY'; Action = 'Create'; Order = 5; ResourceType = 'Api'; SourceArmId = "$($script:sourceId)/apis/soap-1"; TargetArmId = "$($script:targetId)/apis/soap-1"; Identifiers = @{ apiId = 'soap-1' }; SourceRecord = @{ properties = @{ displayName = 'Soap'; path = 'soap'; type = 'soap' } } }
+            @{ Status = 'READY'; Executable = $true; PreflightPassed = $true; Code = $null; CreateCount = 1; SkipCount = 0; PlanItems = @($soap) }
+        }
+        $rSoap = Invoke-ApimMigrationExecution -InventoryDirectory $invDir -LogDirectory (Get-TempExecDir)
+        $rSoap.Status | Should -BeExactly 'BLOCKED'
+        $rSoap.Code | Should -BeExactly 'P0_GUARD_BLOCKED'
+
         Mock -ModuleName Execute-Migration-APIm Invoke-ApimExecutionPreflight {
             $kv = @{ Approved = $true; Decision = 'APPROVE_EXECUTION_ADDITIVE_ONLY'; Action = 'Create'; Order = 1; ResourceType = 'NamedValue'; SourceArmId = "$($script:sourceId)/namedValues/nv-kv"; TargetArmId = "$($script:targetId)/namedValues/nv-kv"; Identifiers = @{ namedValueId = 'nv-kv' }; SourceRecord = @{ properties = @{ displayName = 'nv-kv'; keyVault = @{ secretIdentifier = 'https://kv.invalid/s' } } } }
             @{ Status = 'READY'; Executable = $true; PreflightPassed = $true; Code = $null; CreateCount = 1; SkipCount = 0; PlanItems = @($kv) }

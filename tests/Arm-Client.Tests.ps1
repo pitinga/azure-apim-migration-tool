@@ -419,6 +419,9 @@ Describe 'M3-2 P0 pre-execution transport guard' {
         (Invoke-ApimSecretRead -SourceResourceId $sourceId -TargetResourceId $targetId -Role Target -ActionId NamedValueListValue -Mode Execute -Identifiers @{ namedValueId = 'nv-1' } -Data ([ref]$data)).Code | Should -BeExactly 'P0_GUARD_BLOCKED'
         (Invoke-ApimSecretRead -SourceResourceId $sourceId -TargetResourceId $targetId -Role Source -ActionId 'regeneratePrimaryKey' -Mode Execute -Identifiers @{ sid = 'sub-1' } -Data ([ref]$data)).Code | Should -BeExactly 'P0_GUARD_BLOCKED'
         (Invoke-ApimSecretRead -SourceResourceId $sourceId -TargetResourceId $targetId -Role Source -ActionId SubscriptionListSecrets -Mode Execute -Identifiers @{ sid = 'master' } -Data ([ref]$data)).Code | Should -BeExactly 'P0_GUARD_BLOCKED'
+        $apiNonHttp = @{ Approved = $true; Decision = 'APPROVE_EXECUTION_ADDITIVE_ONLY'; Action = 'Create'; ResourceType = 'Api'; TargetArmId = "$targetId/apis/a1" }
+        (Invoke-ApimTargetCreate -SourceResourceId $sourceId -TargetResourceId $targetId -ResourceType Api -Identifiers @{ apiId = 'a1' } -PlanItem $apiNonHttp -Properties @{ displayName = 'A1'; path = 'a1'; apiType = 'soap' }).Code | Should -BeExactly 'P0_GUARD_BLOCKED'
+
         Should -Invoke Invoke-ArmGuardedHttp -ModuleName Arm-Client -Times 0 -Exactly
     }
 
@@ -473,6 +476,9 @@ Describe 'M3-2 P0 pre-execution transport guard' {
         $linkPlan = @{ Approved = $true; Decision = 'APPROVE_EXECUTION_ADDITIVE_ONLY'; Action = 'Create'; ResourceType = 'GroupMember'; TargetArmId = "$targetId/groups/g1/users/u1" }
         (Invoke-ApimTargetCreate -SourceResourceId $sourceId -TargetResourceId $targetId -ResourceType GroupMember -Identifiers @{ groupId = 'g1'; userId = 'u1' } -PlanItem $linkPlan -Properties @{ unexpected = 'x' }).Code | Should -BeExactly 'P0_GUARD_BLOCKED'
 
+        $apiNonHttp = @{ Approved = $true; Decision = 'APPROVE_EXECUTION_ADDITIVE_ONLY'; Action = 'Create'; ResourceType = 'Api'; TargetArmId = "$targetId/apis/a1" }
+        (Invoke-ApimTargetCreate -SourceResourceId $sourceId -TargetResourceId $targetId -ResourceType Api -Identifiers @{ apiId = 'a1' } -PlanItem $apiNonHttp -Properties @{ displayName = 'A1'; path = 'a1'; apiType = 'soap' }).Code | Should -BeExactly 'P0_GUARD_BLOCKED'
+
         Should -Invoke Invoke-ArmGuardedHttp -ModuleName Arm-Client -Times 0 -Exactly
     }
 
@@ -484,6 +490,7 @@ Describe 'M3-2 P0 pre-execution transport guard' {
             @{ Http = 403; Status = 'FAILED'; Code = 'ACCESS_DENIED' }
             @{ Http = 302; Status = 'FAILED'; Code = 'UNEXPECTED_REDIRECT' }
             @{ Http = 504; Status = 'UNCERTAIN'; Code = 'UNCERTAIN_WRITE_OUTCOME' }
+            @{ Http = 200; Status = 'UNCERTAIN'; Code = 'OVERWRITE_SUSPECTED' }
         )) {
             $script:nextStatus = $case.Http
             Mock -ModuleName Arm-Client Invoke-ArmGuardedHttp { @{ Status = $script:nextStatus; Body = '' } }
@@ -491,7 +498,7 @@ Describe 'M3-2 P0 pre-execution transport guard' {
             $res.Status | Should -BeExactly $case.Status
             $res.Code | Should -BeExactly $case.Code
         }
-        Should -Invoke Invoke-ArmGuardedHttp -ModuleName Arm-Client -Times 5 -Exactly
+        Should -Invoke Invoke-ArmGuardedHttp -ModuleName Arm-Client -Times 6 -Exactly
     }
 
     It 'polls LRO 202 Accepted via GET only on ARM authority and fails closed on foreign or failed LRO' {

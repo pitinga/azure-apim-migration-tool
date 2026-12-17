@@ -433,6 +433,9 @@ function Invoke-ApimTargetCreate {
             if ($contract.ResourceType -ceq 'ApiPolicy' -and (-not $Properties.ContainsKey('format') -or ([string]$Properties['format'] -cnotin 'rawxml','xml'))) {
                 return $result
             }
+            if ($contract.ResourceType -ceq 'Api' -and $Properties.ContainsKey('apiType') -and [string]$Properties['apiType'] -ine 'http') {
+                return $result
+            }
             if ($contract.ResourceType -ceq 'Subscription' -and $Properties.ContainsKey('scope') -and [string]$Properties['scope'] -cnotmatch '\A/(?:products|apis)/[A-Za-z0-9_.~@-]+\z') {
                 return $result
             }
@@ -452,9 +455,14 @@ function Invoke-ApimTargetCreate {
         $result.Code = $codes.UncertainWriteOutcome
         $response = Invoke-ArmGuardedHttp -Client $client -Method 'PUT' -Address $address -Token $token -Headers $requestHeaders -Body $bodyJson -RequireIfNoneMatch:$requireIfNoneMatch
         $result.HttpStatus = $response.Status
-        if ($response.Status -in 200,201) {
+        if ($response.Status -eq 201 -or ($response.Status -eq 200 -and -not $requireIfNoneMatch)) {
             $result.Status = $execStates.Created
             $result.Code = $null
+            return $result
+        }
+        if ($response.Status -eq 200 -and $requireIfNoneMatch) {
+            $result.Status = $execStates.Uncertain
+            $result.Code = $codes.OverwriteSuspected
             return $result
         }
         if ($response.Status -eq 202 -and $contract.SupportsLro) {

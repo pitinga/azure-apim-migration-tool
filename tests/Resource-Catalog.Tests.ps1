@@ -253,7 +253,7 @@ Describe 'M3-1 P0 create-only write and secret-read contracts' {
         $writes = @($catalog.WriteContracts)
         $writes.Count | Should -Be 11
         @($writes | ForEach-Object { $_.ResourceType }) | Should -BeExactly @(
-            'NamedValue','User','Group','GroupMember','Api','Operation','ApiPolicy',
+            'NamedValue','User','Group','GroupMember','Api','ApiPolicy','Operation',
             'Product','ProductGroupLink','ProductApiLink','Subscription'
         )
         @($writes | ForEach-Object { $_.Order }) | Should -Be @(1..11)

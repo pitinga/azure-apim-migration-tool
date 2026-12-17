@@ -1,6 +1,6 @@
 #Requires -Version 7.6
 Set-StrictMode -Version Latest
-foreach ($dependency in 'Configuration','Resource-Catalog','Arm-Client','Plan-Migration-APIm','Inventory-Output','Resource-Identity','Logging') {
+foreach ($dependency in 'Configuration','Resource-Catalog','Arm-Client','Plan-Migration-APIm','Inventory-Output','Resource-Identity','Plan-Approval','Logging') {
     Import-Module "$PSScriptRoot/$dependency.psm1" -Scope Local -ErrorAction Stop
 }
 
@@ -19,12 +19,9 @@ function Resolve-PathSegmentMap {
 
 function Resolve-ValidationIdentifier {
     param($WriteContract, $Item, $SourceIndex, [string] $SourceServiceId)
-    if ($WriteContract.EmptyBodyRequired) {
+    if ($WriteContract.EmptyBodyRequired -and $WriteContract.ResourceType -cne 'GroupMember') {
         $src = $SourceIndex[$Item.SourceId]
         $parentSeg = ($src.ParentId.Split('/'))[-1]
-        if ($WriteContract.ResourceType -ceq 'GroupMember') {
-            return @{ groupId = $parentSeg; userId = ($src.ArmId.Split('/'))[-1] }
-        }
         $refField = if ($WriteContract.ResourceType -ceq 'ProductGroupLink') { 'properties.groupId' } else { 'properties.apiId' }
         $targetSeg = ($src.References[$refField].Split('/'))[-1]
         $key = if ($WriteContract.ResourceType -ceq 'ProductGroupLink') { 'groupId' } else { 'apiId' }
@@ -56,7 +53,11 @@ function Invoke-ValidationResourceRead {
     $matched = $null
     if ($read.Status -ceq 'COMPLETE') {
         foreach ($candidate in @($data)) {
-            if ([string]::Equals([string]$candidate['id'], $ExpectedArmId, [StringComparison]::OrdinalIgnoreCase)) {
+            $isMatch = [string]::Equals([string]$candidate['id'], $ExpectedArmId, [StringComparison]::OrdinalIgnoreCase)
+            if (-not $isMatch -and $Entry.ResourceType -ceq 'GroupMember' -and $candidate.ContainsKey('id')) {
+                $isMatch = [string]::Equals(([string]$candidate['id']).Split('/')[-1], [string]$WriteIds['userId'], [StringComparison]::OrdinalIgnoreCase)
+            }
+            if ($isMatch) {
                 $matched = $candidate
                 break
             }
@@ -84,7 +85,9 @@ function Test-PropertyEquivalence {
     $srcProps = $SourceRecord['properties']
     $tgtProps = $TargetRecord['properties']
     $isSecretNv = ($Contract.ResourceType -ceq 'NamedValue') -and $srcProps.ContainsKey('secret') -and ($srcProps['secret'] -eq $true)
-    foreach ($key in $Contract.AllowedProperties) {
+    $keysToCheck = @($Contract.AllowedProperties)
+    if ($Contract.ResourceType -ceq 'Api' -and ($keysToCheck -cnotcontains 'type')) { $keysToCheck += 'type' }
+    foreach ($key in $keysToCheck) {
         if ($isSecretNv -and $key -ceq 'value') { continue }
         if ($key -cin 'primaryKey','secondaryKey') { continue }
         $srcHas = $srcProps.ContainsKey($key) -and $null -ne $srcProps[$key]
@@ -202,7 +205,11 @@ function Invoke-ApimMigrationValidation {
     $incomplete = $false
     $failCode = $null
 
-    foreach ($item in $review.Items) {
+    $items = @($review.Items)
+    if ($pair.Source.PSObject.Properties['relationships'] -or ($pair.Source -is [Collections.IDictionary] -and $pair.Source.ContainsKey('relationships'))) {
+        $items += @(Get-ApimDerivedGroupMember -Pair $pair -Review $review)
+    }
+    foreach ($item in $items) {
         $checked++
         if (-not $writeByType.ContainsKey($item.Type)) {
             $incomplete = $true

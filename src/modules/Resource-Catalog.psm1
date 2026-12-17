@@ -1550,25 +1550,8 @@ function Get-ApimResourceCatalog {
             "Documentation": "api/create-or-update"
         },
         {
-            "ResourceType": "Operation",
-            "Order": 6,
-            "Method": "PUT",
-            "Path": "/apis/{apiId}/operations/{operationId}",
-            "ApiVersion": "2024-05-01",
-            "Precondition": "IfNoneMatchWildcard",
-            "ForbiddenHeaders": ["If-Match"],
-            "AllowedQueryParameters": {"api-version": "2024-05-01"},
-            "SupportsLro": false,
-            "EmptyBodyRequired": false,
-            "AllowedProperties": ["displayName", "method", "urlTemplate", "description", "templateParameters", "request", "responses", "policies"],
-            "ForbiddenProperties": [],
-            "BlockedIdentifiers": [],
-            "PreservesSideEffects": false,
-            "Documentation": "api-operation/create-or-update"
-        },
-        {
             "ResourceType": "ApiPolicy",
-            "Order": 7,
+            "Order": 6,
             "Method": "PUT",
             "Path": "/apis/{apiId}/policies/policy",
             "ApiVersion": "2024-05-01",
@@ -1582,6 +1565,23 @@ function Get-ApimResourceCatalog {
             "BlockedIdentifiers": [],
             "PreservesSideEffects": false,
             "Documentation": "api-policy/create-or-update"
+        },
+        {
+            "ResourceType": "Operation",
+            "Order": 7,
+            "Method": "PUT",
+            "Path": "/apis/{apiId}/operations/{operationId}",
+            "ApiVersion": "2024-05-01",
+            "Precondition": "IfNoneMatchWildcard",
+            "ForbiddenHeaders": ["If-Match"],
+            "AllowedQueryParameters": {"api-version": "2024-05-01"},
+            "SupportsLro": false,
+            "EmptyBodyRequired": false,
+            "AllowedProperties": ["displayName", "method", "urlTemplate", "description", "templateParameters", "request", "responses", "policies"],
+            "ForbiddenProperties": [],
+            "BlockedIdentifiers": [],
+            "PreservesSideEffects": false,
+            "Documentation": "api-operation/create-or-update"
         },
         {
             "ResourceType": "Product",

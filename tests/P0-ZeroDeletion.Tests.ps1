@@ -283,7 +283,15 @@ Describe 'M3-3 P0 zero-deletion adversarial qualification gate' {
         $rLink2.HttpStatus | Should -Be 200
         $script:state.TargetState["$targetId/apis/preexisting-api"] | Should -BeExactly '{"properties":{"displayName":"PreExistingApi"}}'
 
-        $script:state.Requests.Count | Should -Be 5
+        # Misbehaving server ignoring If-None-Match: * and returning 200 on entity PUT triggers UNCERTAIN/OVERWRITE_SUSPECTED fail-stop.
+        $script:state.FaultPathContains = '/products/silent-upsert'
+        $script:state.FaultStatus = 200
+        $upsertPlan = @{ Approved = $true; Decision = 'APPROVE_EXECUTION_ADDITIVE_ONLY'; Action = 'Create'; ResourceType = 'Product'; TargetArmId = "$targetId/products/silent-upsert" }
+        $r200 = Invoke-ApimTargetCreate -SourceResourceId $sourceId -TargetResourceId $targetId -ResourceType Product -Identifiers @{ productId = 'silent-upsert' } -PlanItem $upsertPlan -Properties @{ displayName = 'SilentUpsert' }
+        $r200.Status | Should -BeExactly 'UNCERTAIN'
+        $r200.Code | Should -BeExactly 'OVERWRITE_SUSPECTED'
+
+        $script:state.Requests.Count | Should -Be 6
         $script:state.Violations.Count | Should -Be 0
     }
 

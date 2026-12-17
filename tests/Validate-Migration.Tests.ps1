@@ -20,7 +20,6 @@ BeforeAll {
             [pscustomobject]@{ Type = 'NamedValue'; SourceId = "$src/namedValues/nv-1"; TargetId = "$tgt/namedValues/nv-1" }
             [pscustomobject]@{ Type = 'User'; SourceId = "$src/users/user-1"; TargetId = "$tgt/users/user-1" }
             [pscustomobject]@{ Type = 'Group'; SourceId = "$src/groups/grp-1"; TargetId = "$tgt/groups/grp-1" }
-            [pscustomobject]@{ Type = 'GroupMember'; SourceId = "$src/groups/grp-1/users/user-1"; TargetId = "$tgt/groups/grp-1/users/user-1" }
             [pscustomobject]@{ Type = 'Api'; SourceId = "$src/apis/api-1"; TargetId = "$tgt/apis/api-1" }
             [pscustomobject]@{ Type = 'Operation'; SourceId = "$src/apis/api-1/operations/op-1"; TargetId = "$tgt/apis/api-1/operations/op-1" }
             [pscustomobject]@{ Type = 'ApiPolicy'; SourceId = "$src/apis/api-1/policies/policy"; TargetId = "$tgt/apis/api-1/policies/policy" }
@@ -38,8 +37,8 @@ BeforeAll {
             NamedValue       = @{ id = "$svc/namedValues/nv-1"; properties = @{ displayName = 'nv-1'; secret = $true; value = 'IgnoredPlainForSecret' } }
             User             = @{ id = "$svc/users/user-1"; properties = @{ email = 'dev@example.invalid'; firstName = 'Dev'; lastName = 'One'; state = 'active' } }
             Group            = @{ id = "$svc/groups/grp-1"; properties = @{ displayName = 'Custom'; type = 'custom' } }
-            GroupMember      = @( @{ id = "$svc/groups/grp-1/users/user-1" } )
-            Api              = @{ id = "$svc/apis/api-1"; properties = @{ displayName = 'Demo API'; path = 'demo'; protocols = @('https'); subscriptionRequired = $true } }
+            GroupMember      = @( @{ id = "$svc/users/user-1" } )
+            Api              = @{ id = "$svc/apis/api-1"; properties = @{ displayName = 'Demo API'; path = 'demo'; protocols = @('https'); type = 'http'; subscriptionRequired = $true } }
             Operation        = @{ id = "$svc/apis/api-1/operations/op-1"; properties = @{ displayName = 'Get'; method = 'GET'; urlTemplate = '/items' } }
             ApiPolicy        = @{ id = "$svc/apis/api-1/policies/policy"; properties = @{ format = 'rawxml'; value = '<policies/>' } }
             Product          = @{ id = "$svc/products/prod-1"; properties = @{ displayName = 'Demo Prod'; subscriptionRequired = $true; state = 'published' } }
@@ -74,7 +73,13 @@ Describe 'M3-6 Validate-Migration-APIm read-only & secret-safe validation' {
             return [pscustomobject]@{ Status = 'BLOCKED' }
         }
         Mock -ModuleName Validate-Migration-APIm Test-ApimInventoryPair {
-            if ($null -ne $Data) { $Data.Value = @{ Source = @{ resources = @{} }; Target = @{ resources = @{} } } }
+            if ($null -ne $Data) {
+                $src = $script:sourceId
+                $Data.Value = @{
+                    Source = @{ resources = @{}; relationships = @(@{ Kind = 'GroupMember'; Resolution = 'RESOLVED'; From = "$src/groups/grp-1"; To = "$src/users/user-1" }) }
+                    Target = @{ resources = @{}; relationships = @(); collections = @{ GroupMember = @{ Completeness = $true } } }
+                }
+            }
             return 'COMPLETE'
         }
         Mock -ModuleName Validate-Migration-APIm Get-ApimPlanningResourceIndex {
@@ -137,7 +142,13 @@ Describe 'M3-6 Validate-Migration-APIm read-only & secret-safe validation' {
         $rMissing.Code | Should -BeExactly 'PREFLIGHT_DRIFT'
         $rMissing.Missing | Should -Be 1
 
-        # Modified property + optional property presence mismatch
+        # Modified property + optional property presence mismatch + API type mismatch
+        $script:tgtState = Get-MockLiveState 'Target'
+        $script:tgtState.Api.properties.type = 'soap'
+        $rTypeDrift = Invoke-ApimMigrationValidation -InventoryDirectory $invDir -LogDirectory (Get-TempValDir)
+        $rTypeDrift.Status | Should -BeExactly 'DRIFT'
+        $rTypeDrift.Drift | Should -Be 1
+
         $script:tgtState = Get-MockLiveState 'Target'
         $script:tgtState.Api.properties.path = 'drifted-path'
         $script:tgtState.Product.properties.terms = 'Added only on target'

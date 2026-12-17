@@ -175,12 +175,9 @@ function Test-ApimReviewApproval {
 
 function Resolve-ExecutionIdentifier {
     param($WriteContract, $Item, $SourceIndex, [string] $SourceServiceId)
-    if ($WriteContract.EmptyBodyRequired) {
+    if ($WriteContract.EmptyBodyRequired -and $WriteContract.ResourceType -cne 'GroupMember') {
         $src = $SourceIndex[$Item.SourceId]
         $parentSeg = ($src.ParentId.Split('/'))[-1]
-        if ($WriteContract.ResourceType -ceq 'GroupMember') {
-            return @{ groupId = $parentSeg; userId = ($src.ArmId.Split('/'))[-1] }
-        }
         $refField = if ($WriteContract.ResourceType -ceq 'ProductGroupLink') { 'properties.groupId' } else { 'properties.apiId' }
         $targetSeg = ($src.References[$refField].Split('/'))[-1]
         $key = if ($WriteContract.ResourceType -ceq 'ProductGroupLink') { 'groupId' } else { 'apiId' }
@@ -188,6 +185,43 @@ function Resolve-ExecutionIdentifier {
     }
     $rel = $Item.SourceId.Substring($SourceServiceId.Length)
     return Resolve-ContractIdentifier -Template $WriteContract.Path -RelativePath $rel
+}
+
+function Get-ApimDerivedGroupMember {
+    <#
+    .SYNOPSIS
+        Derives canonical GroupMember execution items for selected groups and users.
+    #>
+    param($Pair, $Review)
+    $selectedGroups = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $selectedUsers = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($item in $Review.Items) {
+        if ($item.Type -ceq 'Group') { [void]$selectedGroups.Add($item.SourceId) }
+        elseif ($item.Type -ceq 'User') { [void]$selectedUsers.Add($item.SourceId) }
+    }
+    $targetGm = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($edge in @($Pair.Target.relationships)) {
+        if ($edge.Kind -ceq 'GroupMember') { [void]$targetGm.Add("$($edge.From)|$($edge.To)") }
+    }
+    $derived = [Collections.Generic.List[object]]::new()
+    foreach ($edge in @($Pair.Source.relationships)) {
+        if ($edge.Kind -cne 'GroupMember' -or $edge.Resolution -cne 'RESOLVED') { continue }
+        if (-not $selectedGroups.Contains($edge.From) -or -not $selectedUsers.Contains($edge.To)) { continue }
+        $groupId = ($edge.From.Split('/'))[-1]
+        $userId = ($edge.To.Split('/'))[-1]
+        $tgtGroup = "$($Review.TargetServiceId)/groups/$groupId"
+        $tgtUser = "$($Review.TargetServiceId)/users/$userId"
+        $evidence = if (-not $Pair.Target.collections['GroupMember'].Completeness) { 'UNKNOWN' }
+                    elseif ($targetGm.Contains("$tgtGroup|$tgtUser")) { 'ID_OCCUPIED' }
+                    else { 'NOT_OBSERVED' }
+        $derived.Add([pscustomobject]@{
+            SourceId = "$($Review.SourceServiceId)/groups/$groupId/users/$userId"
+            TargetId = "$($Review.TargetServiceId)/groups/$groupId/users/$userId"
+            Type = 'GroupMember'
+            TargetEvidence = $evidence
+        })
+    }
+    return $derived.ToArray()
 }
 
 function Format-WriteRelativePath {
@@ -241,6 +275,16 @@ function Test-ApimExecutionApproval {
             $cap.LimitReached,$cap.LimitExceeded,$compat.UnknownTarget,$compat.Collision,
             $compat.MissingKey,$compat.DependencyGap
         )
+        $globalBlockers = @($compat.Cycle,$cap.WorkspaceCoverage)
+        foreach ($gb in @($review.Compatibility.GlobalBlockers)) {
+            if ($gb -in $globalBlockers) { throw 'Global blocker.' }
+        }
+        foreach ($child in @($review.Scope.Source.Children)) {
+            if ($child.OutsideClosure.Count -gt 0) { throw 'Child scope gap.' }
+        }
+        foreach ($assoc in @($review.Scope.Source.Associations)) {
+            if ($assoc.Evidence -cin 'INCONSISTENT','UNRESOLVED','MISSING_EDGE') { throw 'Association gap.' }
+        }
         foreach ($ci in $review.Compatibility.Items) {
             if ($ci.Projection -cin $compat.Different,$compat.TypeMismatch) { throw 'Projection conflict.' }
             foreach ($reason in $ci.Reasons) {
@@ -249,12 +293,20 @@ function Test-ApimExecutionApproval {
         }
         foreach ($item in $review.Items) {
             if (-not $writeByType.ContainsKey($item.Type)) { throw 'Unsupported execution type.' }
+            if ($item.Type -ceq 'Api') {
+                $srcApiSnap = $sourceIndex[$item.SourceId]
+                $apiTypeVal = [string]$srcApiSnap.Metadata['properties.type']
+                if ($apiTypeVal -and $apiTypeVal -ine 'http') { throw 'Unsupported API type.' }
+            }
             $wc = $writeByType[$item.Type]
             $ids = Resolve-ExecutionIdentifier -WriteContract $wc -Item $item -SourceIndex $sourceIndex -SourceServiceId $review.SourceServiceId
-            foreach ($idVal in $ids.psbase.Values) {
-                if ($wc.BlockedIdentifiers -contains $idVal) { throw 'Blocked identifier.' }
+            if ($item.TargetEvidence -cne 'ID_OCCUPIED') {
+                foreach ($idVal in $ids.psbase.Values) {
+                    if ($wc.BlockedIdentifiers -contains $idVal) { throw 'Blocked identifier.' }
+                }
             }
         }
+        $execItems = @($review.Items) + @(Get-ApimDerivedGroupMember -Pair $pair -Review $review)
         if ($null -ne $Context) {
             $Context.Value = @{
                 Decision = $settings.Execution.ApprovalDecision
@@ -262,6 +314,8 @@ function Test-ApimExecutionApproval {
                 SourceServiceId = $review.SourceServiceId
                 TargetServiceId = $review.TargetServiceId
                 Review = $review
+                Pair = $pair
+                ExecutionItems = $execItems
                 SourceIndex = $sourceIndex
                 PreflightPassed = $false
             }
@@ -292,13 +346,32 @@ function Invoke-LiveResourceCheck {
     $matched = $null
     if ($read.Status -ceq 'COMPLETE') {
         foreach ($candidate in @($data)) {
-            if ([string]::Equals([string]$candidate['id'], $ExpectedArmId, [StringComparison]::OrdinalIgnoreCase)) {
+            $isMatch = [string]::Equals([string]$candidate['id'], $ExpectedArmId, [StringComparison]::OrdinalIgnoreCase)
+            if (-not $isMatch -and $Entry.ResourceType -ceq 'GroupMember' -and $candidate.ContainsKey('id')) {
+                $isMatch = [string]::Equals(([string]$candidate['id']).Split('/')[-1], [string]$WriteIds['userId'], [StringComparison]::OrdinalIgnoreCase)
+            }
+            if ($isMatch) {
                 $matched = $candidate
                 break
             }
         }
     }
     return @{ Read = $read; Exists = ($null -ne $matched); Record = $matched }
+}
+
+function Test-SourceMetadataDrift {
+    param($LiveRecord, $SnapshotItem, $Entry)
+    $liveProps = if ($null -ne $LiveRecord -and $LiveRecord.ContainsKey('properties')) { $LiveRecord['properties'] } else { $null }
+    if ($null -eq $liveProps) { return $false }
+    foreach ($field in @($Entry.MetadataFields)) {
+        if ($SnapshotItem.FieldAvailability[$field] -cne 'PRESENT') { continue }
+        $prop = $field -replace '^properties\.',''
+        if (-not $liveProps.ContainsKey($prop)) { return $true }
+        $expected = ConvertTo-Json -InputObject $SnapshotItem.Metadata[$field] -Compress -Depth 16
+        $actual = ConvertTo-Json -InputObject $liveProps[$prop] -Compress -Depth 16
+        if ($actual -cne $expected) { return $true }
+    }
+    return $false
 }
 
 function Invoke-ApimExecutionPreflight {
@@ -315,7 +388,7 @@ function Invoke-ApimExecutionPreflight {
     $codes = $settings.Errors
     if ($Context['Decision'] -cne $settings.Execution.ApprovalDecision -or
         [string]$Context['PlanSha256'] -cnotmatch '\A[a-f0-9]{64}\z' -or
-        $null -eq $Context['Review']) {
+        $null -eq $Context['Review'] -or $null -eq $Context['ExecutionItems']) {
         throw $settings.Planning.ApprovalFailed
     }
     $review = $Context['Review']
@@ -329,6 +402,19 @@ function Invoke-ApimExecutionPreflight {
             if ($svcRead.Code) { $failCode = $svcRead.Code }
             return [pscustomobject]@{ Status = $settings.Execution.Blocked; Code = $failCode; Executable = $false; PreflightPassed = $false; CreateCount = 0; SkipCount = 0; PlanItems = @() }
         }
+        $expectedSvcId = if ($role -ceq 'Source') { $srcSvc } else { $tgtSvc }
+        $liveSvc = @($svcData)[0]
+        if (-not [string]::Equals([string]$liveSvc['id'], $expectedSvcId, [StringComparison]::OrdinalIgnoreCase)) {
+            return [pscustomobject]@{ Status = $settings.Execution.Blocked; Code = $codes.PreflightDrift; Executable = $false; PreflightPassed = $false; CreateCount = 0; SkipCount = 0; PlanItems = @() }
+        }
+        if ($Context.ContainsKey('Pair') -and $null -ne $Context['Pair'][$role]) {
+            $expectedSku = [string]$Context['Pair'][$role].capabilities.Sku
+            if ($expectedSku -cne $settings.CollectionStates.Unknown -and $liveSvc.ContainsKey('sku') -and $null -ne $liveSvc['sku']) {
+                if (-not [string]::Equals([string]$liveSvc['sku']['name'], $expectedSku, [StringComparison]::OrdinalIgnoreCase)) {
+                    return [pscustomobject]@{ Status = $settings.Execution.Blocked; Code = $codes.PreflightDrift; Executable = $false; PreflightPassed = $false; CreateCount = 0; SkipCount = 0; PlanItems = @() }
+                }
+            }
+        }
     }
     $catalog = Get-ApimResourceCatalog
     $entries = @{}
@@ -338,13 +424,18 @@ function Invoke-ApimExecutionPreflight {
     $planItems = [Collections.Generic.List[hashtable]]::new()
     $createCount = 0
     $skipCount = 0
-    foreach ($item in $review.Items) {
+    foreach ($item in @($Context['ExecutionItems'])) {
         $wc = $writeByType[$item.Type]
         $entry = $entries[$item.Type]
         $ids = Resolve-ExecutionIdentifier -WriteContract $wc -Item $item -SourceIndex $Context['SourceIndex'] -SourceServiceId $srcSvc
         $srcLive = Invoke-LiveResourceCheck -SourceId $srcSvc -TargetId $tgtSvc -Role 'Source' -Entry $entry -ExpectedArmId $item.SourceId -WriteIds $ids -Overrides $Overrides
         if (-not $srcLive.Exists) {
             return [pscustomobject]@{ Status = $settings.Execution.Blocked; Code = $codes.PreflightDrift; Executable = $false; PreflightPassed = $false; CreateCount = 0; SkipCount = 0; PlanItems = @() }
+        }
+        if (-not $wc.EmptyBodyRequired -and $Context.ContainsKey('SourceIndex') -and $Context['SourceIndex'].ContainsKey($item.SourceId)) {
+            if (Test-SourceMetadataDrift -LiveRecord $srcLive.Record -SnapshotItem $Context['SourceIndex'][$item.SourceId] -Entry $entry) {
+                return [pscustomobject]@{ Status = $settings.Execution.Blocked; Code = $codes.PreflightDrift; Executable = $false; PreflightPassed = $false; CreateCount = 0; SkipCount = 0; PlanItems = @() }
+            }
         }
         $tgtLive = Invoke-LiveResourceCheck -SourceId $srcSvc -TargetId $tgtSvc -Role 'Target' -Entry $entry -ExpectedArmId $item.TargetId -WriteIds $ids -Overrides $Overrides
         if ($tgtLive.Read.Status -notin $settings.CollectionStates.Complete,$settings.CollectionStates.NotFound) {
@@ -392,4 +483,4 @@ function Invoke-ApimExecutionPreflight {
     }
 }
 
-Export-ModuleMember -Function Export-ApimReviewPlan,Test-ApimReviewApproval,Test-ApimExecutionApproval,Invoke-ApimExecutionPreflight
+Export-ModuleMember -Function Export-ApimReviewPlan,Test-ApimReviewApproval,Test-ApimExecutionApproval,Invoke-ApimExecutionPreflight,Get-ApimDerivedGroupMember
