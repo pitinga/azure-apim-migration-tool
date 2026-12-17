@@ -13,7 +13,7 @@ superseded_by: ""
 # ADR-0001: Single-file distribution and modular PowerShell architecture
 
 ## Status
-Accepted product direction: one self-extracting entry point, PowerShell modules, centralized configuration, decoupled implementation and parallel anonymized diagnostics for authorized AI analysis. Implementation details below are proposals until validated. M1-5 catalog implementation is present; the launcher, distribution, remaining runtime modules and release are pending.
+Accepted product direction: one self-extracting entry point, PowerShell modules, centralized configuration, decoupled implementation and parallel anonymized diagnostics for authorized AI analysis. Implementation details below are proposals until validated. M1-14 validated the inventory launcher and distribution offline on Linux. Release is pending.
 
 ## Context
 Simplify acquisition and execution without sacrificing maintainability, testability or confidentiality. Operational data remains private under Rule 0, including anonymized diagnostics.
@@ -38,7 +38,7 @@ Simplify acquisition and execution without sacrificing maintainability, testabil
 - ALT-004: automatic AI upload or publication; rejected under confidentiality and explicit consent requirements.
 
 ## Implementation notes
-Proposed deterministic build embeds allowlisted module archive and manifest, with integrity checks, safe local extraction and explicit imports. Package authentication/signing strategy to be decided before release. Public build/test inputs must be independently synthetic only. No code generation or live cloud access in this decision iteration.
+The [M1-14 build](../../scripts/README.md) embeds allowlisted module archive and manifest, with integrity checks, safe local extraction and explicit imports. Package authentication/signing strategy to be decided before release. Public build/test inputs must be independently synthetic only. No code generation or live cloud access in this decision iteration.
 
 ## References
 - [Architecture overview](../architecture/overview.md)

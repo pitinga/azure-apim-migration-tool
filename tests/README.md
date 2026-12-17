@@ -51,8 +51,15 @@ if ($LASTEXITCODE -ne 0) { throw 'Synthetic review failed.' }
 pwsh -NoProfile -NonInteractive -File ./tests/Test-ResourceCatalog.ps1
 if ($LASTEXITCODE -ne 0) { throw 'Catalog checks failed.' }
 Import-Module PSScriptAnalyzer -RequiredVersion 1.25.0
-$issues = @(foreach ($file in Get-ChildItem src,tests -Recurse -File -Include '*.ps1','*.psm1') { Invoke-ScriptAnalyzer -Path $file.FullName -ErrorAction Stop })
+$issues = @(foreach ($file in Get-ChildItem src,tests,scripts -Recurse -File -Include '*.ps1','*.psm1') { Invoke-ScriptAnalyzer -Path $file.FullName -ErrorAction Stop })
 if ($issues.Count) { throw 'Analyzer findings require review.' }
 ```
 
 The HTTP test substitutes an in-memory handler and the CLI fixture uses an isolated PATH. Do not use real credentials or operational fixtures. See the [review report](../docs/plans/inventory-security-review-v1.md) for tested versions and limits.
+
+
+## M1-14 standalone tests
+
+The full offline suite now requires Git and a trusted checkout with the launcher and modules tracked in the index. Use a clean checkout for reproducibility. Distribution.Tests.ps1 builds twice, compares source content, refuses overwrites, verifies standalone operation, tests ten damaged packages, checks cleanup and exercises missing CLI and synthetic CLI denial. Source and package JSON are compared structurally after excluding only run IDs, timestamps and pair digests.
+
+On Linux, 262/262 Pester tests passed including 15 package tests. All 1,799 measured commands in the 13 modules executed. The launcher and build script have separate process and build tests outside that percentage. Nine catalog checks passed. PSScriptAnalyzer found zero issues in 29 PowerShell files. No live authentication, real Azure requests, native Windows verification, signing or release.

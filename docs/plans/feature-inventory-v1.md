@@ -1,10 +1,10 @@
 ---
 goal: "Design a read-only dual-instance APIM inventory"
-version: "1.13"
+version: "1.14"
 date_created: "2026-12-15"
 last_updated: "2026-12-17"
 owner: "contributor"
-status: In progress
+status: Completed offline
 tags: [inventory, security, m1]
 ---
 
@@ -39,7 +39,7 @@ tags: [inventory, security, m1]
 | M1-11 | Detect capabilities and record gaps | [Completed offline](../specifications/capabilities-v1.md) | 2026-12-17 |
 | M1-12 | Generate private schema-versioned output | [Completed offline](../specifications/inventory-output-v1.md) | 2026-12-17 |
 | M1-13 | Run synthetic tests and security review; document exact versions and coverage | [Completed offline](inventory-security-review-v1.md) | 2026-12-17 |
-| M1-14 | Build and validate single-file package with synthetic inputs and safe extraction; final release gate M5 | Pending |  |
+| M1-14 | Build and validate single-file package with synthetic inputs and safe extraction; final release gate M5 | [Completed offline](../../tests/README.md) | 2026-12-17 |
 
 ### M1-5 — REST resource catalog
 | Substage | Description | Status/evidence |
@@ -61,7 +61,7 @@ See the [versioned catalog contract](../specifications/resource-catalog-v1.md). 
 GOAL-001: every catalog entry has a result, including unimplemented, unsupported or incomplete entries; M2 must refuse affected incomplete dependencies. No unsupported migration claim follows from a successful GET.
 
 ### Input and transport
-Proposed CLI: Azure-APIm-Migration-Tool.ps1 -Mode Inventory -SourceResourceId <ARM-ID> -TargetResourceId <ARM-ID> -OutputDirectory <private-path>. Validate resource IDs as APIM service IDs, reject query/fragment/path ambiguity and canonical equality. Azure public cloud and same-tenant cross-subscription are initial design targets; other clouds and cross-tenant require separate validation. Obtain an ARM access token using Azure CLI for the explicit subscription; capture only in process, do not change default account or log command output. Use in-process HTTPS with authorization header; disable automatic redirects; validate pagination URL scheme, host, port, service/scope and allowed API version before attaching credentials. Treat continuation URLs as opaque after validation, detect loops, bound pages and retries, honor Retry-After with a cap for 429 and transient 5xx; distinguish 401, 403, 404 and invalid response. Never infer unsupported from HTTP status alone.
+Inventory CLI: Azure-APIm-Migration-Tool.ps1 -Mode Inventory -SourceResourceId <ARM-ID> -TargetResourceId <ARM-ID> -OutputDirectory <private-path>. Validate resource IDs as APIM service IDs, reject query/fragment/path ambiguity and canonical equality. Azure public cloud and same-tenant cross-subscription are initial design targets; other clouds and cross-tenant require separate validation. Obtain an ARM access token using Azure CLI for the explicit subscription; capture only in process, do not change default account or log command output. Use in-process HTTPS with authorization header; disable automatic redirects; validate pagination URL scheme, host, port, service/scope and allowed API version before attaching credentials. Treat continuation URLs as opaque after validation, detect loops, bound pages and retries, honor Retry-After with a cap for 429 and transient 5xx; distinguish 401, 403, 404 and invalid response. Never infer unsupported from HTTP status alone.
 
 ### Discovery catalog (service and eligible descendant projections implemented)
 | Scope | Collections or metadata |
@@ -76,7 +76,7 @@ Proposed CLI: Azure-APIm-Migration-Tool.ps1 -Mode Inventory -SourceResourceId <A
 Do not assume list response is sufficient: validate each GET/list/detail contract; retain local ID and full ARM ID, parent and scope independently. Policy reference detection uses safe XML parsing (no DTD, no external entity resolution), without evaluating expressions. Unresolved dynamic expressions and unavailable content are explicit gaps. Preserve revision identity and current-revision status without flattening.
 
 ### Output contract (proposed)
-Two private JSON files, source.json and target.json. Each envelope has schemaVersion, role, serviceIdentity, capturedAtUtc, status, capabilities, collections, resources, relationships, issues. Each collection has type, scope, state, pageCount, itemCount, completeness and safe diagnostic code. States: COMPLETE (zero items means verified empty), PARTIAL, DENIED, NOT_FOUND, UNSUPPORTED (positive evidence required), UNKNOWN, NOT_IMPLEMENTED, ERROR. Resources have type, localId, armId, parentId, scope, allowlisted metadata and field availability; relationships have from, to/reference, kind, required (true/false/unknown), resolution and provenance category. Capabilities distinguish documented, observed and unknown; record source/version and never infer write support from reads. A failed detail/page or ambiguous relationship prevents claiming complete inventory. No raw response/error body or URL in console; private metadata is not safe for Git. Serialize to private temporary files then publish atomically per file; identify pair/run consistency and partial failures. Exit 0 only for complete mandatory inventory; nonzero for invalid input, incomplete inventory or output failure. Numeric exit-code mapping to be finalized.
+Two private JSON files, source.json and target.json. Each envelope has schemaVersion, role, serviceIdentity, capturedAtUtc, status, capabilities, collections, resources, relationships, issues. Each collection has type, scope, state, pageCount, itemCount, completeness and safe diagnostic code. States: COMPLETE (zero items means verified empty), PARTIAL, DENIED, NOT_FOUND, UNSUPPORTED (positive evidence required), UNKNOWN, NOT_IMPLEMENTED, ERROR. Resources have type, localId, armId, parentId, scope, allowlisted metadata and field availability; relationships have from, to/reference, kind, required (true/false/unknown), resolution and provenance category. Capabilities distinguish documented, observed and unknown; record source/version and never infer write support from reads. A failed detail/page or ambiguous relationship prevents claiming complete inventory. No raw response/error body or URL in console; private metadata is not safe for Git. Serialize to private temporary files then publish atomically per file; identify pair/run consistency and partial failures. Exit 0 only for complete mandatory inventory; nonzero for invalid input, incomplete inventory or output failure. The launcher returns 2 for PARTIAL. Execution errors return nonzero. VerifyPackage is an independent offline mode.
 
 ## 3. Alternatives
 - ALT-001: az rest is convenient but in-process HTTP offers tighter control of redirects, error bodies, token handling and GET allowlisting. Use Azure CLI only for authentication/context.
@@ -91,7 +91,7 @@ Two private JSON files, source.json and target.json. Each envelope has schemaVer
 ## 5. Files
 - FILE-001: src/Azure-APIm-Migration-Tool.ps1 — single source launcher; generated standalone distribution has the same basename.
 - FILE-002: src/modules/Inventory-APIm.psm1 and necessary shared modules per [architecture](../architecture/overview.md); Configuration.psm1 owns shared defaults, Resource-Catalog.psm1 owns endpoint contracts.
-- FILE-005: scripts/Build-Distribution.ps1 — proposed deterministic package build, no operational inputs.
+- FILE-005: scripts/Build-Distribution.ps1 — deterministic package build, no operational inputs.
 - FILE-003: tests/ — independent synthetic fixtures and tests.
 - FILE-004: docs/specifications/ — versioned inventory and endpoint catalog specification before implementation.
 
@@ -128,4 +128,4 @@ Two private JSON files, source.json and target.json. Each envelope has schemaVer
 - [Pester](https://pester.dev/)
 - [Independent reference research](apiops-reference-research.md)
 
-Single-file modular distribution and dual local diagnostics direction accepted. Catalog, central configuration, GET-only transport, dual diagnostic modules, service projections, relationship discovery, offline capability assessment and private inventory output implemented. M1-13 source review completed offline. M1-14 remains pending. No live Azure access in this iteration.
+Single-file modular distribution and dual local diagnostics direction accepted. Catalog, central configuration, GET-only transport, dual diagnostic modules, service projections, relationship discovery, offline capability assessment and private inventory output implemented. M1-13 source review completed offline. M1-14 passed offline on Linux. Native Windows and release validation remain open. No live Azure access in this iteration.

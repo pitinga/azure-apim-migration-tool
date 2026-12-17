@@ -93,7 +93,7 @@ M5 validation and release readiness: public synthetic tests, independent securit
 M6 proposed broader compatibility: same-tier, reverse direction, Consumption and further v2 combinations.
 
 ## Pending decisions and next step
-License; remaining runtime/dependency compatibility and extended REST contracts; inventory schema evolution and selection UX; workspace/cross-tenant coverage; nonportable credentials and historical revisions; safe staging/conflict resolution; integration test approach. M1-5 catalog implementation was authorized. Next is M1-14 deterministic packaging and safe extraction verification. Retain GET-only inventory. Do not invoke the CLI publisher against Azure; no engine adoption or live POC approved. See the numbered [M1 implementation plan](docs/plans/feature-inventory-v1.md) and [resource catalog contract](docs/specifications/resource-catalog-v1.md). Separate authorization is required for live Azure access. Update HANDOFF after each iteration with public-safe project status only.
+License; remaining runtime/dependency compatibility and extended REST contracts; inventory schema evolution and selection UX; workspace/cross-tenant coverage; nonportable credentials and historical revisions; safe staging/conflict resolution; integration test approach. M1-5 catalog implementation was authorized. M1-14 passed offline. Next is M2 selection and dependency planning. Retain GET-only inventory. Do not invoke the CLI publisher against Azure; no engine adoption or live POC approved. See the numbered [M1 implementation plan](docs/plans/feature-inventory-v1.md) and [resource catalog contract](docs/specifications/resource-catalog-v1.md). Separate authorization is required for live Azure access. Update HANDOFF after each iteration with public-safe project status only.
 
 ## Public references
 - https://learn.microsoft.com/en-us/azure/api-management/api-management-features
@@ -219,3 +219,9 @@ License; remaining runtime/dependency compatibility and extended REST contracts;
 - Base 19f1dd0c962459e06d9322775cdbd7eae71ceb21, feature/m1-inventory-design, draft PR #1. Added [mandatory offline coverage checks](tests/README.md#m1-13-offline-review) and [follow-up evidence](docs/plans/inventory-security-review-v1.md).
 - Linux, PowerShell 7.6.9, Pester 6.3.0. All 247 tests passed, 1,799/1,799 commands covered across 13 modules. Native catalog 9/9, PSScriptAnalyzer 1.25.0 clean on 26 files. Verified rejection of a synthetic coverage shortfall.
 - Windows behavior simulated only. No live Azure access, write authorization, merge or release. P0 zero deletions remains mandatory. TEST-010 remains open. Resource coverage remains 46/76 eligible per side. Next M1-14 single-file packaging and extraction validation.
+
+## 2026-12-17 — M1-14 standalone inventory
+
+- Base 57eb4e4c543967cb93139af7bdb2e607f98dd051 on feature/m1-inventory-design, draft PR #1. Added the [build](scripts/README.md), launcher and [distribution tests](tests/README.md). Keep generated scripts outside Git. VerifyPackage runs offline. Inventory remains GET-only, returns 2 for PARTIAL and preserves the 46/76 scope.
+- PowerShell 7.6.9 on Debian 13, Git 2.56.1, Pester 6.3.0. Passed 262/262 including 15 distribution tests, 9/9 native checks and 1,799/1,799 measured commands across 13 modules. PSScriptAnalyzer 1.25.0 clean on 29 files. Same-platform builds matched. Ten invalid packages rejected. Compared both inventories under synthetic CLI denial.
+- No Azure access, credential or permission changes, merge, signing or release. Windows, live integration, TEST-010 and M5 release qualification remain open. Next M2 offline selection and dependency planning. P0 zero Azure deletions remains mandatory.
