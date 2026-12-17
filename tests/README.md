@@ -69,3 +69,9 @@ On Linux, 262/262 Pester tests passed including 15 package tests. All 1,799 meas
 Run the same offline gate with all 14 modules tracked. Selection.Tests.ps1 and Relationships.Tests.ps1 exercise pair binding, private in-memory output, invalid selections, dependency traversal and the packaged AnalyzeSelection command without CLI access. A persisted synthetic service policy has four reachable dependencies after an explicit logger exclusion. The exclusion is reported, and the review remains blocked.
 
 Linux, PowerShell 7.6.9, Pester 6.3.0. Passed 279/279 tests, 1,982/1,982 measured module commands, 9/9 native checks. PSScriptAnalyzer 1.25.0 clean on 31 PowerShell files. Build and launcher tests remain outside the module percentage.
+
+## M2-4 scope review
+
+Run the same offline coverage gate with all 15 modules tracked. Scope-Review.Tests.ps1, Selection.Tests.ps1 and Relationships.Tests.ps1 exercise recursive descendants, old revisions, missing collections, explicitly excluded children, relative link endpoints, duplicate or inconsistent links, view-only and link-only observations, target-only associations, policy scopes, group and subscription risks and aggregate-only output. Every review stays BLOCKED. Full scope evidence remains private and in memory.
+
+On Debian 13 with PowerShell 7.6.9 and Pester 6.3.0, 286/286 tests passed with 2,357/2,357 analyzed module commands executed. Native catalog checks passed 9/9. PSScriptAnalyzer 1.25.0 reported zero findings on 33 PowerShell files. Standalone package verification passed. The launcher and build remain outside the module coverage percentage. No real Azure calls, Windows verification or live authorization assessment occurred.

@@ -195,6 +195,43 @@ Describe 'Scoped dual inventory' {
         ($details.Items.Type | Sort-Object) | Should -Be @('Backend','Certificate','NamedValue','PolicyFragment','ServicePolicy')
     }
 
+    It 'reviews a selected physical link and its endpoints without selecting other physical links' {
+        Invoke-ApimInventory @run | Should -Be PARTIAL
+        Import-Module "$PSScriptRoot/../src/modules/Plan-Migration-APIm.psm1" -Force
+        $body = Get-Content -Raw -LiteralPath (Join-Path $dir 'source.json') | ConvertFrom-Json -AsHashtable
+        $link = $body.resources.ProductApiLink[0]
+        $path = Join-Path $dir 'selection.json'
+        [IO.File]::WriteAllText($path,(@{pairSha256=$body.pairSha256;include=@($link.ArmId);exclude=@()} | ConvertTo-Json))
+        if (-not $IsWindows) { [IO.File]::SetUnixFileMode($path,[IO.UnixFileMode]384) }
+        $details = $null
+        $summary = Get-ApimSelectionReview -Directory $dir -Data ([ref]$details)
+        $summary.Status | Should -Be BLOCKED
+        $summary.SourceScope.PolicyScopes | Should -BeGreaterThan 0
+        $selectedLink = $details.Items | Where-Object Type -eq ProductApiLink
+        $selectedLink.Dependencies | Should -Contain $link.ParentId
+        $selectedLink.Dependencies | Should -Contain $body.resources.Api[0].ArmId
+        @($details.Items | Where-Object { $_.Type -like '*Link' }).Count | Should -Be 1
+        $details.Scope.Source.Associations.ExplicitLinks | Should -Contain $link.ArmId
+        foreach ($association in $details.Scope.Target.Associations) { $association.ExplicitLinks.Count | Should -Be 0 }
+    }
+
+    It 'counts incomplete descendant and inherited policy evidence in the aggregate summary' {
+        $script:case = 'denyOld'
+        Invoke-ApimInventory @run | Should -Be PARTIAL
+        Import-Module "$PSScriptRoot/../src/modules/Plan-Migration-APIm.psm1" -Force
+        $body = Get-Content -Raw -LiteralPath (Join-Path $dir 'source.json') | ConvertFrom-Json -AsHashtable
+        $file = Join-Path $dir 'selection.json'
+        [IO.File]::WriteAllText($file,(@{pairSha256=$body.pairSha256;include=@($body.resources.Api[0].ArmId);exclude=@()} | ConvertTo-Json))
+        if (-not $IsWindows) { [IO.File]::SetUnixFileMode($file,[IO.UnixFileMode]384) }
+        $details = $null
+        $summary = Get-ApimSelectionReview -Directory $dir -Data ([ref]$details)
+        $summary.SourceScope.IncompleteChildCollections | Should -BeGreaterThan 0
+        $summary.TargetScope.IncompleteChildCollections | Should -BeGreaterThan 0
+        $summary.SourceScope.PolicyScopes | Should -BeGreaterThan 0
+        ($details.Scope.Source.Children | Where-Object Type -eq Operation).CollectionState | Should -Not -Contain COMPLETE
+        ($summary | ConvertTo-Json -Depth 8) | Should -Not -Match 'source-demo|target-demo|SyntheticCanary|/subscriptions/'
+    }
+
     It 'keeps schema value fallback in memory only' {
         $script:case = 'valueSchema'
         Invoke-ApimInventory @run | Should -Be PARTIAL

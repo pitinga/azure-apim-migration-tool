@@ -85,6 +85,17 @@ function Get-ApimConfiguration {
             SelectionLimitBytes = 1MB
             Failed = 'SELECTION_FAILED'
             Blocked = 'BLOCKED'
+            PolicyScopes = ConvertTo-ReadOnlyMap @{
+                Service='ServicePolicy'; Product='ProductPolicy'; Api='ApiPolicy'
+                Operation='OperationPolicy'; GraphQLResolver='GraphQLResolverPolicy'
+                ApiRevision='ApiPolicy'
+            }
+            LinkTypes = ConvertTo-ReadOnlyMap @{
+                ProductApi='ProductApiLink'; ProductGroup='ProductGroupLink'
+                ApiTag='TagApiLink'; ProductTag='TagProductLink'; OperationTag='TagOperationLink'
+            }
+            AccessEvidenceTypes = @('Subscription','User','Group','GroupMember','Product','ProductApi','ProductApiLink','ProductGroup','ProductGroupLink','Api','CredentialAccessPolicy')
+            AccessEdgeKinds = @('ProductApi','ProductGroup','GroupMember','properties.ownerId','properties.scope','AllApis')
         }
         CollectionStates = ConvertTo-ReadOnlyMap @{
             Complete = 'COMPLETE'

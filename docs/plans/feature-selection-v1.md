@@ -1,6 +1,6 @@
 ---
 goal: "Review an explicit selection and dependencies offline"
-version: "1.0"
+version: "1.1"
 date_created: "2026-12-17"
 last_updated: "2026-12-17"
 owner: "contributor"
@@ -25,7 +25,7 @@ tags: [planning, security, m2]
 | M2-1 | Validate the existing inventory once and return that same in-memory snapshot with the digest | Complete offline |
 | M2-2 | Bind explicit inclusion and exclusion lists to that snapshot and reject invalid requests | Complete offline |
 | M2-3 | Review reachable outgoing dependencies, exclusions, unresolved edges, cycles and target ID observations | Complete offline |
-| M2-4 | Review child coverage, explicit links, access implications and effective policies by resource type | Pending |
+| M2-4 | Review child coverage, explicit links, access implications and effective policy evidence by resource type | Complete offline |
 | M2-5 | Evaluate mandatory capabilities, quotas, conflicts, equivalence and blocked dependents | Pending |
 | M2-6 | Generate a private reviewable plan, bind explicit approval to its immutable content and require freshness checks | Pending |
 | M2-7 | Verify negative cases, deterministic results, confidentiality and package parity before further stages | Pending |
@@ -68,13 +68,30 @@ FILE-001 — Inventory-Output verifies the pair. Configuration owns the input fi
 
 The mapped target ID replaces the service prefix only. UNKNOWN means the target collection is incomplete. ID_OCCUPIED means a matching ID was observed. NOT_OBSERVED only describes a complete collection in this snapshot. None permits creation, replacement or reuse.
 
+### M2-4 — Scope review
+
+The private in-memory review now includes Scope.Source and Scope.Target, each containing the following independent observations. The output does not approve any association or enlarge the explicit selection.
+
+| Field | Meaning |
+| --- | --- |
+| Children | Recursively observed physical descendants by parent and catalog type, including revision-specific children. Related views are recorded as associations and are not traversed as physical children. CollectionState preserves incomplete reads. Observed and OutsideClosure contain private IDs. Excluded records explicit source objections. |
+| Associations | Relevant incoming and outgoing association evidence. Connected access relationships are reviewed in both directions to surface product/API access, groups, membership and subscription scope. All-APIs subscriptions are flagged without traversing to every API. Tag relationships are reviewed as associations. |
+| Policies | The union of observed policy scopes mapped to both service identities, including global, product, API, operation and resolver scopes. Each has its own collection state and observed policy IDs. Product policies are conditional. EffectiveState is always UNKNOWN because policy bodies and runtime evaluation context are unavailable. |
+| Access | Access-related collection states and categorized observations for API/product subscription requirements, groups, users, subscriptions and credential access policies. Broad access and missing evidence require review. |
+
+A physical link selected by exact ID contributes its parent and referenced endpoint as dependency candidates, even when the M1 graph represents the logical relationship as an edge between endpoints. An endpoint may be explicitly excluded or unavailable. The scope review separately inspects link IDs, relative references, endpoints and view provenance. BOTH_OBSERVED indicates that the view and link are present in the snapshot. VIEW_ONLY, LINK_ONLY, INCONSISTENT, UNRESOLVED and MISSING_EDGE indicate evidence requiring additional review. ExplicitLinks identifies only source link IDs explicitly requested by the operator. Related views, inferred endpoints, and target observations convey no approval.
+
+SourceScope and TargetScope in the aggregate summary count observed associations, association gaps, policy scopes, incomplete policy collections, access review items, incomplete access collections, children outside the dependency closure and incomplete child collections. Counts describe observations, so overlapping scopes or incomplete collection states can be counted repeatedly. A target-only observation may require review even when the source has no matching association. No effective-access equality or safe-create conclusion follows. The command still returns BLOCKED and exit 2.
+
+Microsoft Learn documents [policy scopes and inheritance](https://learn.microsoft.com/en-us/azure/api-management/api-management-howto-policies), including the effect of subscription scope on product policies, and [developer groups and product visibility](https://learn.microsoft.com/en-us/azure/api-management/api-management-howto-create-groups). The review applies these as conservative risks. It does not compute runtime authorization, prove policy equivalence, approve subscription key use, or create permissions. M2-5 must address compatibility and conflicts, and M2-6 must bind explicit approval to a private plan.
+
 ## 6. Testing
 
 TEST-001 — Run the [full offline suite](../../tests/README.md). Include a real synthetic M1 pair, exclusions, cyclic and shared dependencies, malformed requests, missing evidence and a fresh process with no Azure CLI.
 
 ## 7. Risks and assumptions
 
-RISK-001 — Input hashes cannot establish provenance or freshness. Use only trusted local files. Missing children, policy inheritance, link semantics, unsupported resources and credentials remain unresolved. The graph only reflects captured outgoing edges. Rollback consists of reverting the code change. No Azure action is involved.
+RISK-001 — Input hashes cannot establish provenance or freshness. Use only trusted local files. Missing children, exact effective policies, access equivalence, unsupported resources and credentials remain unresolved even after scope review. The graph reflects captured edges only. Connected access context may be large, and runtime and large-inventory performance are unverified. Rollback consists of reverting the code change. No Azure action is involved.
 
 ## 8. Related specifications
 

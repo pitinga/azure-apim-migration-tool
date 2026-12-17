@@ -1,6 +1,6 @@
 #Requires -Version 7.6
 Set-StrictMode -Version Latest
-foreach ($dependency in 'Configuration','Resource-Catalog','Private-Storage','Inventory-Output') {
+foreach ($dependency in 'Configuration','Resource-Catalog','Private-Storage','Inventory-Output','Selection-Scope') {
     Import-Module "$PSScriptRoot/$dependency.psm1" -Scope Local -ErrorAction Stop
 }
 
@@ -91,8 +91,24 @@ function Get-DependencyReview {
             TargetEvidence=$observation; Dependencies=[Collections.Generic.List[string]]::new()
         }
         $rows.Add($id,$row)
-        if (-not $edges.ContainsKey($id)) { continue }
-        foreach ($edge in $edges[$id]) {
+        $outgoing = @(if ($edges.ContainsKey($id)) { foreach ($edge in $edges[$id]) { $edge } })
+        if ($item.Type -in $Settings.Planning.LinkTypes.Values) {
+            # The inventory graph represents links as logical endpoint-to-endpoint edges.
+            # When the physical link itself is selected, review its parent and referenced endpoint too.
+            $outgoing += @{Kind='Parent';To=$item.ParentId;Resolution='RESOLVED'}
+            foreach ($field in $entries[$item.Type].ReferenceFields.psbase.Keys) {
+                $endpoint = $item.References[$field]
+                if (-not $endpoint) {
+                    $outgoing += @{Kind=$field;To=$null;Resolution='MISSING'}
+                    continue
+                }
+                if (-not $endpoint.StartsWith("$($Pair.Source.serviceIdentity)/",[StringComparison]::OrdinalIgnoreCase)) {
+                    $endpoint = $Pair.Source.serviceIdentity + $endpoint
+                }
+                $outgoing += @{Kind=$field;To=$endpoint;Resolution='RESOLVED'}
+            }
+        }
+        foreach ($edge in $outgoing) {
             if ($edge.Kind -eq 'Parent' -and $edge.To -eq $Pair.Source.serviceIdentity -and $edge.Resolution -eq 'RESOLVED') { continue }
             $reason = if ($edge.Resolution -ne 'RESOLVED') { $edge.Resolution }
                       elseif ($edge.Kind -eq 'AllApis') { 'BROAD_SCOPE' }
@@ -125,7 +141,7 @@ function Get-DependencyReview {
     return [pscustomobject]@{
         Status=$Settings.Planning.Blocked; Executable=$false; PairSha256=$Pair.Digest
         InventoryStatus=$Pair.Source.status; RelationshipState=$Pair.Source.relationshipState
-        HasCycle=($visited -ne $rows.Count); Items=@($rows.Values); Issues=$issues.ToArray()
+        HasCycle=($visited -ne $rows.Count); Items=@($rows.Values); Issues=$issues.ToArray(); Scope=$null
     }
 }
 
@@ -147,12 +163,30 @@ function Get-ApimSelectionReview {
         $review = Get-DependencyReview -Pair $pair -Request $request -Settings $settings
         $counts = @{UNKNOWN=0;ID_OCCUPIED=0;NOT_OBSERVED=0}
         foreach ($item in $review.Items) { $counts[$item.TargetEvidence]++ }
+        $scope = Get-ApimScopeReview -Pair $pair -Review $review -Request $request
+        $scopeCounts = @{}
+        foreach ($role in 'Source','Target') {
+            $side = $scope[$role]
+            $scopeCounts[$role] = [pscustomobject]@{
+                ChildrenOutsideClosure=0; IncompleteChildCollections=0; Associations=$side.Associations.Count
+                PolicyScopes=$side.Policies.Count; AccessReviews=$side.Access.Items.Count
+                AssociationGaps=@($side.Associations | Where-Object Evidence -in 'VIEW_ONLY','LINK_ONLY','INCONSISTENT','UNRESOLVED','MISSING_EDGE').Count
+                PolicyCollectionGaps=@($side.Policies | Where-Object CollectionState -ne $settings.CollectionStates.Complete).Count
+                AccessCollectionGaps=@($side.Access.Collections.psbase.Values | Where-Object { $_ -ne $settings.CollectionStates.Complete }).Count
+            }
+            foreach ($child in $side.Children) {
+                $scopeCounts[$role].ChildrenOutsideClosure += $child.OutsideClosure.Count
+                if ($child.CollectionState -ne $settings.CollectionStates.Complete) { $scopeCounts[$role].IncompleteChildCollections++ }
+            }
+        }
+        $review.Scope = $scope
         $Data.Value = $review
         return [pscustomobject]@{
             Status=$review.Status; Executable=$false; Selected=$request.include.Count
             Dependencies=($review.Items.Count - $request.include.Count); HasCycle=$review.HasCycle
             Issues=$review.Issues.Count; InventoryStatus=$review.InventoryStatus
             TargetUnknown=$counts.UNKNOWN; TargetOccupied=$counts.ID_OCCUPIED; TargetNotObserved=$counts.NOT_OBSERVED
+            SourceScope=$scopeCounts.Source; TargetScope=$scopeCounts.Target
         }
     } catch { throw $settings.Planning.Failed }
 }

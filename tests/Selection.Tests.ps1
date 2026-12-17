@@ -129,3 +129,34 @@ Describe 'Reachable dependency graph' {
         }
     }
 }
+
+Describe 'Physical link dependencies' {
+    It 'treats relative and absent reference fields as review evidence' {
+        InModuleScope Plan-Migration-APIm {
+            $link = @{Type='ProductApiLink';ArmId='/source/products/p/apiLinks/l';ParentId='/source/products/p';References=@{'properties.apiId'='/apis/a'}}
+            $pair = @{
+                Digest='demo'
+                Source=@{
+                    resources=@{
+                        Product=@(@{Type='Product';ArmId='/source/products/p'})
+                        Api=@(@{Type='Api';ArmId='/source/apis/a'})
+                        ProductApiLink=@($link)
+                    }
+                    relationships=@();serviceIdentity='/source';status='PARTIAL';relationshipState='PARTIAL'
+                }
+                Target=@{
+                    resources=@{};serviceIdentity='/target'
+                    collections=@{Product=@{Completeness=$true};Api=@{Completeness=$true};ProductApiLink=@{Completeness=$true}}
+                }
+            }
+            $request = @{include=@($link.ArmId);exclude=@()}
+            $review = Get-DependencyReview -Pair $pair -Request $request -Settings (Get-ApimConfiguration)
+            ($review.Items | Where-Object Type -eq ProductApiLink).Dependencies | Should -Be @('/source/products/p','/source/apis/a')
+            $link.References['properties.apiId']=$null
+            $review = Get-DependencyReview -Pair $pair -Request $request -Settings (Get-ApimConfiguration)
+            $review.Issues.Reason | Should -Contain MISSING
+            $review.Items.Count | Should -Be 2
+            $review.Executable | Should -BeFalse
+        }
+    }
+}
