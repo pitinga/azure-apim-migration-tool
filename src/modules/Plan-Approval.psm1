@@ -40,9 +40,11 @@ function ConvertTo-CanonicalReviewJson {
 }
 
 function Get-PlanSnapshot {
-    param([string] $Directory,$Settings)
-    $review = $null
-    $null = Get-ApimSelectionReview -Directory $Directory -Data ([ref]$review)
+    param([string] $Directory,$Settings,$ReviewData = $null)
+    $review = $ReviewData
+    if ($null -eq $review) {
+        $null = Get-ApimSelectionReview -Directory $Directory -Data ([ref]$review)
+    }
     Assert-InventoryFreshness -CapturedAtUtc $review.CapturedAtUtc -Now (Get-PlanClock) -Settings $Settings
     $envelope = [ordered]@{
         SchemaVersion=$Settings.Schemas.Plan; ApprovalScope=$Settings.Planning.ApprovalScope
@@ -173,7 +175,13 @@ function Test-ApimReviewApproval {
     } catch { throw $settings.Planning.ApprovalFailed }
 }
 
-function Resolve-ExecutionIdentifier {
+function Resolve-ApimExecutionIdentifier {
+    <#
+    .SYNOPSIS
+        Resolves canonical REST path identifiers for an M3 resource item.
+    #>
+    [CmdletBinding()]
+    [OutputType([hashtable])]
     param($WriteContract, $Item, $SourceIndex, [string] $SourceServiceId)
     if ($WriteContract.EmptyBodyRequired -and $WriteContract.ResourceType -cne 'GroupMember') {
         $src = $SourceIndex[$Item.SourceId]
@@ -228,7 +236,7 @@ function Format-WriteRelativePath {
     param([string] $Template, [hashtable] $Identifiers)
     $path = $Template
     foreach ($entry in $Identifiers.psbase.GetEnumerator()) {
-        $path = $path.Replace("{$($entry.Key)}", [string]$entry.Value)
+        $path = $path.Replace("{$($entry.Key)}", [uri]::EscapeDataString([string]$entry.Value))
     }
     return $path
 }
@@ -255,10 +263,10 @@ function Test-ApimExecutionApproval {
         $plan = Read-ApimPrivateSnapshot -Path $path -Limit $settings.Planning.PlanLimitBytes
         $digest = Get-ApimByteDigest $plan
         if ($digest -cne $approval) { throw 'Approval mismatch.' }
-        $expected = Get-PlanSnapshot -Directory $Directory -Settings $settings
-        if ($digest -cne $expected.Digest) { throw 'Plan mismatch.' }
         $review = $null
         $null = Get-ApimSelectionReview -Directory $Directory -Data ([ref]$review)
+        $expected = Get-PlanSnapshot -Directory $Directory -Settings $settings -ReviewData $review
+        if ($digest -cne $expected.Digest) { throw 'Plan mismatch.' }
         if ($review.Issues.Count -gt 0 -or $review.HasCycle) { throw 'Blocked review.' }
         $pair = $null
         $null = Test-ApimInventoryPair -Directory $Directory -Data ([ref]$pair)
@@ -299,7 +307,7 @@ function Test-ApimExecutionApproval {
                 if ($apiTypeVal -and $apiTypeVal -ine 'http') { throw 'Unsupported API type.' }
             }
             $wc = $writeByType[$item.Type]
-            $ids = Resolve-ExecutionIdentifier -WriteContract $wc -Item $item -SourceIndex $sourceIndex -SourceServiceId $review.SourceServiceId
+            $ids = Resolve-ApimExecutionIdentifier -WriteContract $wc -Item $item -SourceIndex $sourceIndex -SourceServiceId $review.SourceServiceId
             if ($item.TargetEvidence -cne 'ID_OCCUPIED') {
                 foreach ($idVal in $ids.psbase.Values) {
                     if ($wc.BlockedIdentifiers -contains $idVal) { throw 'Blocked identifier.' }
@@ -324,7 +332,13 @@ function Test-ApimExecutionApproval {
     } catch { throw $settings.Planning.ApprovalFailed }
 }
 
-function Invoke-LiveResourceCheck {
+function Invoke-ApimLiveResourceCheck {
+    <#
+    .SYNOPSIS
+        Executes a live GET-only Detail or Discovery check and matches link endpoints safely.
+    #>
+    [CmdletBinding()]
+    [OutputType([hashtable])]
     param([string] $SourceId, [string] $TargetId, [string] $Role, $Entry, [string] $ExpectedArmId, [hashtable] $WriteIds, [object] $Overrides)
     $data = $null
     if ($null -ne $Entry.Detail) {
@@ -345,10 +359,19 @@ function Invoke-LiveResourceCheck {
     $read = Invoke-ApimInventoryRead -SourceResourceId $SourceId -TargetResourceId $TargetId -Role $Role -ResourceType $Entry.ResourceType -Operation 'Discovery' -Identifiers $discIds -Data ([ref]$data) -Overrides $Overrides
     $matched = $null
     if ($read.Status -ceq 'COMPLETE') {
+        $linkSpec = switch ($Entry.ResourceType) {
+            'GroupMember'      { @{ Leaf = [string]$WriteIds['userId']; Prop = $null } }
+            'ProductGroupLink' { @{ Leaf = [string]$WriteIds['groupId']; Prop = 'groupId' } }
+            'ProductApiLink'   { @{ Leaf = [string]$WriteIds['apiId']; Prop = 'apiId' } }
+            default            { $null }
+        }
         foreach ($candidate in @($data)) {
             $isMatch = [string]::Equals([string]$candidate['id'], $ExpectedArmId, [StringComparison]::OrdinalIgnoreCase)
-            if (-not $isMatch -and $Entry.ResourceType -ceq 'GroupMember' -and $candidate.ContainsKey('id')) {
-                $isMatch = [string]::Equals(([string]$candidate['id']).Split('/')[-1], [string]$WriteIds['userId'], [StringComparison]::OrdinalIgnoreCase)
+            if (-not $isMatch -and $null -ne $linkSpec) {
+                $candId = if ($candidate.ContainsKey('id')) { [string]$candidate['id'] } else { '' }
+                $propVal = if ($linkSpec.Prop -and $candidate.ContainsKey('properties') -and $candidate['properties'].ContainsKey($linkSpec.Prop)) { [string]$candidate['properties'][$linkSpec.Prop] } else { '' }
+                $targetLeaf = if ($propVal) { $propVal.Split('/')[-1] } elseif ($candId) { $candId.Split('/')[-1] } else { '' }
+                $isMatch = [string]::Equals($targetLeaf, $linkSpec.Leaf, [StringComparison]::OrdinalIgnoreCase)
             }
             if ($isMatch) {
                 $matched = $candidate
@@ -357,6 +380,58 @@ function Invoke-LiveResourceCheck {
         }
     }
     return @{ Read = $read; Exists = ($null -ne $matched); Record = $matched }
+}
+
+function ConvertTo-CanonicalEquivalenceValue {
+    param([object] $Value, [string] $PropertyName, [string] $ResourceType, [string] $SourceServiceId, [string] $TargetServiceId)
+    if ($ResourceType -ceq 'Subscription' -and ($PropertyName -cin 'scope','ownerId') -and $Value -is [string]) {
+        foreach ($prefix in $SourceServiceId,$TargetServiceId) {
+            if ($Value.StartsWith("$prefix/", [StringComparison]::OrdinalIgnoreCase)) {
+                $Value = $Value.Substring($prefix.Length)
+                break
+            }
+        }
+    }
+    $raw = ConvertTo-Json -InputObject $Value -Compress -Depth 32 -WarningAction Stop -ErrorAction Stop
+    $doc = [Text.Json.JsonDocument]::Parse($raw)
+    try {
+        return ConvertTo-CanonicalReviewJson $doc.RootElement
+    } finally { $doc.Dispose() }
+}
+
+function Test-ApimRecordEquivalence {
+    <#
+    .SYNOPSIS
+        Compares canonical non-secret properties of two live APIM records.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [hashtable] $SourceRecord,
+        [hashtable] $TargetRecord,
+        $Contract,
+        [string] $SourceServiceId,
+        [string] $TargetServiceId,
+        [switch] $IncludeApiType
+    )
+    if ($Contract.EmptyBodyRequired) { return $true }
+    $srcProps = $SourceRecord['properties']
+    $tgtProps = $TargetRecord['properties']
+    $isSecretNv = ($Contract.ResourceType -ceq 'NamedValue') -and $srcProps.ContainsKey('secret') -and ($srcProps['secret'] -eq $true)
+    $keys = @($Contract.AllowedProperties)
+    if ($IncludeApiType -and $Contract.ResourceType -ceq 'Api' -and ($keys -cnotcontains 'type')) { $keys += 'type' }
+    foreach ($key in $keys) {
+        if ($isSecretNv -and $key -ceq 'value') { continue }
+        if ($key -cin 'primaryKey','secondaryKey') { continue }
+        $srcHas = $srcProps.ContainsKey($key) -and $null -ne $srcProps[$key]
+        $tgtHas = $tgtProps.ContainsKey($key) -and $null -ne $tgtProps[$key]
+        if (-not $srcHas -and -not $tgtHas) { continue }
+        if ($srcHas -ne $tgtHas) { return $false }
+        $sNorm = ConvertTo-CanonicalEquivalenceValue -Value $srcProps[$key] -PropertyName $key -ResourceType $Contract.ResourceType -SourceServiceId $SourceServiceId -TargetServiceId $TargetServiceId
+        $tNorm = ConvertTo-CanonicalEquivalenceValue -Value $tgtProps[$key] -PropertyName $key -ResourceType $Contract.ResourceType -SourceServiceId $SourceServiceId -TargetServiceId $TargetServiceId
+        if ($sNorm -cne $tNorm) { return $false }
+    }
+    return $true
 }
 
 function Test-SourceMetadataDrift {
@@ -425,50 +500,58 @@ function Invoke-ApimExecutionPreflight {
     $createCount = 0
     $skipCount = 0
     foreach ($item in @($Context['ExecutionItems'])) {
-        $wc = $writeByType[$item.Type]
-        $entry = $entries[$item.Type]
-        $ids = Resolve-ExecutionIdentifier -WriteContract $wc -Item $item -SourceIndex $Context['SourceIndex'] -SourceServiceId $srcSvc
-        $srcLive = Invoke-LiveResourceCheck -SourceId $srcSvc -TargetId $tgtSvc -Role 'Source' -Entry $entry -ExpectedArmId $item.SourceId -WriteIds $ids -Overrides $Overrides
-        if (-not $srcLive.Exists) {
+        try {
+            $wc = $writeByType[$item.Type]
+            $entry = $entries[$item.Type]
+            $ids = Resolve-ApimExecutionIdentifier -WriteContract $wc -Item $item -SourceIndex $Context['SourceIndex'] -SourceServiceId $srcSvc
+            $srcLive = Invoke-ApimLiveResourceCheck -SourceId $srcSvc -TargetId $tgtSvc -Role 'Source' -Entry $entry -ExpectedArmId $item.SourceId -WriteIds $ids -Overrides $Overrides
+            if (-not $srcLive.Exists) {
+                return [pscustomobject]@{ Status = $settings.Execution.Blocked; Code = $codes.PreflightDrift; Executable = $false; PreflightPassed = $false; CreateCount = 0; SkipCount = 0; PlanItems = @() }
+            }
+            if (-not $wc.EmptyBodyRequired -and $Context.ContainsKey('SourceIndex') -and $Context['SourceIndex'].ContainsKey($item.SourceId)) {
+                if (Test-SourceMetadataDrift -LiveRecord $srcLive.Record -SnapshotItem $Context['SourceIndex'][$item.SourceId] -Entry $entry) {
+                    return [pscustomobject]@{ Status = $settings.Execution.Blocked; Code = $codes.PreflightDrift; Executable = $false; PreflightPassed = $false; CreateCount = 0; SkipCount = 0; PlanItems = @() }
+                }
+            }
+            $tgtLive = Invoke-ApimLiveResourceCheck -SourceId $srcSvc -TargetId $tgtSvc -Role 'Target' -Entry $entry -ExpectedArmId $item.TargetId -WriteIds $ids -Overrides $Overrides
+            if ($tgtLive.Read.Status -notin $settings.CollectionStates.Complete,$settings.CollectionStates.NotFound) {
+                $failCode = $codes.PreflightDrift
+                if ($tgtLive.Read.Code) { $failCode = $tgtLive.Read.Code }
+                return [pscustomobject]@{ Status = $settings.Execution.Blocked; Code = $failCode; Executable = $false; PreflightPassed = $false; CreateCount = 0; SkipCount = 0; PlanItems = @() }
+            }
+            if ($item.TargetEvidence -ceq 'NOT_OBSERVED') {
+                if ($tgtLive.Exists) {
+                    return [pscustomobject]@{ Status = $settings.Execution.Blocked; Code = $codes.PreflightDrift; Executable = $false; PreflightPassed = $false; CreateCount = 0; SkipCount = 0; PlanItems = @() }
+                }
+                $action = 'Create'
+                $createCount++
+            } else {
+                if (-not $tgtLive.Exists) {
+                    return [pscustomobject]@{ Status = $settings.Execution.Blocked; Code = $codes.PreflightDrift; Executable = $false; PreflightPassed = $false; CreateCount = 0; SkipCount = 0; PlanItems = @() }
+                }
+                if (-not (Test-ApimRecordEquivalence -SourceRecord $srcLive.Record -TargetRecord $tgtLive.Record -Contract $wc -SourceServiceId $srcSvc -TargetServiceId $tgtSvc -IncludeApiType)) {
+                    return [pscustomobject]@{ Status = $settings.Execution.Blocked; Code = $codes.PreflightDrift; Executable = $false; PreflightPassed = $false; CreateCount = 0; SkipCount = 0; PlanItems = @() }
+                }
+                $action = 'SkipExisting'
+                $skipCount++
+            }
+            $writeArmId = $tgtSvc + (Format-WriteRelativePath -Template $wc.Path -Identifiers $ids)
+            $planItems.Add(@{
+                Approved = $true
+                PreflightVerified = $true
+                Decision = $settings.Execution.ApprovalDecision
+                Action = $action
+                Order = $wc.Order
+                ResourceType = $item.Type
+                SourceArmId = $item.SourceId
+                TargetArmId = $writeArmId
+                ReadTargetArmId = $item.TargetId
+                Identifiers = $ids
+                SourceRecord = $srcLive.Record
+            })
+        } catch {
             return [pscustomobject]@{ Status = $settings.Execution.Blocked; Code = $codes.PreflightDrift; Executable = $false; PreflightPassed = $false; CreateCount = 0; SkipCount = 0; PlanItems = @() }
         }
-        if (-not $wc.EmptyBodyRequired -and $Context.ContainsKey('SourceIndex') -and $Context['SourceIndex'].ContainsKey($item.SourceId)) {
-            if (Test-SourceMetadataDrift -LiveRecord $srcLive.Record -SnapshotItem $Context['SourceIndex'][$item.SourceId] -Entry $entry) {
-                return [pscustomobject]@{ Status = $settings.Execution.Blocked; Code = $codes.PreflightDrift; Executable = $false; PreflightPassed = $false; CreateCount = 0; SkipCount = 0; PlanItems = @() }
-            }
-        }
-        $tgtLive = Invoke-LiveResourceCheck -SourceId $srcSvc -TargetId $tgtSvc -Role 'Target' -Entry $entry -ExpectedArmId $item.TargetId -WriteIds $ids -Overrides $Overrides
-        if ($tgtLive.Read.Status -notin $settings.CollectionStates.Complete,$settings.CollectionStates.NotFound) {
-            $failCode = $codes.PreflightDrift
-            if ($tgtLive.Read.Code) { $failCode = $tgtLive.Read.Code }
-            return [pscustomobject]@{ Status = $settings.Execution.Blocked; Code = $failCode; Executable = $false; PreflightPassed = $false; CreateCount = 0; SkipCount = 0; PlanItems = @() }
-        }
-        if ($item.TargetEvidence -ceq 'NOT_OBSERVED') {
-            if ($tgtLive.Exists) {
-                return [pscustomobject]@{ Status = $settings.Execution.Blocked; Code = $codes.PreflightDrift; Executable = $false; PreflightPassed = $false; CreateCount = 0; SkipCount = 0; PlanItems = @() }
-            }
-            $action = 'Create'
-            $createCount++
-        } else {
-            if (-not $tgtLive.Exists) {
-                return [pscustomobject]@{ Status = $settings.Execution.Blocked; Code = $codes.PreflightDrift; Executable = $false; PreflightPassed = $false; CreateCount = 0; SkipCount = 0; PlanItems = @() }
-            }
-            $action = 'SkipExisting'
-            $skipCount++
-        }
-        $writeArmId = $tgtSvc + (Format-WriteRelativePath -Template $wc.Path -Identifiers $ids)
-        $planItems.Add(@{
-            Approved = $true
-            Decision = $settings.Execution.ApprovalDecision
-            Action = $action
-            Order = $wc.Order
-            ResourceType = $item.Type
-            SourceArmId = $item.SourceId
-            TargetArmId = $writeArmId
-            ReadTargetArmId = $item.TargetId
-            Identifiers = $ids
-            SourceRecord = $srcLive.Record
-        })
     }
     $Context['PreflightPassed'] = $true
     $Context['PlanItems'] = $planItems.ToArray()
@@ -483,4 +566,4 @@ function Invoke-ApimExecutionPreflight {
     }
 }
 
-Export-ModuleMember -Function Export-ApimReviewPlan,Test-ApimReviewApproval,Test-ApimExecutionApproval,Invoke-ApimExecutionPreflight,Get-ApimDerivedGroupMember
+Export-ModuleMember -Function Export-ApimReviewPlan,Test-ApimReviewApproval,Test-ApimExecutionApproval,Invoke-ApimExecutionPreflight,Get-ApimDerivedGroupMember,Resolve-ApimExecutionIdentifier,Invoke-ApimLiveResourceCheck,Test-ApimRecordEquivalence

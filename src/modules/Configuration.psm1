@@ -171,6 +171,7 @@ function Get-ApimConfiguration {
             InventoryFinished = 'INVENTORY_FINISHED'
             ExecutionStarted = 'EXECUTION_STARTED'
             PreflightFinished = 'PREFLIGHT_FINISHED'
+            WriteStarted = 'RESOURCE_WRITE_STARTED'
             ResourceCreated = 'RESOURCE_CREATED'
             ExecutionStopped = 'EXECUTION_STOPPED'
             ExecutionFinished = 'EXECUTION_FINISHED'

@@ -48,6 +48,7 @@ Describe 'M3-5 Execute-Migration-APIm additive execution engine' {
                     SourceServiceId = $script:sourceId
                     TargetServiceId = $script:targetId
                     Review = @{ Items = @(1..11) }
+                    ExecutionItems = @(1..11)
                     PreflightPassed = $false
                 }
             }
@@ -193,6 +194,7 @@ Describe 'M3-5 Execute-Migration-APIm additive execution engine' {
         $rPart.Code | Should -BeExactly 'UNCERTAIN_WRITE_OUTCOME'
         $rPart.Created | Should -Be 4
         $rPart.Remaining | Should -Be 7
+        $rPart.StoppedTargetId | Should -BeExactly "$($script:targetId)/apis/api-1"
         Should -Invoke Invoke-ApimTargetCreate -ModuleName Execute-Migration-APIm -Times 5 -Exactly
     }
 
@@ -236,20 +238,33 @@ Describe 'M3-5 Execute-Migration-APIm additive execution engine' {
         $rSkip.Status | Should -BeExactly 'FAILED'
         $rSkip.Code | Should -BeExactly 'AUDIT_LOG_FAILED'
 
-        # Restore Create preflight and fail mid-run on Create item #1 ResourceCreated audit write (3rd record)
+        # Fail before item #1 PUT on RESOURCE_WRITE_STARTED (3rd record) -> M2: 0 PUTs dispatched
+        $script:recCount = 0
         Mock -ModuleName Execute-Migration-APIm Invoke-ApimExecutionPreflight {
             @{ Status = 'READY'; Executable = $true; PreflightPassed = $true; Code = $null; CreateCount = 11; SkipCount = 0; PlanItems = (Get-FullSlicePlanItem) }
         }
+        $rBeforePut = Invoke-ApimMigrationExecution -InventoryDirectory $invDir -LogDirectory (Get-TempExecDir)
+        $rBeforePut.Status | Should -BeExactly 'FAILED'
+        $rBeforePut.Code | Should -BeExactly 'AUDIT_LOG_FAILED'
+        $rBeforePut.StoppedTargetId | Should -BeLike '*/namedValues/nv-1'
+        Should -Invoke Invoke-ApimTargetCreate -ModuleName Execute-Migration-APIm -Times 0 -Exactly
+
+        # Fail mid-run on Create item #1 ResourceCreated audit write (4th record)
         $script:recCount = 0
+        Mock -ModuleName Execute-Migration-APIm Write-ApimDiagnosticRecord {
+            $script:recCount++
+            if ($script:recCount -ge 4) { throw 'OUTPUT_FAILED' }
+            Logging\Write-ApimDiagnosticRecord -Session $Session -Record $Record
+        }
         $rMid = Invoke-ApimMigrationExecution -InventoryDirectory $invDir -LogDirectory (Get-TempExecDir)
         $rMid.Status | Should -BeExactly 'FAILED'
         $rMid.Code | Should -BeExactly 'AUDIT_LOG_FAILED'
 
-        # Fail on final ExecutionFinished audit write (after 11 items = 2 + 11 + 1 = 14th record)
+        # Fail on final ExecutionFinished audit write (after 11 items: 2 + 2*11 + 1 = 25th record)
         $script:recCount = 0
         Mock -ModuleName Execute-Migration-APIm Write-ApimDiagnosticRecord {
             $script:recCount++
-            if ($script:recCount -ge 14) { throw 'OUTPUT_FAILED' }
+            if ($script:recCount -ge 25) { throw 'OUTPUT_FAILED' }
             Logging\Write-ApimDiagnosticRecord -Session $Session -Record $Record
         }
         $rEndRec = Invoke-ApimMigrationExecution -InventoryDirectory $invDir -LogDirectory (Get-TempExecDir)
@@ -274,5 +289,35 @@ Describe 'M3-5 Execute-Migration-APIm additive execution engine' {
         $rCloseStop = Invoke-ApimMigrationExecution -InventoryDirectory $invDir -LogDirectory (Get-TempExecDir)
         $rCloseStop.Status | Should -BeExactly 'FAILED'
         $rCloseStop.Code | Should -BeExactly 'AUDIT_LOG_FAILED'
+
+        # M15: Out-of-range Order item fails closed rather than silently dropping items; M3: unexpected loop exception fails safely
+        Mock -ModuleName Execute-Migration-APIm Close-ApimDiagnosticSession {
+            if ($Abort) { Logging\Close-ApimDiagnosticSession -Session $Session -Abort; return }
+            Logging\Close-ApimDiagnosticSession -Session $Session
+        }
+        Mock -ModuleName Execute-Migration-APIm Invoke-ApimExecutionPreflight {
+            @{ Status = 'READY'; Executable = $true; PreflightPassed = $true; Code = $null; CreateCount = 1; SkipCount = 0; PlanItems = @(@{ Approved = $true; PreflightVerified = $true; Action = 'Create'; Order = 99; ResourceType = 'Product'; TargetArmId = "$($script:targetId)/products/p-bad" }) }
+        }
+        $rDrop = Invoke-ApimMigrationExecution -InventoryDirectory $invDir -LogDirectory (Get-TempExecDir)
+        $rDrop.Status | Should -BeExactly 'FAILED'
+        $rDrop.Code | Should -BeExactly 'PREFLIGHT_DRIFT'
+
+        Mock -ModuleName Execute-Migration-APIm Invoke-ApimExecutionPreflight {
+            @{ Status = 'READY'; Executable = $true; PreflightPassed = $true; Code = $null; CreateCount = 1; SkipCount = 0; PlanItems = @(@{ Approved = $true; PreflightVerified = $true; Action = 'Create'; Order = 8; ResourceType = 'Product'; TargetArmId = "$($script:targetId)/products/p-err"; Identifiers = @{ productId = 'p-err' }; SourceRecord = @{ properties = @{ displayName = 'P' } } }) }
+        }
+        Mock -ModuleName Execute-Migration-APIm Invoke-ApimTargetCreate { throw 'UnexpectedRuntimeFault' }
+        $rCatch = Invoke-ApimMigrationExecution -InventoryDirectory $invDir -LogDirectory (Get-TempExecDir)
+        $rCatch.Status | Should -BeExactly 'FAILED'
+        $rCatch.Code | Should -BeExactly 'HTTP_FAILED'
+        $rCatch.StoppedTargetId | Should -BeExactly "$($script:targetId)/products/p-err"
+
+        # Context without ExecutionItems falls back to Review.Items count
+        Mock -ModuleName Execute-Migration-APIm Test-ApimExecutionApproval {
+            $Context.Value = @{ Review = @{ Items = @(@{ Id = 'x' }) } }
+            return $true
+        }
+        Mock -ModuleName Execute-Migration-APIm Open-ApimDiagnosticSession { throw 'AUDIT_LOG_FAILED' }
+        $rFallbackCount = Invoke-ApimMigrationExecution -InventoryDirectory $invDir -LogDirectory (Get-TempExecDir)
+        $rFallbackCount.Remaining | Should -Be 1
     }
 }

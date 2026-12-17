@@ -585,9 +585,12 @@ Describe 'M3-4 Execution approval and read-only preflight' {
 
         InModuleScope Plan-Approval {
             $wcGm = (Get-ApimResourceCatalog).WriteContracts | Where-Object ResourceType -eq 'GroupMember'
-            $gmIds = Resolve-ExecutionIdentifier -WriteContract $wcGm -Item @{ SourceId = '/s/groups/g1/users/u1' } -SourceIndex @{} -SourceServiceId '/s'
+            $gmIds = Resolve-ApimExecutionIdentifier -WriteContract $wcGm -Item @{ SourceId = '/s/groups/g1/users/u1' } -SourceIndex @{} -SourceServiceId '/s'
             $gmIds.groupId | Should -BeExactly 'g1'
             $gmIds.userId | Should -BeExactly 'u1'
+            (Format-WriteRelativePath -Template '/apis/{apiId}' -Identifiers @{ apiId = 'a1;rev=2' }) | Should -BeExactly '/apis/a1%3Brev%3D2'
+            $pContract = (Get-ApimResourceCatalog).WriteContracts | Where-Object ResourceType -eq 'Product'
+            (Test-ApimRecordEquivalence -SourceRecord @{ properties = @{ displayName = 'P1' } } -TargetRecord @{ properties = @{ displayName = 'Drift' } } -Contract $pContract -SourceServiceId '/s' -TargetServiceId '/t') | Should -BeFalse
         }
 
         # Empty Service data triggers PreflightDrift fallback code.
@@ -722,23 +725,23 @@ Describe 'M3-4 Execution approval and read-only preflight' {
         }
         (Invoke-ApimExecutionPreflight -Context $ctxComplex).Code | Should -BeExactly 'PREFLIGHT_DRIFT'
 
-        # A5: Live Source metadata mutation and missing live property both trigger PREFLIGHT_DRIFT
+        # A5: Live Source metadata mutation and missing live property both trigger PREFLIGHT_DRIFT (lines 513 & 444/447)
         Mock -ModuleName Plan-Approval Invoke-ApimInventoryRead {
             $base = if ($Role -eq 'Source') { $SourceResourceId } else { $TargetResourceId }
             if ($ResourceType -eq 'Service') {
                 $sku = if ($Role -eq 'Source') { 'Developer' } else { 'StandardV2' }
                 $Data.Value = @(@{ id = $base; sku = @{ name = $sku } })
-                return @{ Status = 'COMPLETE'; Pages = 1; Code = $null }
+            } elseif ($Role -eq 'Source') {
+                if ($ResourceType -eq 'ProductGroupLink') { $Data.Value = @(@{ id = "$base/products/p1/groupLinks/administrators" }) }
+                elseif ($ResourceType -eq 'Product') { $Data.Value = @(@{ id = "$base/products/p1"; properties = @{ displayName = 'MutatedLive'; subscriptionRequired = $true } }) }
+                elseif ($ResourceType -eq 'Group' -and $Identifiers['groupId'] -eq 'administrators') { $Data.Value = @(@{ id = "$base/groups/administrators"; properties = @{ displayName = 'Administrators'; type = 'system' } }) }
+                elseif ($ResourceType -eq 'Group') { $Data.Value = @(@{ id = "$base/groups/g1"; properties = @{ displayName = 'G1'; type = 'custom' } }) }
+                elseif ($ResourceType -eq 'User') { $Data.Value = @(@{ id = "$base/users/u1"; properties = @{ email = 'u1@example.invalid'; firstName = 'U'; lastName = 'One'; state = 'active' } }) }
+                elseif ($ResourceType -eq 'GroupMember') { $Data.Value = @(@{ id = "$base/users/u1" }) }
+            } else {
+                if ($ResourceType -eq 'Group' -and $Identifiers['groupId'] -eq 'administrators') { $Data.Value = @(@{ id = "$base/groups/administrators"; properties = @{ displayName = 'Administrators'; type = 'system' } }) }
+                else { $Data.Value = @() }
             }
-            if ($Role -eq 'Source' -and $ResourceType -eq 'ProductGroupLink') {
-                $Data.Value = @(@{ id = "$base/products/p1/groupLinks/administrators" })
-                return @{ Status = 'COMPLETE'; Pages = 1; Code = $null }
-            }
-            if ($Role -eq 'Source' -and $ResourceType -eq 'Product') {
-                $Data.Value = @(@{ id = "$base/products/p1"; properties = @{ displayName = 'MutatedLive'; subscriptionRequired = $true } })
-                return @{ Status = 'COMPLETE'; Pages = 1; Code = $null }
-            }
-            $Data.Value = @()
             return @{ Status = 'COMPLETE'; Pages = 1; Code = $null }
         }
         (Invoke-ApimExecutionPreflight -Context $ctxComplex).Code | Should -BeExactly 'PREFLIGHT_DRIFT'
@@ -748,20 +751,40 @@ Describe 'M3-4 Execution approval and read-only preflight' {
             if ($ResourceType -eq 'Service') {
                 $sku = if ($Role -eq 'Source') { 'Developer' } else { 'StandardV2' }
                 $Data.Value = @(@{ id = $base; sku = @{ name = $sku } })
-                return @{ Status = 'COMPLETE'; Pages = 1; Code = $null }
+            } elseif ($Role -eq 'Source') {
+                if ($ResourceType -eq 'ProductGroupLink') { $Data.Value = @(@{ id = "$base/products/p1/groupLinks/administrators" }) }
+                elseif ($ResourceType -eq 'Product') { $Data.Value = @(@{ id = "$base/products/p1"; properties = @{ subscriptionRequired = $true } }) }
+                elseif ($ResourceType -eq 'Group' -and $Identifiers['groupId'] -eq 'administrators') { $Data.Value = @(@{ id = "$base/groups/administrators"; properties = @{ displayName = 'Administrators'; type = 'system' } }) }
+                elseif ($ResourceType -eq 'Group') { $Data.Value = @(@{ id = "$base/groups/g1"; properties = @{ displayName = 'G1'; type = 'custom' } }) }
+                elseif ($ResourceType -eq 'User') { $Data.Value = @(@{ id = "$base/users/u1"; properties = @{ email = 'u1@example.invalid'; firstName = 'U'; lastName = 'One'; state = 'active' } }) }
+                elseif ($ResourceType -eq 'GroupMember') { $Data.Value = @(@{ id = "$base/users/u1" }) }
+            } else {
+                if ($ResourceType -eq 'Group' -and $Identifiers['groupId'] -eq 'administrators') { $Data.Value = @(@{ id = "$base/groups/administrators"; properties = @{ displayName = 'Administrators'; type = 'system' } }) }
+                else { $Data.Value = @() }
             }
-            if ($Role -eq 'Source' -and $ResourceType -eq 'ProductGroupLink') {
-                $Data.Value = @(@{ id = "$base/products/p1/groupLinks/administrators" })
-                return @{ Status = 'COMPLETE'; Pages = 1; Code = $null }
-            }
-            if ($Role -eq 'Source' -and $ResourceType -eq 'Product') {
-                $Data.Value = @(@{ id = "$base/products/p1"; properties = @{ subscriptionRequired = $true } })
-                return @{ Status = 'COMPLETE'; Pages = 1; Code = $null }
-            }
-            $Data.Value = @()
             return @{ Status = 'COMPLETE'; Pages = 1; Code = $null }
         }
         (Invoke-ApimExecutionPreflight -Context $ctxComplex).Code | Should -BeExactly 'PREFLIGHT_DRIFT'
+
+        # B6/M9: Link match by properties.apiId, link non-match fallback, and default non-link non-match
+        Mock -ModuleName Plan-Approval Invoke-ApimInventoryRead {
+            $base = $SourceResourceId
+            if ($ResourceType -eq 'ProductApiLink') {
+                $Data.Value = @(@{ id = "$base/products/p1/apiLinks/gen-1"; properties = @{ apiId = "$base/apis/a1" } })
+            } elseif ($ResourceType -eq 'ProductGroupLink') {
+                $Data.Value = @(@{ properties = @{} })
+            } else {
+                $Data.Value = @(@{ id = "$base/other" })
+            }
+            return @{ Status = 'COMPLETE'; Pages = 1; Code = $null }
+        }
+        $catEntries = InModuleScope Plan-Approval { $c = Get-ApimResourceCatalog; $m = @{}; foreach ($e in $c.Resources) { $m[$e.ResourceType] = $e }; $m }
+        $chkApiLink = Invoke-ApimLiveResourceCheck -SourceId $source -TargetId $script:target -Role 'Source' -Entry $catEntries['ProductApiLink'] -ExpectedArmId "$source/products/p1/apis/a1" -WriteIds @{ productId = 'p1'; apiId = 'a1' }
+        $chkApiLink.Exists | Should -BeTrue
+        $chkGrpMiss = Invoke-ApimLiveResourceCheck -SourceId $source -TargetId $script:target -Role 'Source' -Entry $catEntries['ProductGroupLink'] -ExpectedArmId "$source/products/p1/groups/g1" -WriteIds @{ productId = 'p1'; groupId = 'g1' }
+        $chkGrpMiss.Exists | Should -BeFalse
+        $chkSvcMiss = Invoke-ApimLiveResourceCheck -SourceId $source -TargetId $script:target -Role 'Source' -Entry $catEntries['Service'] -ExpectedArmId $source -WriteIds @{}
+        $chkSvcMiss.Exists | Should -BeFalse
 
         # A2: Selected Api without its Source ApiPolicy (ChildGap / OutsideClosure) and GlobalBlockers/Soap API are blocked
         $dApiPol = Get-PrivateTestDirectory
@@ -789,6 +812,71 @@ Describe 'M3-4 Execution approval and read-only preflight' {
         $null = Export-ApimReviewPlan -Directory $dApiPol
         Write-TestExecutionApproval -Directory $dApiPol -Digest (Get-TestPlanDigest $dApiPol)
         { Test-ApimExecutionApproval -Directory $dApiPol } | Should -Throw -ExpectedMessage 'APPROVAL_FAILED'
+
+        # M10: SkipExisting with drifted target property returns PREFLIGHT_DRIFT (line 533)
+        Mock -ModuleName Plan-Approval Invoke-ApimInventoryRead {
+            $base = if ($Role -eq 'Source') { $SourceResourceId } else { $TargetResourceId }
+            if ($ResourceType -eq 'Service') {
+                $sku = if ($Role -eq 'Source') { 'Developer' } else { 'StandardV2' }
+                $Data.Value = @(@{ id = $base; sku = @{ name = $sku } })
+                return @{ Status = 'COMPLETE'; Pages = 1; Code = $null }
+            }
+            if ($Role -eq 'Target') {
+                if ($ResourceType -eq 'Group' -and $Identifiers['groupId'] -eq 'administrators') {
+                    $Data.Value = @(@{ id = "$base/groups/administrators"; properties = @{ displayName = 'DriftedAdmins'; type = 'system' } })
+                } else {
+                    $Data.Value = @()
+                }
+                return @{ Status = 'COMPLETE'; Pages = 1; Code = $null }
+            }
+            if ($ResourceType -eq 'Product') { $Data.Value = @(@{ id = "$base/products/p1"; properties = @{ displayName = 'P1'; subscriptionRequired = $true } }) }
+            elseif ($ResourceType -eq 'Group' -and $Identifiers['groupId'] -eq 'administrators') { $Data.Value = @(@{ id = "$base/groups/administrators"; properties = @{ displayName = 'Administrators'; type = 'system' } }) }
+            elseif ($ResourceType -eq 'Group') { $Data.Value = @(@{ id = "$base/groups/g1"; properties = @{ displayName = 'G1'; type = 'custom' } }) }
+            elseif ($ResourceType -eq 'User') { $Data.Value = @(@{ id = "$base/users/u1"; properties = @{ email = 'u1@example.invalid'; firstName = 'U'; lastName = 'One'; state = 'active' } }) }
+            elseif ($ResourceType -eq 'GroupMember') { $Data.Value = @(@{ id = "$base/users/u1" }) }
+            elseif ($ResourceType -eq 'ProductGroupLink') { $Data.Value = @(@{ id = "$base/products/p1/groupLinks/administrators" }) }
+            return @{ Status = 'COMPLETE'; Pages = 1; Code = $null }
+        }
+        (Invoke-ApimExecutionPreflight -Context $ctxComplex).Code | Should -BeExactly 'PREFLIGHT_DRIFT'
+
+        # M3: Preflight unexpected exception returns PREFLIGHT_DRIFT safely
+        Mock -ModuleName Plan-Approval Invoke-ApimInventoryRead {
+            if ($ResourceType -eq 'Service') {
+                $sku = if ($Role -eq 'Source') { 'Developer' } else { 'StandardV2' }
+                $Data.Value = @(@{ id = $(if ($Role -eq 'Source') { $SourceResourceId } else { $TargetResourceId }); sku = @{ name = $sku } })
+                return @{ Status = 'COMPLETE'; Pages = 1; Code = $null }
+            }
+            throw 'SyntheticPreflightBoom'
+        }
+        (Invoke-ApimExecutionPreflight -Context $ctxComplex).Code | Should -BeExactly 'PREFLIGHT_DRIFT'
+
+        # A2: Association gap (INCONSISTENT dual ProductApiLinks) blocks execution approval
+        $dAssoc = Get-PrivateTestDirectory
+        Mock -ModuleName Inventory-APIm Invoke-ApimInventoryRead {
+            $base = if ($Role -eq 'Source') { $SourceResourceId } else { $TargetResourceId }
+            $Data.Value = @()
+            if ($ResourceType -eq 'Service') {
+                $sku = if ($Role -eq 'Source') { 'Developer' } else { 'StandardV2' }
+                $Data.Value = @(@{ id = $base; name = $base.Split('/')[-1]; type = 'Microsoft.ApiManagement/service'; sku = @{ name = $sku } })
+            } elseif ($ResourceType -eq 'Product' -and $Role -eq 'Source') {
+                $Data.Value = @(@{ id = "$base/products/p1"; name = 'p1'; type = 'Microsoft.ApiManagement/service/products'; properties = @{ displayName = 'P1'; subscriptionRequired = $true } })
+            } elseif ($ResourceType -eq 'Api' -and $Role -eq 'Source') {
+                $Data.Value = @(@{ id = "$base/apis/a1"; name = 'a1'; type = 'Microsoft.ApiManagement/service/apis'; properties = @{ displayName = 'A1'; path = 'a1'; type = 'http'; protocols = @('https') } })
+            } elseif ($ResourceType -eq 'ProductApiLink' -and $Role -eq 'Source') {
+                $Data.Value = @(
+                    @{ id = "$base/products/p1/apiLinks/l1"; name = 'l1'; type = 'Microsoft.ApiManagement/service/products/apiLinks'; properties = @{ apiId = "$base/apis/a1" } }
+                    @{ id = "$base/products/p1/apiLinks/l2"; name = 'l2'; type = 'Microsoft.ApiManagement/service/products/apiLinks'; properties = @{ apiId = "$base/apis/a1" } }
+                )
+            }
+            @{ Status = 'COMPLETE'; Pages = 1; Code = $null }
+        }
+        $pAssoc = $null
+        $null = Invoke-ApimInventory -SourceResourceId $source -TargetResourceId $script:target -Directory $dAssoc -Data ([ref]$pAssoc)
+        $pdAssoc = ([IO.File]::ReadAllText((Join-Path $dAssoc 'source.json')) | ConvertFrom-Json).pairSha256
+        Write-PrivateTestFile -Path (Join-Path $dAssoc $settings.Files.Selection) -Text (@{ pairSha256 = $pdAssoc; include = @("$source/products/p1/apiLinks/l1","$source/products/p1/apiLinks/l2"); exclude = @() } | ConvertTo-Json)
+        $null = Export-ApimReviewPlan -Directory $dAssoc
+        Write-TestExecutionApproval -Directory $dAssoc -Digest (Get-TestPlanDigest $dAssoc)
+        { Test-ApimExecutionApproval -Directory $dAssoc } | Should -Throw -ExpectedMessage 'APPROVAL_FAILED'
 
         # GlobalBlocker: Workspace on Source triggers WORKSPACE_COVERAGE_UNKNOWN
         $dWs = Get-PrivateTestDirectory

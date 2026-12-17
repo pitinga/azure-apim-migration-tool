@@ -186,6 +186,7 @@ Describe 'M3-3 P0 zero-deletion adversarial qualification gate' {
         foreach ($step in $steps) {
             $planItem = @{
                 Approved = $true
+                PreflightVerified = $true
                 Decision = 'APPROVE_EXECUTION_ADDITIVE_ONLY'
                 Action = 'Create'
                 ResourceType = $step.Type
@@ -229,18 +230,19 @@ Describe 'M3-3 P0 zero-deletion adversarial qualification gate' {
             @{ Type='Subscription'; Ids=@{sid='master'}; Path='/subscriptions/master'; Props=@{displayName='Master'; scope='/products/p1'} }
         )
         foreach ($c in $cases) {
-            $planItem = @{ Approved = $true; Decision = 'APPROVE_EXECUTION_ADDITIVE_ONLY'; Action = 'Create'; ResourceType = $c.Type; TargetArmId = ($targetId + $c.Path) }
+            $planItem = @{ Approved = $true; PreflightVerified = $true; Decision = 'APPROVE_EXECUTION_ADDITIVE_ONLY'; Action = 'Create'; ResourceType = $c.Type; TargetArmId = ($targetId + $c.Path) }
             $res = Invoke-ApimTargetCreate -SourceResourceId $sourceId -TargetResourceId $targetId -ResourceType $c.Type -Identifiers $c.Ids -PlanItem $planItem -Properties $c.Props
             $res.Status | Should -BeExactly 'BLOCKED' -Because "$($c.Type):$($c.Path)"
             $res.Code | Should -BeExactly 'P0_GUARD_BLOCKED'
         }
 
         foreach ($badPlan in @(
-            @{ Approved = $false; Decision = 'APPROVE_EXECUTION_ADDITIVE_ONLY'; Action = 'Create'; ResourceType = 'Product'; TargetArmId = "$targetId/products/p1" }
-            @{ Approved = $true; Decision = 'APPROVE_REVIEW_ONLY'; Action = 'Create'; ResourceType = 'Product'; TargetArmId = "$targetId/products/p1" }
-            @{ Approved = $true; Decision = 'APPROVE_EXECUTION_ADDITIVE_ONLY'; Action = 'Delete'; ResourceType = 'Product'; TargetArmId = "$targetId/products/p1" }
-            @{ Approved = $true; Decision = 'APPROVE_EXECUTION_ADDITIVE_ONLY'; Action = 'Update'; ResourceType = 'Product'; TargetArmId = "$targetId/products/p1" }
-            @{ Approved = $true; Decision = 'APPROVE_EXECUTION_ADDITIVE_ONLY'; Action = 'Create'; ResourceType = 'Product'; TargetArmId = "$sourceId/products/p1" }
+            @{ Approved = $false; PreflightVerified = $true; Decision = 'APPROVE_EXECUTION_ADDITIVE_ONLY'; Action = 'Create'; ResourceType = 'Product'; TargetArmId = "$targetId/products/p1" }
+            @{ Approved = $true; PreflightVerified = $false; Decision = 'APPROVE_EXECUTION_ADDITIVE_ONLY'; Action = 'Create'; ResourceType = 'Product'; TargetArmId = "$targetId/products/p1" }
+            @{ Approved = $true; PreflightVerified = $true; Decision = 'APPROVE_REVIEW_ONLY'; Action = 'Create'; ResourceType = 'Product'; TargetArmId = "$targetId/products/p1" }
+            @{ Approved = $true; PreflightVerified = $true; Decision = 'APPROVE_EXECUTION_ADDITIVE_ONLY'; Action = 'Delete'; ResourceType = 'Product'; TargetArmId = "$targetId/products/p1" }
+            @{ Approved = $true; PreflightVerified = $true; Decision = 'APPROVE_EXECUTION_ADDITIVE_ONLY'; Action = 'Update'; ResourceType = 'Product'; TargetArmId = "$targetId/products/p1" }
+            @{ Approved = $true; PreflightVerified = $true; Decision = 'APPROVE_EXECUTION_ADDITIVE_ONLY'; Action = 'Create'; ResourceType = 'Product'; TargetArmId = "$sourceId/products/p1" }
         )) {
             $res = Invoke-ApimTargetCreate -SourceResourceId $sourceId -TargetResourceId $targetId -ResourceType Product -Identifiers @{ productId = 'p1' } -PlanItem $badPlan -Properties @{ displayName = 'P1' }
             $res.Status | Should -BeExactly 'BLOCKED'
@@ -252,7 +254,7 @@ Describe 'M3-3 P0 zero-deletion adversarial qualification gate' {
     }
 
     It 'enforces create-only idempotency on concurrent/existing targets (412/409), safe link rerun and uncertain 504 fail-stop' {
-        $existingProdPlan = @{ Approved = $true; Decision = 'APPROVE_EXECUTION_ADDITIVE_ONLY'; Action = 'Create'; ResourceType = 'Product'; TargetArmId = "$targetId/products/preexisting-prod" }
+        $existingProdPlan = @{ Approved = $true; PreflightVerified = $true; Decision = 'APPROVE_EXECUTION_ADDITIVE_ONLY'; Action = 'Create'; ResourceType = 'Product'; TargetArmId = "$targetId/products/preexisting-prod" }
         $r412 = Invoke-ApimTargetCreate -SourceResourceId $sourceId -TargetResourceId $targetId -ResourceType Product -Identifiers @{ productId = 'preexisting-prod' } -PlanItem $existingProdPlan -Properties @{ displayName = 'OverwriteAttempt' }
         $r412.Status | Should -BeExactly 'BLOCKED'
         $r412.Code | Should -BeExactly 'PRECONDITION_FAILED'
@@ -261,20 +263,20 @@ Describe 'M3-3 P0 zero-deletion adversarial qualification gate' {
 
         $script:state.FaultPathContains = '/products/conflict-prod'
         $script:state.FaultStatus = 409
-        $conflictPlan = @{ Approved = $true; Decision = 'APPROVE_EXECUTION_ADDITIVE_ONLY'; Action = 'Create'; ResourceType = 'Product'; TargetArmId = "$targetId/products/conflict-prod" }
+        $conflictPlan = @{ Approved = $true; PreflightVerified = $true; Decision = 'APPROVE_EXECUTION_ADDITIVE_ONLY'; Action = 'Create'; ResourceType = 'Product'; TargetArmId = "$targetId/products/conflict-prod" }
         $r409 = Invoke-ApimTargetCreate -SourceResourceId $sourceId -TargetResourceId $targetId -ResourceType Product -Identifiers @{ productId = 'conflict-prod' } -PlanItem $conflictPlan -Properties @{ displayName = 'Conflict' }
         $r409.Status | Should -BeExactly 'BLOCKED'
         $r409.Code | Should -BeExactly 'TARGET_CONFLICT'
 
         $script:state.FaultPathContains = '/products/timeout-prod'
         $script:state.FaultStatus = 504
-        $timeoutPlan = @{ Approved = $true; Decision = 'APPROVE_EXECUTION_ADDITIVE_ONLY'; Action = 'Create'; ResourceType = 'Product'; TargetArmId = "$targetId/products/timeout-prod" }
+        $timeoutPlan = @{ Approved = $true; PreflightVerified = $true; Decision = 'APPROVE_EXECUTION_ADDITIVE_ONLY'; Action = 'Create'; ResourceType = 'Product'; TargetArmId = "$targetId/products/timeout-prod" }
         $r504 = Invoke-ApimTargetCreate -SourceResourceId $sourceId -TargetResourceId $targetId -ResourceType Product -Identifiers @{ productId = 'timeout-prod' } -PlanItem $timeoutPlan -Properties @{ displayName = 'Timeout' }
         $r504.Status | Should -BeExactly 'UNCERTAIN'
         $r504.Code | Should -BeExactly 'UNCERTAIN_WRITE_OUTCOME'
 
         $script:state.FaultPathContains = $null
-        $linkPlan = @{ Approved = $true; Decision = 'APPROVE_EXECUTION_ADDITIVE_ONLY'; Action = 'Create'; ResourceType = 'ProductApiLink'; TargetArmId = "$targetId/products/preexisting-prod/apis/preexisting-api" }
+        $linkPlan = @{ Approved = $true; PreflightVerified = $true; Decision = 'APPROVE_EXECUTION_ADDITIVE_ONLY'; Action = 'Create'; ResourceType = 'ProductApiLink'; TargetArmId = "$targetId/products/preexisting-prod/apis/preexisting-api" }
         $rLink1 = Invoke-ApimTargetCreate -SourceResourceId $sourceId -TargetResourceId $targetId -ResourceType ProductApiLink -Identifiers @{ productId = 'preexisting-prod'; apiId = 'preexisting-api' } -PlanItem $linkPlan
         $rLink2 = Invoke-ApimTargetCreate -SourceResourceId $sourceId -TargetResourceId $targetId -ResourceType ProductApiLink -Identifiers @{ productId = 'preexisting-prod'; apiId = 'preexisting-api' } -PlanItem $linkPlan
         $rLink1.Status | Should -BeExactly 'CREATED'
@@ -286,7 +288,7 @@ Describe 'M3-3 P0 zero-deletion adversarial qualification gate' {
         # Misbehaving server ignoring If-None-Match: * and returning 200 on entity PUT triggers UNCERTAIN/OVERWRITE_SUSPECTED fail-stop.
         $script:state.FaultPathContains = '/products/silent-upsert'
         $script:state.FaultStatus = 200
-        $upsertPlan = @{ Approved = $true; Decision = 'APPROVE_EXECUTION_ADDITIVE_ONLY'; Action = 'Create'; ResourceType = 'Product'; TargetArmId = "$targetId/products/silent-upsert" }
+        $upsertPlan = @{ Approved = $true; PreflightVerified = $true; Decision = 'APPROVE_EXECUTION_ADDITIVE_ONLY'; Action = 'Create'; ResourceType = 'Product'; TargetArmId = "$targetId/products/silent-upsert" }
         $r200 = Invoke-ApimTargetCreate -SourceResourceId $sourceId -TargetResourceId $targetId -ResourceType Product -Identifiers @{ productId = 'silent-upsert' } -PlanItem $upsertPlan -Properties @{ displayName = 'SilentUpsert' }
         $r200.Status | Should -BeExactly 'UNCERTAIN'
         $r200.Code | Should -BeExactly 'OVERWRITE_SUSPECTED'

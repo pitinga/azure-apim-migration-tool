@@ -59,6 +59,12 @@ function Invoke-ArmGuardedHttp {
         'PUT'  { [Net.Http.HttpMethod]::Put }
         default { throw 'P0 guard blocked verb.' }
     }
+    if ($Method -cin 'PUT','POST') {
+        if ($Address.AbsolutePath -cnotmatch '\A/subscriptions/[0-9a-f-]{36}/resourceGroups/[^/]+/providers/Microsoft\.ApiManagement/service/[^/]+/.+' -or
+            $Address.Query -cnotmatch '(?:^\?|&)api-version=2024-05-01(?:&|\z)') {
+            throw 'P0 guard blocked path.'
+        }
+    }
     $catalog = Get-ApimResourceCatalog
     if ($Method -ceq 'POST') {
         foreach ($forbidden in $catalog.ForbiddenActions) {
@@ -275,6 +281,7 @@ function Invoke-ApimInventoryRead {
 function Test-ApprovedPlanItem {
     param([hashtable] $PlanItem, [string] $ResourceType, [string] $ExpectedTargetArmId, $Settings)
     return ($PlanItem['Approved'] -eq $true -and
+        $PlanItem['PreflightVerified'] -eq $true -and
         $PlanItem['Decision'] -ceq $Settings.Execution.ApprovalDecision -and
         $PlanItem['Action'] -ceq 'Create' -and
         $PlanItem['ResourceType'] -ceq $ResourceType -and
@@ -317,12 +324,12 @@ function Invoke-ApimSecretRead {
     try {
         $source = Resolve-ApimServiceIdentity $SourceResourceId
         $target = Resolve-ApimServiceIdentity $TargetResourceId
-        if ($source.Path -eq $target.Path -or $Role -cnotmatch '\A(?:Source|Target)\z') { return $result }
+        if ($source.Path -eq $target.Path -or $Role -cnotmatch '\A(?:Source|Target)\z' -or $Mode -cnotmatch '\A(?:Execute|Validate)\z') { return $result }
         $catalog = Get-ApimResourceCatalog
         $actionName = $ActionId
         $contract = $catalog.SecretReadContracts.Where({ [string]::Equals($_.ActionId,$actionName,[StringComparison]::Ordinal) }, 'First') | Select-Object -First 1
         if ($null -eq $contract -or $contract.Method -cne 'POST' -or
-            ($contract.AllowedRoles -cnotcontains $Role) -or ($contract.AllowedModes -cnotcontains $Mode)) { return $result }
+            ($contract.RoleModeMatrix[$Role] -cnotcontains $Mode)) { return $result }
         $writeContract = $catalog.WriteContracts.Where({ [string]::Equals($_.ResourceType,$contract.ResourceType,[StringComparison]::Ordinal) }, 'First') | Select-Object -First 1
         if ($null -ne $writeContract) {
             foreach ($idVal in $Identifiers.psbase.Values) {
@@ -436,8 +443,16 @@ function Invoke-ApimTargetCreate {
             if ($contract.ResourceType -ceq 'Api' -and $Properties.ContainsKey('apiType') -and [string]$Properties['apiType'] -ine 'http') {
                 return $result
             }
-            if ($contract.ResourceType -ceq 'Subscription' -and $Properties.ContainsKey('scope') -and [string]$Properties['scope'] -cnotmatch '\A/(?:products|apis)/[A-Za-z0-9_.~@-]+\z') {
+            if ($contract.ResourceType -ceq 'Api' -and ($Identifiers['apiId'] -like '*;rev=*') -and $Properties.ContainsKey('isCurrent') -and ($Properties['isCurrent'] -eq $true)) {
                 return $result
+            }
+            if ($contract.ResourceType -ceq 'Subscription') {
+                if ($Properties.ContainsKey('scope') -and [string]$Properties['scope'] -cnotmatch '\A/(?:products|apis)/[A-Za-z0-9_.~@-]+\z') {
+                    return $result
+                }
+                if ($Properties.ContainsKey('ownerId') -and [string]$Properties['ownerId'] -cnotmatch '\A/users/[A-Za-z0-9_.~@-]+\z') {
+                    return $result
+                }
             }
             $bodyJson = ConvertTo-Json -InputObject @{ properties = $Properties } -Depth 16 -Compress -WarningAction Stop -ErrorAction Stop
         }
@@ -473,18 +488,27 @@ function Invoke-ApimTargetCreate {
             if (-not $pollUri.IsAbsoluteUri -or -not [string]::Equals($pollUri.GetLeftPart([UriPartial]::Authority),$settings.ArmEndpoint,[StringComparison]::Ordinal)) {
                 return $result
             }
+            $lastDelay = if ($response.ContainsKey('Delay')) { $response['Delay'] } else { $null }
             for ($poll = 0; $poll -lt $settings.Execution.MaxLroPolls; $poll++) {
-                Start-Sleep -Seconds $settings.Execution.LroPollDelaySeconds
+                $waitSec = if ($null -ne $lastDelay -and $null -ne $lastDelay.Delta) {
+                    [Math]::Min([Math]::Max(1, [int][Math]::Ceiling($lastDelay.Delta.TotalSeconds)), 30)
+                } else { $settings.Execution.LroPollDelaySeconds }
+                Start-Sleep -Seconds $waitSec
                 $lro = Invoke-ArmGuardedHttp -Client $client -Method 'GET' -Address $pollUri -Token $token
+                $lastDelay = if ($lro.ContainsKey('Delay')) { $lro['Delay'] } else { $null }
                 $result.HttpStatus = $lro.Status
-                if ($lro.Status -eq 200) {
+                if ($lro.Status -in 200,201) {
                     $lroBody = ConvertFrom-Json -InputObject $lro.Body -AsHashtable -DateKind String -ErrorAction Stop
-                    $lroStatus = [string]$lroBody['status']
-                    if ($lroStatus -ieq 'Succeeded') { $result.Status = $execStates.Created; $result.Code = $null; return $result }
-                    if ($lroStatus -iin 'Failed','Canceled') { $result.Status = $execStates.Failed; $result.Code = $codes.LroFailed; return $result }
+                    if ($lroBody.ContainsKey('status')) {
+                        $lroStatus = [string]$lroBody['status']
+                        if ($lroStatus -ieq 'Succeeded') { $result.Status = $execStates.Created; $result.Code = $null; return $result }
+                        if ($lroStatus -iin 'Failed','Canceled') { $result.Status = $execStates.Failed; $result.Code = $codes.LroFailed; return $result }
+                    } elseif ($lro.Status -eq 201 -or $lroBody.ContainsKey('id') -or $lroBody.ContainsKey('properties')) {
+                        $result.Status = $execStates.Created; $result.Code = $null; return $result
+                    }
                 } elseif ($lro.Status -ne 202) {
-                    $result.Status = $execStates.Failed
-                    $result.Code = $codes.LroFailed
+                    $result.Status = $execStates.Uncertain
+                    $result.Code = $codes.UncertainWriteOutcome
                     return $result
                 }
             }

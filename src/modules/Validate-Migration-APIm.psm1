@@ -4,103 +4,6 @@ foreach ($dependency in 'Configuration','Resource-Catalog','Arm-Client','Plan-Mi
     Import-Module "$PSScriptRoot/$dependency.psm1" -Scope Local -ErrorAction Stop
 }
 
-function Resolve-PathSegmentMap {
-    param([string] $Template, [string] $RelativePath)
-    $tSegs = $Template.Trim('/').Split('/')
-    $rSegs = $RelativePath.Trim('/').Split('/')
-    $map = @{}
-    for ($i = 0; $i -lt $tSegs.Count; $i++) {
-        if ($tSegs[$i].StartsWith('{') -and $tSegs[$i].EndsWith('}')) {
-            $map[$tSegs[$i].Trim('{}')] = $rSegs[$i]
-        }
-    }
-    return $map
-}
-
-function Resolve-ValidationIdentifier {
-    param($WriteContract, $Item, $SourceIndex, [string] $SourceServiceId)
-    if ($WriteContract.EmptyBodyRequired -and $WriteContract.ResourceType -cne 'GroupMember') {
-        $src = $SourceIndex[$Item.SourceId]
-        $parentSeg = ($src.ParentId.Split('/'))[-1]
-        $refField = if ($WriteContract.ResourceType -ceq 'ProductGroupLink') { 'properties.groupId' } else { 'properties.apiId' }
-        $targetSeg = ($src.References[$refField].Split('/'))[-1]
-        $key = if ($WriteContract.ResourceType -ceq 'ProductGroupLink') { 'groupId' } else { 'apiId' }
-        return @{ productId = $parentSeg; $key = $targetSeg }
-    }
-    $rel = $Item.SourceId.Substring($SourceServiceId.Length)
-    return Resolve-PathSegmentMap -Template $WriteContract.Path -RelativePath $rel
-}
-
-function Invoke-ValidationResourceRead {
-    param([string] $SourceId, [string] $TargetId, [string] $Role, $Entry, [string] $ExpectedArmId, [hashtable] $WriteIds, [object] $Overrides)
-    $data = $null
-    if ($null -ne $Entry.Detail) {
-        $detailIds = @{}
-        foreach ($m in [regex]::Matches($Entry.Detail.Path, '\{(\w+)\}')) {
-            $k = $m.Groups[1].Value
-            $detailIds[$k] = $WriteIds[$k]
-        }
-        $read = Invoke-ApimInventoryRead -SourceResourceId $SourceId -TargetResourceId $TargetId -Role $Role -ResourceType $Entry.ResourceType -Operation 'Detail' -Identifiers $detailIds -Data ([ref]$data) -Overrides $Overrides
-        $rec = if ($read.Status -ceq 'COMPLETE' -and @($data).Count -gt 0) { @($data)[-1] } else { $null }
-        return @{ Status = $read.Status; Code = $read.Code; Exists = ($null -ne $rec); Record = $rec }
-    }
-    $discIds = @{}
-    foreach ($m in [regex]::Matches($Entry.Discovery.Path, '\{(\w+)\}')) {
-        $k = $m.Groups[1].Value
-        $discIds[$k] = $WriteIds[$k]
-    }
-    $read = Invoke-ApimInventoryRead -SourceResourceId $SourceId -TargetResourceId $TargetId -Role $Role -ResourceType $Entry.ResourceType -Operation 'Discovery' -Identifiers $discIds -Data ([ref]$data) -Overrides $Overrides
-    $matched = $null
-    if ($read.Status -ceq 'COMPLETE') {
-        foreach ($candidate in @($data)) {
-            $isMatch = [string]::Equals([string]$candidate['id'], $ExpectedArmId, [StringComparison]::OrdinalIgnoreCase)
-            if (-not $isMatch -and $Entry.ResourceType -ceq 'GroupMember' -and $candidate.ContainsKey('id')) {
-                $isMatch = [string]::Equals(([string]$candidate['id']).Split('/')[-1], [string]$WriteIds['userId'], [StringComparison]::OrdinalIgnoreCase)
-            }
-            if ($isMatch) {
-                $matched = $candidate
-                break
-            }
-        }
-    }
-    return @{ Status = $read.Status; Code = $read.Code; Exists = ($null -ne $matched); Record = $matched }
-}
-
-function ConvertTo-NormalizedPropertyJson {
-    param([object] $Value, [string] $PropertyName, [string] $ResourceType, [string] $SourceServiceId, [string] $TargetServiceId)
-    if ($ResourceType -ceq 'Subscription' -and ($PropertyName -cin 'scope','ownerId') -and $Value -is [string]) {
-        foreach ($prefix in $SourceServiceId,$TargetServiceId) {
-            if ($Value.StartsWith("$prefix/", [StringComparison]::OrdinalIgnoreCase)) {
-                $Value = $Value.Substring($prefix.Length)
-                break
-            }
-        }
-    }
-    return (ConvertTo-Json -InputObject $Value -Compress -Depth 6)
-}
-
-function Test-PropertyEquivalence {
-    param([hashtable] $SourceRecord, [hashtable] $TargetRecord, $Contract, [string] $SourceServiceId, [string] $TargetServiceId)
-    if ($Contract.EmptyBodyRequired) { return $true }
-    $srcProps = $SourceRecord['properties']
-    $tgtProps = $TargetRecord['properties']
-    $isSecretNv = ($Contract.ResourceType -ceq 'NamedValue') -and $srcProps.ContainsKey('secret') -and ($srcProps['secret'] -eq $true)
-    $keysToCheck = @($Contract.AllowedProperties)
-    if ($Contract.ResourceType -ceq 'Api' -and ($keysToCheck -cnotcontains 'type')) { $keysToCheck += 'type' }
-    foreach ($key in $keysToCheck) {
-        if ($isSecretNv -and $key -ceq 'value') { continue }
-        if ($key -cin 'primaryKey','secondaryKey') { continue }
-        $srcHas = $srcProps.ContainsKey($key) -and $null -ne $srcProps[$key]
-        $tgtHas = $tgtProps.ContainsKey($key) -and $null -ne $tgtProps[$key]
-        if (-not $srcHas -and -not $tgtHas) { continue }
-        if ($srcHas -ne $tgtHas) { return $false }
-        $sNorm = ConvertTo-NormalizedPropertyJson -Value $srcProps[$key] -PropertyName $key -ResourceType $Contract.ResourceType -SourceServiceId $SourceServiceId -TargetServiceId $TargetServiceId
-        $tNorm = ConvertTo-NormalizedPropertyJson -Value $tgtProps[$key] -PropertyName $key -ResourceType $Contract.ResourceType -SourceServiceId $SourceServiceId -TargetServiceId $TargetServiceId
-        if ($sNorm -cne $tNorm) { return $false }
-    }
-    return $true
-}
-
 function Test-SecretFieldEqual {
     param([AllowNull()][string] $Left, [AllowNull()][string] $Right)
     if ([string]::IsNullOrEmpty($Left) -or [string]::IsNullOrEmpty($Right)) { return $false }
@@ -205,10 +108,7 @@ function Invoke-ApimMigrationValidation {
     $incomplete = $false
     $failCode = $null
 
-    $items = @($review.Items)
-    if ($pair.Source.PSObject.Properties['relationships'] -or ($pair.Source -is [Collections.IDictionary] -and $pair.Source.ContainsKey('relationships'))) {
-        $items += @(Get-ApimDerivedGroupMember -Pair $pair -Review $review)
-    }
+    $items = @($review.Items) + @(Get-ApimDerivedGroupMember -Pair $pair -Review $review)
     foreach ($item in $items) {
         $checked++
         if (-not $writeByType.ContainsKey($item.Type)) {
@@ -218,24 +118,24 @@ function Invoke-ApimMigrationValidation {
         }
         $wc = $writeByType[$item.Type]
         $entry = $entries[$item.Type]
-        $ids = Resolve-ValidationIdentifier -WriteContract $wc -Item $item -SourceIndex $sourceIndex -SourceServiceId $srcSvc
-        $srcLive = Invoke-ValidationResourceRead -SourceId $srcSvc -TargetId $tgtSvc -Role 'Source' -Entry $entry -ExpectedArmId $item.SourceId -WriteIds $ids -Overrides $Overrides
-        if ($srcLive.Status -cne $settings.CollectionStates.Complete -or -not $srcLive.Exists) {
+        $ids = Resolve-ApimExecutionIdentifier -WriteContract $wc -Item $item -SourceIndex $sourceIndex -SourceServiceId $srcSvc
+        $srcLive = Invoke-ApimLiveResourceCheck -SourceId $srcSvc -TargetId $tgtSvc -Role 'Source' -Entry $entry -ExpectedArmId $item.SourceId -WriteIds $ids -Overrides $Overrides
+        if ($srcLive.Read.Status -cne $settings.CollectionStates.Complete -or -not $srcLive.Exists) {
             $incomplete = $true
-            if (-not $failCode) { $failCode = if ($srcLive.Code) { $srcLive.Code } else { $codes.PreflightDrift } }
+            if (-not $failCode) { $failCode = if ($srcLive.Read.Code) { $srcLive.Read.Code } else { $codes.PreflightDrift } }
             continue
         }
-        $tgtLive = Invoke-ValidationResourceRead -SourceId $srcSvc -TargetId $tgtSvc -Role 'Target' -Entry $entry -ExpectedArmId $item.TargetId -WriteIds $ids -Overrides $Overrides
-        if ($tgtLive.Status -cnotin $settings.CollectionStates.Complete,$settings.CollectionStates.NotFound) {
+        $tgtLive = Invoke-ApimLiveResourceCheck -SourceId $srcSvc -TargetId $tgtSvc -Role 'Target' -Entry $entry -ExpectedArmId $item.TargetId -WriteIds $ids -Overrides $Overrides
+        if ($tgtLive.Read.Status -cnotin $settings.CollectionStates.Complete,$settings.CollectionStates.NotFound) {
             $incomplete = $true
-            if (-not $failCode) { $failCode = if ($tgtLive.Code) { $tgtLive.Code } else { $codes.PreflightDrift } }
+            if (-not $failCode) { $failCode = if ($tgtLive.Read.Code) { $tgtLive.Read.Code } else { $codes.PreflightDrift } }
             continue
         }
         if (-not $tgtLive.Exists) {
             $missing++
             continue
         }
-        if (-not (Test-PropertyEquivalence -SourceRecord $srcLive.Record -TargetRecord $tgtLive.Record -Contract $wc -SourceServiceId $srcSvc -TargetServiceId $tgtSvc)) {
+        if (-not (Test-ApimRecordEquivalence -SourceRecord $srcLive.Record -TargetRecord $tgtLive.Record -Contract $wc -SourceServiceId $srcSvc -TargetServiceId $tgtSvc -IncludeApiType)) {
             $drift++
             continue
         }

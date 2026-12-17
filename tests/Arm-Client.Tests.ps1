@@ -375,6 +375,10 @@ Describe 'M3-2 P0 pre-execution transport guard' {
                 { Invoke-ArmGuardedHttp -Client $client -Method 'POST' -Address $regenUri -Token $token } | Should -Throw -ExpectedMessage 'P0 guard blocked action.'
                 $secretUri = [uri]'https://management.azure.com/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/demo/providers/Microsoft.ApiManagement/service/source-demo/subscriptions/s1/listSecrets?api-version=2024-05-01'
                 { Invoke-ArmGuardedHttp -Client $client -Method 'POST' -Address $secretUri -Token $token -Body '{"x":1}' } | Should -Throw -ExpectedMessage 'P0 guard blocked body.'
+                $badPathUri = [uri]'https://management.azure.com/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/demo/products/p1?api-version=2024-05-01'
+                { Invoke-ArmGuardedHttp -Client $client -Method 'PUT' -Address $badPathUri -Token $token } | Should -Throw -ExpectedMessage 'P0 guard blocked path.'
+                $missingVerUri = [uri]'https://management.azure.com/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/demo/providers/Microsoft.ApiManagement/service/target-demo/products/p1'
+                { Invoke-ArmGuardedHttp -Client $client -Method 'PUT' -Address $missingVerUri -Token $token } | Should -Throw -ExpectedMessage 'P0 guard blocked path.'
                 $handler.Calls | Should -Be 0
             } finally {
                 $client.Dispose()
@@ -417,9 +421,10 @@ Describe 'M3-2 P0 pre-execution transport guard' {
         (Invoke-ApimSecretRead -SourceResourceId $sourceId -TargetResourceId $targetId -Role Source -ActionId SubscriptionListSecrets -Mode Inventory -Identifiers @{ sid = 'sub-1' } -Data ([ref]$data)).Code | Should -BeExactly 'P0_GUARD_BLOCKED'
         $data | Should -BeNullOrEmpty
         (Invoke-ApimSecretRead -SourceResourceId $sourceId -TargetResourceId $targetId -Role Target -ActionId NamedValueListValue -Mode Execute -Identifiers @{ namedValueId = 'nv-1' } -Data ([ref]$data)).Code | Should -BeExactly 'P0_GUARD_BLOCKED'
+        (Invoke-ApimSecretRead -SourceResourceId $sourceId -TargetResourceId $targetId -Role Target -ActionId SubscriptionListSecrets -Mode Execute -Identifiers @{ sid = 'sub-1' } -Data ([ref]$data)).Code | Should -BeExactly 'P0_GUARD_BLOCKED'
         (Invoke-ApimSecretRead -SourceResourceId $sourceId -TargetResourceId $targetId -Role Source -ActionId 'regeneratePrimaryKey' -Mode Execute -Identifiers @{ sid = 'sub-1' } -Data ([ref]$data)).Code | Should -BeExactly 'P0_GUARD_BLOCKED'
         (Invoke-ApimSecretRead -SourceResourceId $sourceId -TargetResourceId $targetId -Role Source -ActionId SubscriptionListSecrets -Mode Execute -Identifiers @{ sid = 'master' } -Data ([ref]$data)).Code | Should -BeExactly 'P0_GUARD_BLOCKED'
-        $apiNonHttp = @{ Approved = $true; Decision = 'APPROVE_EXECUTION_ADDITIVE_ONLY'; Action = 'Create'; ResourceType = 'Api'; TargetArmId = "$targetId/apis/a1" }
+        $apiNonHttp = @{ Approved = $true; PreflightVerified = $true; Decision = 'APPROVE_EXECUTION_ADDITIVE_ONLY'; Action = 'Create'; ResourceType = 'Api'; TargetArmId = "$targetId/apis/a1" }
         (Invoke-ApimTargetCreate -SourceResourceId $sourceId -TargetResourceId $targetId -ResourceType Api -Identifiers @{ apiId = 'a1' } -PlanItem $apiNonHttp -Properties @{ displayName = 'A1'; path = 'a1'; apiType = 'soap' }).Code | Should -BeExactly 'P0_GUARD_BLOCKED'
 
         Should -Invoke Invoke-ArmGuardedHttp -ModuleName Arm-Client -Times 0 -Exactly
@@ -432,7 +437,7 @@ Describe 'M3-2 P0 pre-execution transport guard' {
             return @{ Status = 201; Body = '{}' }
         }
 
-        $subPlan = @{ Approved = $true; Decision = 'APPROVE_EXECUTION_ADDITIVE_ONLY'; Action = 'Create'; ResourceType = 'Subscription'; TargetArmId = "$targetId/subscriptions/sub-1" }
+        $subPlan = @{ Approved = $true; PreflightVerified = $true; Decision = 'APPROVE_EXECUTION_ADDITIVE_ONLY'; Action = 'Create'; ResourceType = 'Subscription'; TargetArmId = "$targetId/subscriptions/sub-1" }
         $rSub = Invoke-ApimTargetCreate -SourceResourceId $sourceId -TargetResourceId $targetId -ResourceType Subscription -Identifiers @{ sid = 'sub-1' } -PlanItem $subPlan -Properties @{ displayName = 'Demo Sub'; scope = '/products/p1'; ownerId = '/users/u1'; state = 'active'; primaryKey = 'SyntheticKey1'; secondaryKey = 'SyntheticKey2' }
         $rSub.Status | Should -BeExactly 'CREATED'
         $script:calls[0].Method | Should -BeExactly 'PUT'
@@ -441,7 +446,7 @@ Describe 'M3-2 P0 pre-execution transport guard' {
         $script:calls[0].Address | Should -Match 'notify=false&api-version=2024-05-01$'
         ($rSub | ConvertTo-Json) | Should -Not -Match 'SyntheticKey1|SyntheticKey2'
 
-        $linkPlan = @{ Approved = $true; Decision = 'APPROVE_EXECUTION_ADDITIVE_ONLY'; Action = 'Create'; ResourceType = 'ProductApiLink'; TargetArmId = "$targetId/products/p1/apis/a1" }
+        $linkPlan = @{ Approved = $true; PreflightVerified = $true; Decision = 'APPROVE_EXECUTION_ADDITIVE_ONLY'; Action = 'Create'; ResourceType = 'ProductApiLink'; TargetArmId = "$targetId/products/p1/apis/a1" }
         $rLink = Invoke-ApimTargetCreate -SourceResourceId $sourceId -TargetResourceId $targetId -ResourceType ProductApiLink -Identifiers @{ productId = 'p1'; apiId = 'a1' } -PlanItem $linkPlan
         $rLink.Status | Should -BeExactly 'CREATED'
         $script:calls[1].Method | Should -BeExactly 'PUT'
@@ -452,38 +457,45 @@ Describe 'M3-2 P0 pre-execution transport guard' {
     It 'blocks unapproved plans, REVIEW_ONLY decisions, If-Match, forbidden fields, blocked IDs and all-APIs scope before HTTP dispatch' {
         Mock -ModuleName Arm-Client Invoke-ArmGuardedHttp { throw 'Should not dispatch' }
 
-        $reviewOnly = @{ Approved = $true; Decision = 'APPROVE_REVIEW_ONLY'; Action = 'Create'; ResourceType = 'Product'; TargetArmId = "$targetId/products/p1" }
+        $unverified = @{ Approved = $true; Decision = 'APPROVE_EXECUTION_ADDITIVE_ONLY'; Action = 'Create'; ResourceType = 'Product'; TargetArmId = "$targetId/products/p1" }
+        (Invoke-ApimTargetCreate -SourceResourceId $sourceId -TargetResourceId $targetId -ResourceType Product -Identifiers @{ productId = 'p1' } -PlanItem $unverified -Properties @{ displayName = 'P1' }).Code | Should -BeExactly 'P0_GUARD_BLOCKED'
+
+        $reviewOnly = @{ Approved = $true; PreflightVerified = $true; Decision = 'APPROVE_REVIEW_ONLY'; Action = 'Create'; ResourceType = 'Product'; TargetArmId = "$targetId/products/p1" }
         (Invoke-ApimTargetCreate -SourceResourceId $sourceId -TargetResourceId $targetId -ResourceType Product -Identifiers @{ productId = 'p1' } -PlanItem $reviewOnly -Properties @{ displayName = 'P1' }).Code | Should -BeExactly 'P0_GUARD_BLOCKED'
 
-        $mismatch = @{ Approved = $true; Decision = 'APPROVE_EXECUTION_ADDITIVE_ONLY'; Action = 'Create'; ResourceType = 'Product'; TargetArmId = "$targetId/products/other" }
+        $mismatch = @{ Approved = $true; PreflightVerified = $true; Decision = 'APPROVE_EXECUTION_ADDITIVE_ONLY'; Action = 'Create'; ResourceType = 'Product'; TargetArmId = "$targetId/products/other" }
         (Invoke-ApimTargetCreate -SourceResourceId $sourceId -TargetResourceId $targetId -ResourceType Product -Identifiers @{ productId = 'p1' } -PlanItem $mismatch -Properties @{ displayName = 'P1' }).Code | Should -BeExactly 'P0_GUARD_BLOCKED'
 
-        $validProd = @{ Approved = $true; Decision = 'APPROVE_EXECUTION_ADDITIVE_ONLY'; Action = 'Create'; ResourceType = 'Product'; TargetArmId = "$targetId/products/p1" }
+        $validProd = @{ Approved = $true; PreflightVerified = $true; Decision = 'APPROVE_EXECUTION_ADDITIVE_ONLY'; Action = 'Create'; ResourceType = 'Product'; TargetArmId = "$targetId/products/p1" }
         (Invoke-ApimTargetCreate -SourceResourceId $sourceId -TargetResourceId $targetId -ResourceType Product -Identifiers @{ productId = 'p1' } -PlanItem $validProd -Properties @{ displayName = 'P1' } -Headers @{ 'If-Match' = '*' }).Code | Should -BeExactly 'P0_GUARD_BLOCKED'
 
-        $nvPlan = @{ Approved = $true; Decision = 'APPROVE_EXECUTION_ADDITIVE_ONLY'; Action = 'Create'; ResourceType = 'NamedValue'; TargetArmId = "$targetId/namedValues/nv1" }
+        $nvPlan = @{ Approved = $true; PreflightVerified = $true; Decision = 'APPROVE_EXECUTION_ADDITIVE_ONLY'; Action = 'Create'; ResourceType = 'NamedValue'; TargetArmId = "$targetId/namedValues/nv1" }
         (Invoke-ApimTargetCreate -SourceResourceId $sourceId -TargetResourceId $targetId -ResourceType NamedValue -Identifiers @{ namedValueId = 'nv1' } -PlanItem $nvPlan -Properties @{ displayName = 'nv1'; keyVault = @{ secretIdentifier = 'https://kv.invalid/s' } }).Code | Should -BeExactly 'P0_GUARD_BLOCKED'
 
-        $apiPlan = @{ Approved = $true; Decision = 'APPROVE_EXECUTION_ADDITIVE_ONLY'; Action = 'Create'; ResourceType = 'Api'; TargetArmId = "$targetId/apis/a1" }
+        $apiPlan = @{ Approved = $true; PreflightVerified = $true; Decision = 'APPROVE_EXECUTION_ADDITIVE_ONLY'; Action = 'Create'; ResourceType = 'Api'; TargetArmId = "$targetId/apis/a1" }
         (Invoke-ApimTargetCreate -SourceResourceId $sourceId -TargetResourceId $targetId -ResourceType Api -Identifiers @{ apiId = 'a1' } -PlanItem $apiPlan -Properties @{ displayName = 'A1'; format = 'openapi+json'; value = '{}' }).Code | Should -BeExactly 'P0_GUARD_BLOCKED'
 
-        $grpPlan = @{ Approved = $true; Decision = 'APPROVE_EXECUTION_ADDITIVE_ONLY'; Action = 'Create'; ResourceType = 'Group'; TargetArmId = "$targetId/groups/administrators" }
+        $revCurrent = @{ Approved = $true; PreflightVerified = $true; Decision = 'APPROVE_EXECUTION_ADDITIVE_ONLY'; Action = 'Create'; ResourceType = 'Api'; TargetArmId = "$targetId/apis/a1%3Brev%3D2" }
+        (Invoke-ApimTargetCreate -SourceResourceId $sourceId -TargetResourceId $targetId -ResourceType Api -Identifiers @{ apiId = 'a1;rev=2' } -PlanItem $revCurrent -Properties @{ displayName = 'A1'; path = 'a1'; apiType = 'http'; isCurrent = $true }).Code | Should -BeExactly 'P0_GUARD_BLOCKED'
+
+        $grpPlan = @{ Approved = $true; PreflightVerified = $true; Decision = 'APPROVE_EXECUTION_ADDITIVE_ONLY'; Action = 'Create'; ResourceType = 'Group'; TargetArmId = "$targetId/groups/administrators" }
         (Invoke-ApimTargetCreate -SourceResourceId $sourceId -TargetResourceId $targetId -ResourceType Group -Identifiers @{ groupId = 'administrators' } -PlanItem $grpPlan -Properties @{ displayName = 'Admins' }).Code | Should -BeExactly 'P0_GUARD_BLOCKED'
 
-        $subAllApis = @{ Approved = $true; Decision = 'APPROVE_EXECUTION_ADDITIVE_ONLY'; Action = 'Create'; ResourceType = 'Subscription'; TargetArmId = "$targetId/subscriptions/s1" }
+        $subAllApis = @{ Approved = $true; PreflightVerified = $true; Decision = 'APPROVE_EXECUTION_ADDITIVE_ONLY'; Action = 'Create'; ResourceType = 'Subscription'; TargetArmId = "$targetId/subscriptions/s1" }
         (Invoke-ApimTargetCreate -SourceResourceId $sourceId -TargetResourceId $targetId -ResourceType Subscription -Identifiers @{ sid = 's1' } -PlanItem $subAllApis -Properties @{ displayName = 'All'; scope = '/apis' }).Code | Should -BeExactly 'P0_GUARD_BLOCKED'
+        (Invoke-ApimTargetCreate -SourceResourceId $sourceId -TargetResourceId $targetId -ResourceType Subscription -Identifiers @{ sid = 's1' } -PlanItem $subAllApis -Properties @{ displayName = 'BadOwner'; scope = '/products/p1'; ownerId = '/subscriptions/other/users/u1' }).Code | Should -BeExactly 'P0_GUARD_BLOCKED'
 
-        $linkPlan = @{ Approved = $true; Decision = 'APPROVE_EXECUTION_ADDITIVE_ONLY'; Action = 'Create'; ResourceType = 'GroupMember'; TargetArmId = "$targetId/groups/g1/users/u1" }
+        $linkPlan = @{ Approved = $true; PreflightVerified = $true; Decision = 'APPROVE_EXECUTION_ADDITIVE_ONLY'; Action = 'Create'; ResourceType = 'GroupMember'; TargetArmId = "$targetId/groups/g1/users/u1" }
         (Invoke-ApimTargetCreate -SourceResourceId $sourceId -TargetResourceId $targetId -ResourceType GroupMember -Identifiers @{ groupId = 'g1'; userId = 'u1' } -PlanItem $linkPlan -Properties @{ unexpected = 'x' }).Code | Should -BeExactly 'P0_GUARD_BLOCKED'
 
-        $apiNonHttp = @{ Approved = $true; Decision = 'APPROVE_EXECUTION_ADDITIVE_ONLY'; Action = 'Create'; ResourceType = 'Api'; TargetArmId = "$targetId/apis/a1" }
+        $apiNonHttp = @{ Approved = $true; PreflightVerified = $true; Decision = 'APPROVE_EXECUTION_ADDITIVE_ONLY'; Action = 'Create'; ResourceType = 'Api'; TargetArmId = "$targetId/apis/a1" }
         (Invoke-ApimTargetCreate -SourceResourceId $sourceId -TargetResourceId $targetId -ResourceType Api -Identifiers @{ apiId = 'a1' } -PlanItem $apiNonHttp -Properties @{ displayName = 'A1'; path = 'a1'; apiType = 'soap' }).Code | Should -BeExactly 'P0_GUARD_BLOCKED'
 
         Should -Invoke Invoke-ArmGuardedHttp -ModuleName Arm-Client -Times 0 -Exactly
     }
 
     It 'fail-stops without retry on 412, 409, 403, 302 and uncertain 504 outcomes' {
-        $prodPlan = @{ Approved = $true; Decision = 'APPROVE_EXECUTION_ADDITIVE_ONLY'; Action = 'Create'; ResourceType = 'Product'; TargetArmId = "$targetId/products/p1" }
+        $prodPlan = @{ Approved = $true; PreflightVerified = $true; Decision = 'APPROVE_EXECUTION_ADDITIVE_ONLY'; Action = 'Create'; ResourceType = 'Product'; TargetArmId = "$targetId/products/p1" }
         foreach ($case in @(
             @{ Http = 412; Status = 'BLOCKED'; Code = 'PRECONDITION_FAILED' }
             @{ Http = 409; Status = 'BLOCKED'; Code = 'TARGET_CONFLICT' }
@@ -502,17 +514,27 @@ Describe 'M3-2 P0 pre-execution transport guard' {
     }
 
     It 'polls LRO 202 Accepted via GET only on ARM authority and fails closed on foreign or failed LRO' {
-        $apiPlan = @{ Approved = $true; Decision = 'APPROVE_EXECUTION_ADDITIVE_ONLY'; Action = 'Create'; ResourceType = 'Api'; TargetArmId = "$targetId/apis/a1" }
+        $apiPlan = @{ Approved = $true; PreflightVerified = $true; Decision = 'APPROVE_EXECUTION_ADDITIVE_ONLY'; Action = 'Create'; ResourceType = 'Api'; TargetArmId = "$targetId/apis/a1" }
         $pollUrl = "https://management.azure.com$targetId/operations/op-1?api-version=2024-05-01"
         $script:step = 0
         Mock -ModuleName Arm-Client Invoke-ArmGuardedHttp {
             $script:step++
-            if ($script:step -eq 1) { return @{ Status = 202; Body = ''; AsyncOperation = $pollUrl } }
+            if ($script:step -eq 1) { return @{ Status = 202; Body = ''; AsyncOperation = $pollUrl; Delay = [Net.Http.Headers.RetryConditionHeaderValue]::new([timespan]::FromMilliseconds(1)) } }
             if ($Method -cne 'GET') { throw 'LRO poll must be GET only' }
-            return @{ Status = 200; Body = '{"status":"Succeeded"}' }
+            if ($script:step -eq 2) { return @{ Status = 200; Body = '{"status":"InProgress"}'; Delay = [Net.Http.Headers.RetryConditionHeaderValue]::new([timespan]::FromMilliseconds(1)) } }
+            return @{ Status = 200; Body = '{"id":"/subscriptions/22222222-2222-2222-2222-222222222222/providers/Microsoft.ApiManagement/service/target-demo/apis/a1","properties":{"displayName":"A1"}}' }
         }
         $rOk = Invoke-ApimTargetCreate -SourceResourceId $sourceId -TargetResourceId $targetId -ResourceType Api -Identifiers @{ apiId = 'a1' } -PlanItem $apiPlan -Properties @{ displayName = 'A1'; path = 'a1'; protocols = @('https') }
         $rOk.Status | Should -BeExactly 'CREATED'
+
+        $script:step2 = 0
+        Mock -ModuleName Arm-Client Invoke-ArmGuardedHttp {
+            $script:step2++
+            if ($script:step2 -eq 1) { return @{ Status = 202; Body = ''; AsyncOperation = $pollUrl } }
+            if ($Method -cne 'GET') { throw 'LRO poll must be GET only' }
+            return @{ Status = 200; Body = '{"status":"Succeeded"}' }
+        }
+        (Invoke-ApimTargetCreate -SourceResourceId $sourceId -TargetResourceId $targetId -ResourceType Api -Identifiers @{ apiId = 'a1' } -PlanItem $apiPlan -Properties @{ displayName = 'A1'; path = 'a1'; protocols = @('https') }).Status | Should -BeExactly 'CREATED'
 
         Mock -ModuleName Arm-Client Invoke-ArmGuardedHttp { @{ Status = 202; Body = ''; AsyncOperation = 'https://evil.invalid/poll' } }
         $rBad = Invoke-ApimTargetCreate -SourceResourceId $sourceId -TargetResourceId $targetId -ResourceType Api -Identifiers @{ apiId = 'a1' } -PlanItem $apiPlan -Properties @{ displayName = 'A1'; path = 'a1'; protocols = @('https') }
@@ -537,7 +559,9 @@ Describe 'M3-2 P0 pre-execution transport guard' {
             if ($script:lroErr -eq 1) { return @{ Status = 202; Body = ''; AsyncOperation = $pollUrl } }
             return @{ Status = 500; Body = '' }
         }
-        (Invoke-ApimTargetCreate -SourceResourceId $sourceId -TargetResourceId $targetId -ResourceType Api -Identifiers @{ apiId = 'a1' } -PlanItem $apiPlan -Properties @{ displayName = 'A1'; path = 'a1'; protocols = @('https') }).Code | Should -BeExactly 'LRO_FAILED'
+        $rPollErr = Invoke-ApimTargetCreate -SourceResourceId $sourceId -TargetResourceId $targetId -ResourceType Api -Identifiers @{ apiId = 'a1' } -PlanItem $apiPlan -Properties @{ displayName = 'A1'; path = 'a1'; protocols = @('https') }
+        $rPollErr.Status | Should -BeExactly 'UNCERTAIN'
+        $rPollErr.Code | Should -BeExactly 'UNCERTAIN_WRITE_OUTCOME'
 
         Mock -ModuleName Arm-Client Invoke-ArmGuardedHttp { @{ Status = 202; Body = ''; AsyncOperation = $pollUrl } }
         (Invoke-ApimTargetCreate -SourceResourceId $sourceId -TargetResourceId $targetId -ResourceType Api -Identifiers @{ apiId = 'a1' } -PlanItem $apiPlan -Properties @{ displayName = 'A1'; path = 'a1'; protocols = @('https') }).Code | Should -BeExactly 'LRO_TIMEOUT'
@@ -569,7 +593,7 @@ Describe 'M3-2 P0 pre-execution transport guard' {
         Mock -ModuleName Arm-Client Invoke-ArmGuardedHttp { throw 'SyntheticTransportError' }
         (Invoke-ApimSecretRead -SourceResourceId $sourceId -TargetResourceId $targetId -Role Source -ActionId SubscriptionListSecrets -Mode Execute -Identifiers @{ sid = 's1' } -Data ([ref]$data)).Code | Should -BeExactly 'TRANSPORT_FAILED'
 
-        $prodPlan = @{ Approved = $true; Decision = 'APPROVE_EXECUTION_ADDITIVE_ONLY'; Action = 'Create'; ResourceType = 'Product'; TargetArmId = "$targetId/products/p1" }
+        $prodPlan = @{ Approved = $true; PreflightVerified = $true; Decision = 'APPROVE_EXECUTION_ADDITIVE_ONLY'; Action = 'Create'; ResourceType = 'Product'; TargetArmId = "$targetId/products/p1" }
         (Invoke-ApimTargetCreate -SourceResourceId $sourceId -TargetResourceId $sourceId -ResourceType Product -Identifiers @{ productId = 'p1' } -PlanItem $prodPlan -Properties @{ displayName = 'P1' }).Code | Should -BeExactly 'P0_GUARD_BLOCKED'
         (Invoke-ApimTargetCreate -SourceResourceId $sourceId -TargetResourceId $targetId -ResourceType UnknownType -Identifiers @{ productId = 'p1' } -PlanItem $prodPlan -Properties @{ displayName = 'P1' }).Code | Should -BeExactly 'P0_GUARD_BLOCKED'
         (Invoke-ApimTargetCreate -SourceResourceId $sourceId -TargetResourceId $targetId -ResourceType Product -Identifiers @{ productId = 'p1' } -PlanItem $prodPlan -Properties @{}).Code | Should -BeExactly 'P0_GUARD_BLOCKED'

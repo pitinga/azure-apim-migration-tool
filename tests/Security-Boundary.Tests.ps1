@@ -38,7 +38,8 @@ Describe 'Source review of inventory dispatch boundaries' {
             $members = $trees[$key].FindAll({param($node) $node -is [InvokeMemberExpressionAst]},$true)
             foreach ($call in $members) {
                 $method = $call.Member.Extent.Text
-                if ($method -in 'Start','SendAsync','Send','Move','Delete','Remove','ReplaceFile','PutAsync','PostAsync','DeleteAsync','PatchAsync' -or
+                if ($method -in 'Start','SendAsync','Send','Move','Delete','Remove','ReplaceFile','PutAsync','PostAsync','DeleteAsync','PatchAsync','GetAsync','GetStringAsync','GetByteArrayAsync','GetStreamAsync' -or
+                    ($method -eq 'Copy' -and $call.Expression.Extent.Text -eq '[IO.File]') -or
                     $call.Expression.Extent.Text -eq '[Net.Http.HttpRequestMessage]') {
                     "$key $($call.Extent.Text)"
                 }

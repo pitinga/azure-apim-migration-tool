@@ -3,6 +3,7 @@
 
 BeforeAll {
     Import-Module "$PSScriptRoot/../src/modules/Logging.psm1" -Force
+    Import-Module "$PSScriptRoot/../src/modules/Plan-Approval.psm1" -Force
     Import-Module "$PSScriptRoot/../src/modules/Validate-Migration-APIm.psm1" -Force
     $script:sourceId = '/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-src/providers/Microsoft.ApiManagement/service/src-apim'
     $script:targetId = '/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-tgt/providers/Microsoft.ApiManagement/service/tgt-apim'
@@ -90,11 +91,11 @@ Describe 'M3-6 Validate-Migration-APIm read-only & secret-safe validation' {
                 "$src/products/prod-1/apis/api-1"   = [pscustomobject]@{ ParentId = "$src/products/prod-1"; ArmId = "$src/products/prod-1/apis/api-1"; References = @{ 'properties.apiId' = "$src/apis/api-1" } }
             }
         }
-        Mock -ModuleName Validate-Migration-APIm Invoke-ApimInventoryRead {
+        Mock -ModuleName Plan-Approval Invoke-ApimInventoryRead {
             $bucket = if ($Role -ceq 'Source') { $script:srcState } else { $script:tgtState }
             $val = $bucket[$ResourceType]
             if ($null -eq $val) { return [pscustomobject]@{ Status = 'NOT_FOUND'; Code = $null; HttpStatus = 404 } }
-            $Data.Value = $val
+            $Data.Value = @($val)
             return [pscustomobject]@{ Status = 'COMPLETE'; Code = $null; HttpStatus = 200 }
         }
         Mock -ModuleName Validate-Migration-APIm Invoke-ApimSecretRead {
@@ -188,51 +189,51 @@ Describe 'M3-6 Validate-Migration-APIm read-only & secret-safe validation' {
             }
             return [pscustomobject]@{ Status = 'BLOCKED' }
         }
-        Mock -ModuleName Validate-Migration-APIm Invoke-ApimInventoryRead {
+        Mock -ModuleName Plan-Approval Invoke-ApimInventoryRead {
             if ($Role -ceq 'Source' -and $ResourceType -ceq 'User') { return [pscustomobject]@{ Status = 'DENIED'; Code = 'ACCESS_DENIED'; HttpStatus = 403 } }
             $bucket = if ($Role -ceq 'Source') { $script:srcState } else { $script:tgtState }
-            $Data.Value = $bucket[$ResourceType]
+            $Data.Value = @($bucket[$ResourceType])
             return [pscustomobject]@{ Status = 'COMPLETE'; Code = $null; HttpStatus = 200 }
         }
         $rSrcErr = Invoke-ApimMigrationValidation -InventoryDirectory $invDir -LogDirectory (Get-TempValDir)
         $rSrcErr.Status | Should -BeExactly 'INCOMPLETE'
         $rSrcErr.Code | Should -BeExactly 'ACCESS_DENIED'
 
-        Mock -ModuleName Validate-Migration-APIm Invoke-ApimInventoryRead {
+        Mock -ModuleName Plan-Approval Invoke-ApimInventoryRead {
             if ($Role -ceq 'Source' -and $ResourceType -ceq 'User') { return [pscustomobject]@{ Status = 'NOT_FOUND'; Code = $null; HttpStatus = 404 } }
             if ($Role -ceq 'Target' -and $ResourceType -ceq 'Group') { return [pscustomobject]@{ Status = 'FAILED'; Code = $null; HttpStatus = 500 } }
             if ($Role -ceq 'Target' -and $ResourceType -ceq 'Api') { return [pscustomobject]@{ Status = 'DENIED'; Code = 'ACCESS_DENIED'; HttpStatus = 403 } }
             $bucket = if ($Role -ceq 'Source') { $script:srcState } else { $script:tgtState }
-            $Data.Value = $bucket[$ResourceType]
+            $Data.Value = @($bucket[$ResourceType])
             return [pscustomobject]@{ Status = 'COMPLETE'; Code = $null; HttpStatus = 200 }
         }
         $rTgtErr = Invoke-ApimMigrationValidation -InventoryDirectory $invDir -LogDirectory (Get-TempValDir)
         $rTgtErr.Status | Should -BeExactly 'INCOMPLETE'
         $rTgtErr.Code | Should -BeExactly 'PREFLIGHT_DRIFT'
 
-        Mock -ModuleName Validate-Migration-APIm Invoke-ApimInventoryRead {
+        Mock -ModuleName Plan-Approval Invoke-ApimInventoryRead {
             if ($Role -ceq 'Target' -and $ResourceType -ceq 'Group') { return [pscustomobject]@{ Status = 'FAILED'; Code = $null; HttpStatus = 500 } }
             $bucket = if ($Role -ceq 'Source') { $script:srcState } else { $script:tgtState }
-            $Data.Value = $bucket[$ResourceType]
+            $Data.Value = @($bucket[$ResourceType])
             return [pscustomobject]@{ Status = 'COMPLETE'; Code = $null; HttpStatus = 200 }
         }
         $rTgtFailedNoCode = Invoke-ApimMigrationValidation -InventoryDirectory $invDir -LogDirectory (Get-TempValDir)
         $rTgtFailedNoCode.Status | Should -BeExactly 'INCOMPLETE'
         $rTgtFailedNoCode.Code | Should -BeExactly 'PREFLIGHT_DRIFT'
 
-        Mock -ModuleName Validate-Migration-APIm Invoke-ApimInventoryRead {
+        Mock -ModuleName Plan-Approval Invoke-ApimInventoryRead {
             if ($Role -ceq 'Target' -and $ResourceType -ceq 'Api') { return [pscustomobject]@{ Status = 'DENIED'; Code = 'ACCESS_DENIED'; HttpStatus = 403 } }
             $bucket = if ($Role -ceq 'Source') { $script:srcState } else { $script:tgtState }
-            $Data.Value = $bucket[$ResourceType]
+            $Data.Value = @($bucket[$ResourceType])
             return [pscustomobject]@{ Status = 'COMPLETE'; Code = $null; HttpStatus = 200 }
         }
         $rTgtDenied = Invoke-ApimMigrationValidation -InventoryDirectory $invDir -LogDirectory (Get-TempValDir)
         $rTgtDenied.Status | Should -BeExactly 'INCOMPLETE'
         $rTgtDenied.Code | Should -BeExactly 'ACCESS_DENIED'
 
-        Mock -ModuleName Validate-Migration-APIm Invoke-ApimInventoryRead {
+        Mock -ModuleName Plan-Approval Invoke-ApimInventoryRead {
             $bucket = if ($Role -ceq 'Source') { $script:srcState } else { $script:tgtState }
-            $Data.Value = $bucket[$ResourceType]
+            $Data.Value = @($bucket[$ResourceType])
             return [pscustomobject]@{ Status = 'COMPLETE'; Code = $null; HttpStatus = 200 }
         }
         Mock -ModuleName Validate-Migration-APIm Invoke-ApimSecretRead {

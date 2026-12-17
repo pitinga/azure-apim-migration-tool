@@ -48,7 +48,7 @@ function ConvertTo-ApimDiagnostic {
     }
     $kind = Get-AllowedString $fields['Event'] $events.Values
     $row = [ordered]@{schemaVersion=$config.Schemas.AiLog; phase=$phase; event=$kind}
-    $resourceEvents = @($events.RetryScheduled,$events.CollectionFinished,$events.ResourceCreated)
+    $resourceEvents = @($events.RetryScheduled,$events.CollectionFinished,$events.WriteStarted,$events.ResourceCreated)
     $statusEvents = @($events.CollectionFinished,$events.InventoryFinished,$events.PreflightFinished,$events.ResourceCreated,$events.ExecutionStopped,$events.ExecutionFinished,$events.ValidationFinished)
     $required = @('Event')
     if ($kind -in $resourceEvents) { $required += 'Role','ResourceType','Identity' }
