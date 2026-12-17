@@ -43,23 +43,15 @@ M1-12 adds Inventory-Output.Tests.ps1 with isolated synthetic files. Coverage in
 
 ## M1-13 offline review
 
-Run in a trusted checkout on Linux with the pinned dependencies above. Set $coveragePath to a new, private absolute XML path outside Git. The synthetic CLI process cases require an executable temporary directory with /bin/sh and /bin/sleep available. For the analyzer run set DOTNET_PROCESSOR_COUNT=1 before starting PowerShell. No production modules need that setting.
+Run in a trusted checkout on Linux with the pinned dependencies above. Use a trusted private temporary directory outside Git. Invoke-Coverage.ps1 creates a unique subdirectory there for the local XML report. It requires every discovered test to pass and every source module to appear in the measured commands. Any missed command fails the run, even if the displayed percentage rounds to 100%. The synthetic CLI process cases require an executable temporary directory with /bin/sh and /bin/sleep available. For the analyzer run set DOTNET_PROCESSOR_COUNT=1 before starting PowerShell. No production modules need that setting.
 
 ```powershell
-Import-Module Pester -RequiredVersion 6.3.0
-$c = New-PesterConfiguration
-$c.Run.Path = './tests'
-$c.Run.PassThru = $true
-$c.CodeCoverage.Enabled = $true
-$c.CodeCoverage.Path = @('./src/modules/*.psm1')
-$c.CodeCoverage.OutputPath = $coveragePath
-$r = Invoke-Pester -Configuration $c
-$r.CodeCoverage | Select-Object CommandsExecutedCount,CommandsAnalyzedCount,CoveragePercent
-if ($r.Result -ne 'Passed') { throw 'Synthetic review failed.' }
+pwsh -NoProfile -NonInteractive -File ./tests/Invoke-Coverage.ps1
+if ($LASTEXITCODE -ne 0) { throw 'Synthetic review failed.' }
 pwsh -NoProfile -NonInteractive -File ./tests/Test-ResourceCatalog.ps1
 if ($LASTEXITCODE -ne 0) { throw 'Catalog checks failed.' }
 Import-Module PSScriptAnalyzer -RequiredVersion 1.25.0
-$issues = @(foreach ($file in Get-ChildItem src,tests -Recurse -File) { Invoke-ScriptAnalyzer -Path $file.FullName -ErrorAction Stop })
+$issues = @(foreach ($file in Get-ChildItem src,tests -Recurse -File -Include '*.ps1','*.psm1') { Invoke-ScriptAnalyzer -Path $file.FullName -ErrorAction Stop })
 if ($issues.Count) { throw 'Analyzer findings require review.' }
 ```
 

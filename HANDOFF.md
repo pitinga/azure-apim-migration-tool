@@ -213,3 +213,9 @@ License; remaining runtime/dependency compatibility and extended REST contracts;
 - [Security review and coverage](docs/plans/inventory-security-review-v1.md). Hardened ARM selectors, pagination and dispatch, CLI metadata and diagnostic file verification. The synthetic handler recorded 158 bodyless GET requests across 79 eligible operations per role. Added isolated import and source boundary tests.
 - Debian 13 x86-64, PowerShell 7.6.9, .NET 10.0.14, Pester 6.3.0. Passed 218/218 synthetic tests with 1,670/1,787 commands covered (93.45%). Native checks passed 9/9. PSScriptAnalyzer 1.25.0 found zero issues in 24 files with DOTNET_PROCESSOR_COUNT=1.
 - No real Azure access, operational evidence transfer, permission changes, merge or release. TEST-010, Windows, actual CLI and packaged execution remain unverified. No write mode approved. Next M1-14 deterministic single-file packaging and safe extraction tests.
+
+## 2026-12-17 — M1-13 exact coverage gate
+
+- Base 19f1dd0c962459e06d9322775cdbd7eae71ceb21, feature/m1-inventory-design, draft PR #1. Added [mandatory offline coverage checks](tests/README.md#m1-13-offline-review) and [follow-up evidence](docs/plans/inventory-security-review-v1.md).
+- Linux, PowerShell 7.6.9, Pester 6.3.0. All 247 tests passed, 1,799/1,799 commands covered across 13 modules. Native catalog 9/9, PSScriptAnalyzer 1.25.0 clean on 26 files. Verified rejection of a synthetic coverage shortfall.
+- Windows behavior simulated only. No live Azure access, write authorization, merge or release. P0 zero deletions remains mandatory. TEST-010 remains open. Resource coverage remains 46/76 eligible per side. Next M1-14 single-file packaging and extraction validation.

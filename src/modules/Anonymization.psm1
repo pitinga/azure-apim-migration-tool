@@ -48,9 +48,18 @@ function ConvertTo-ApimDiagnostic {
     $kind = Get-AllowedString $fields['Event'] $events.Values
     $row = [ordered]@{schemaVersion=$config.Schemas.AiLog; phase=$config.Mode; event=$kind}
     $required = @('Event')
+    if ($kind -in $events.RetryScheduled,$events.CollectionFinished) { $required += 'Role','ResourceType','Identity' }
+    if ($kind -eq $events.RetryScheduled) { $required += 'Retry' }
+    if ($kind -in $events.CollectionFinished,$events.InventoryFinished) {
+        $required += 'Status'
+        if ($fields.ContainsKey('Code')) { $required += 'Code' }
+    }
+    if ($fields.Count -ne $required.Count) { throw 'Unexpected field count.' }
+    foreach ($key in $required) {
+        if (-not $fields.ContainsKey($key)) { throw 'Missing field.' }
+    }
     $role = $null
     if ($kind -in $events.RetryScheduled,$events.CollectionFinished) {
-        $required += 'Role','ResourceType','Identity'
         $role = Get-AllowedString $fields['Role'] @('Source','Target')
         $type = Get-AllowedString $fields['ResourceType'] $Context.Types
         $identity = $fields['Identity']
@@ -61,7 +70,6 @@ function ConvertTo-ApimDiagnostic {
         $row.alias = Resolve-ResourceAlias $Context "$role/$type/$identity"
     }
     if ($kind -eq $events.RetryScheduled) {
-        $required += 'Retry'
         $retry = $fields['Retry']
         if ($retry -isnot [int] -or $retry -lt 1 -or $retry -gt $config.Limits.MaxRetries) {
             throw 'Invalid retry.'
@@ -69,17 +77,11 @@ function ConvertTo-ApimDiagnostic {
         $row.retry = [Convert]::ToInt32($retry)
     }
     if ($kind -in $events.CollectionFinished,$events.InventoryFinished) {
-        $required += 'Status'
         $row.status = Get-AllowedString $fields['Status'] $config.CollectionStates.Values
         if ($fields.ContainsKey('Code')) {
-            $required += 'Code'
             $row.code = Get-AllowedString $fields['Code'] $config.Errors.Values
             if ($row.status -eq $config.CollectionStates.Complete) { throw 'Contradictory status.' }
         }
-    }
-    if ($fields.Count -ne $required.Count) { throw 'Unexpected field count.' }
-    foreach ($key in $required) {
-        if (-not $fields.ContainsKey($key)) { throw 'Missing field.' }
     }
     # Only validated scalars reach the serializer. Role stays private.
     return @{Row=$row; Role=$role}

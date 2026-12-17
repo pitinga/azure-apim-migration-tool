@@ -2,28 +2,38 @@
 Set-StrictMode -Version Latest
 Import-Module "$PSScriptRoot/Configuration.psm1" -Scope Local -ErrorAction Stop
 
-function Invoke-AzTokenProcess {
-    param([guid] $Subscription, [int] $TimeoutSeconds, [uri] $Audience)
-
-    $cli = Get-Command az -CommandType Application -ErrorAction Stop | Select-Object -First 1
+function Get-CliStartInfo {
+    param([string] $Path, [guid] $Subscription, [uri] $Audience, [bool] $Windows)
     $arguments = @('account','get-access-token','--subscription',$Subscription.ToString('D'),
         '--resource',$Audience.AbsoluteUri,'--output','json','--only-show-errors')
-    $start = [System.Diagnostics.ProcessStartInfo]::new($cli.Source)
+    $start = [System.Diagnostics.ProcessStartInfo]::new($Path)
     $start.UseShellExecute = $false
     $start.RedirectStandardOutput = $true
     $start.RedirectStandardError = $true
     $start.CreateNoWindow = $true
     $start.Environment['AZURE_CORE_COLLECT_TELEMETRY'] = 'false'
-    if ($IsWindows -and [IO.Path]::GetExtension($cli.Source) -in '.cmd','.bat') {
+    if ($Windows -and [IO.Path]::GetExtension($Path) -in '.cmd','.bat') {
         # Use a trusted absolute launcher path, a fixed audience and typed GUID only.
-        if ($cli.Source -match '[%!"&|<>^\r\n]') { throw 'Unsafe launcher.' }
+        if ($Path -match '[%!"&|<>^\r\n]') { throw 'Unsafe launcher.' }
         $start.FileName = [IO.Path]::Combine([Environment]::SystemDirectory,'cmd.exe')
-        $start.Arguments = '/d /v:off /s /c ""' + $cli.Source + '" ' + ($arguments -join ' ') + '"'
+        $start.Arguments = '/d /v:off /s /c ""' + $Path + '" ' + ($arguments -join ' ') + '"'
     } else {
         foreach ($argument in $arguments) { $start.ArgumentList.Add($argument) }
     }
 
-    $process = [System.Diagnostics.Process]::new()
+    return $start
+}
+
+function Get-CliProcess {
+    return [System.Diagnostics.Process]::new()
+}
+
+function Invoke-AzTokenProcess {
+    param([guid] $Subscription, [int] $TimeoutSeconds, [uri] $Audience)
+
+    $cli = Get-Command az -CommandType Application -ErrorAction Stop | Select-Object -First 1
+    $start = Get-CliStartInfo -Path $cli.Source -Subscription $Subscription -Audience $Audience -Windows $IsWindows
+    $process = Get-CliProcess
     $process.StartInfo = $start
     try {
         if (-not $process.Start()) { throw 'CLI unavailable.' }

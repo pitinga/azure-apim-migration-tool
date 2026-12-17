@@ -1,6 +1,8 @@
 #Requires -Version 7.6
 Set-StrictMode -Version Latest
 
+function Test-WindowsStorage { return $IsWindows }
+
 function Assert-ApimPrivateAccess {
     <#
     .SYNOPSIS
@@ -10,13 +12,27 @@ function Assert-ApimPrivateAccess {
     if (-not $Item.Exists -or ($Item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
         throw 'Missing or linked output.'
     }
-    if (-not $IsWindows) {
+    if (-not (Test-WindowsStorage)) {
         if (([int]$Item.UnixFileMode -band 63) -ne 0) { throw 'Private permissions required.' }
         return
     }
+    Assert-WindowsPrivateAccess $Item
+}
+
+function Get-WindowsOwnerId {
+    return [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+}
+
+function Get-WindowsAccessList {
+    param([IO.FileSystemInfo] $Item)
+    return [IO.FileSystemAclExtensions]::GetAccessControl($Item)
+}
+
+function Assert-WindowsPrivateAccess {
+    param([IO.FileSystemInfo] $Item)
     $sid = [Security.Principal.SecurityIdentifier]
-    $user = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-    $acl = [IO.FileSystemAclExtensions]::GetAccessControl($Item)
+    $user = Get-WindowsOwnerId
+    $acl = Get-WindowsAccessList $Item
     if ($acl.GetOwner($sid).Value -ne $user) { throw 'Unexpected owner.' }
     foreach ($rule in $acl.GetAccessRules($true,$true,$sid)) {
         if ($rule.AccessControlType -eq 'Allow' -and

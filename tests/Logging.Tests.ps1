@@ -26,7 +26,7 @@ Describe 'Dual local diagnostics' {
         (Get-Content -LiteralPath $private -Raw) | Should -Match 'Source'
         (Get-Content -LiteralPath $ai -Raw) | Should -Not -Match '"Source"|timestamp|identity'
         (Get-Content -LiteralPath $private,$ai -Raw) -join '' | Should -Not -Match 'SyntheticCanary'
-        (Get-ChildItem -LiteralPath $dir -Force).Count | Should -Be 2
+        @(Get-ChildItem -LiteralPath $dir -Force).Count | Should -Be 2
     }
 
     It 'keeps only exact schema fields per event and uses UTF-8 without BOM' {
@@ -49,7 +49,7 @@ Describe 'Dual local diagnostics' {
         $otherIdentity = $done.Clone()
         $otherIdentity.Identity = "$([char]0x8d85)SyntheticCanary%2F`r`nInjected"
         $start,$done,$otherRole,$otherType,$otherIdentity,$end | Write-ApimDiagnosticLog -Directory $dir
-        $aliases = (Get-Content -LiteralPath $ai | ConvertFrom-Json).alias | Where-Object { $_ }
+        $aliases = Get-Content -LiteralPath $ai | ConvertFrom-Json -AsHashtable | ForEach-Object { $_["alias"] } | Where-Object { $_ }
         ($aliases | Sort-Object -Unique).Count | Should -Be 4
         (Get-Content -LiteralPath $private,$ai -Raw) -join '' | Should -Not -Match 'SyntheticCanary|Injected|%2F|\u8d85'
         $another = [IO.Directory]::CreateDirectory((Join-Path $dir 'another')).FullName
@@ -101,7 +101,7 @@ Describe 'Dual local diagnostics' {
         $child = [IO.Directory]::CreateDirectory((Join-Path $dir 'nested')).FullName
         if (-not $IsWindows) { [IO.File]::SetUnixFileMode($child,[IO.UnixFileMode]448) }
         { $start,$end | Write-ApimDiagnosticLog -Directory $child } | Should -Throw -ExpectedMessage 'OUTPUT_FAILED'
-        (Get-ChildItem -LiteralPath $child -Force).Count | Should -Be 0
+        @(Get-ChildItem -LiteralPath $child -Force).Count | Should -Be 0
     }
 
     It 'rejects relative and parent paths' {
@@ -196,4 +196,16 @@ Describe 'Dual local diagnostics' {
         { $start,$end | Write-ApimDiagnosticLog -Directory $dir } | Should -Throw -ExpectedMessage 'OUTPUT_FAILED'
         Test-Path -LiteralPath $ai | Should -BeFalse
     }
+    It 'reports only a fixed warning if cleanup also fails' {
+        Mock -ModuleName Logging Open-ApimPrivateWriter {
+            $writer = [pscustomobject]@{}
+            $writer | Add-Member ScriptMethod Dispose { throw 'SyntheticCanary' }
+            $writer
+        }
+        Mock -ModuleName Logging Write-Warning {}
+        { $start,$end | Write-ApimDiagnosticLog -Directory $dir } | Should -Throw -ExpectedMessage OUTPUT_FAILED
+        Should -Invoke Write-Warning -ModuleName Logging -Times 2 -Exactly -ParameterFilter { $Message -ceq 'Log close failed.' }
+        Test-Path -LiteralPath $ai | Should -BeFalse
+    }
+
 }

@@ -80,10 +80,15 @@ Describe 'Scoped dual inventory' {
                 $Data.Value = @(foreach ($number in 1,2) {
                     @{apiId="$baseId/apis/demo;rev=$number";apiRevision="$number";isCurrent=($number -eq 2);isOnline=$false;description='SyntheticCanary'}
                 })
+                if ($script:case -eq 'duplicateRevision') { $Data.Value[1]=$Data.Value[0] }
+                if ($script:case -eq 'noCurrent') { $Data.Value=@($Data.Value[0]) }
                 if ($script:case -eq 'foreignRevision') { $Data.Value[0].apiId = "$baseId/apis/other;rev=1" }
                 return $ok
             }
-            if ($ResourceType -eq 'Operation' -and $Identifiers.apiId -eq 'demo;rev=1' -and $script:case -eq 'denyOld') {
+            if ($ResourceType -eq 'Api' -and $Identifiers["apiId"] -eq 'demo;rev=1' -and $script:case -eq 'denyRevision') {
+                return @{Status='DENIED';Code='ACCESS_DENIED';Pages=0}
+            }
+            if ($ResourceType -eq 'Operation' -and $Identifiers["apiId"] -eq 'demo;rev=1' -and $script:case -eq 'denyOld') {
                 return @{Status='DENIED';Code='ACCESS_DENIED';Pages=0}
             }
             if ($ResourceType -eq 'Product' -and $script:case -eq 'denyParent') {
@@ -100,8 +105,8 @@ Describe 'Scoped dual inventory' {
                 Api {
                     $props.path='demo'
                     $props.apiRevision='2'
-                    if ($Identifiers.apiId) {
-                        $name = $Identifiers.apiId
+                    if ($Identifiers["apiId"]) {
+                        $name = $Identifiers["apiId"]
                         if ($name -match ';rev=(\d+)$') { $props.apiRevision = $Matches[1] }
                     }
                 }
@@ -111,7 +116,10 @@ Describe 'Scoped dual inventory' {
                 Backend { $props.credentials=@{header=@{demo=@('SyntheticCanary {{Key}}')}} }
                 Subscription { $props.scope='/products/demo'; $props.state='active'; $props.ownerId='/users/demo' }
                 ServiceSchema { $props.document=@{value='SyntheticCanary'} }
-                ApiSchema { $props.document=@{value='SyntheticCanary'} }
+                ApiSchema {
+                    if ($script:case -eq 'valueSchema') { $props.value='SyntheticCanary' }
+                    else { $props.document=@{value='SyntheticCanary'} }
+                }
                 PolicyFragment { $props.value='<fragment/>' }
                 ServicePolicy {
                     $props.value='<policies><inbound><include-fragment fragment-id="demo"/><set-backend-service backend-id="demo"/><authentication-certificate certificate-id="demo"/><log-to-eventhub logger-id="demo">{{Key}} SyntheticCanary</log-to-eventhub></inbound></policies>'
@@ -119,7 +127,7 @@ Describe 'Scoped dual inventory' {
                     if ($script:case -eq 'unsafe') { $props.value='<!DOCTYPE policies><policies/>' }
                 }
             }
-            if ($route.EndsWith('/policies') -and -not $props.value) { $props.value='<policies/>' }
+            if ($route.EndsWith('/policies') -and -not $props["value"]) { $props.value='<policies/>' }
             foreach ($field in $spec.ReferenceFields.psbase.Keys) {
                 $relative = $script:types[$spec.ReferenceFields[$field]].Discovery.Path.Replace('{apiId}','demo')
                 $props[$field.Split('.')[-1]] = "$baseId$relative/demo"
@@ -156,17 +164,25 @@ Describe 'Scoped dual inventory' {
         ($pair.Target | ConvertTo-Json -Depth 12) | Should -Not -Match 'source-demo|SyntheticCanary'
         Should -Invoke Invoke-ApimInventoryRead -ModuleName Inventory-APIm -Times 2 -Exactly -ParameterFilter {
             $ResourceType -eq 'OperationPolicy' -and $Operation -eq 'Detail' -and
-            $Identifiers.apiId -ceq 'demo;rev=1' -and $Identifiers.operationId -ceq 'demo' -and $Identifiers.Count -eq 2
+            $Identifiers["apiId"] -ceq 'demo;rev=1' -and $Identifiers.operationId -ceq 'demo' -and $Identifiers.Count -eq 2
         }
         Should -Invoke Invoke-ApimInventoryRead -ModuleName Inventory-APIm -Times 2 -Exactly -ParameterFilter {
-            $ResourceType -eq 'Api' -and $Operation -eq 'Detail' -and $Identifiers.apiId -ceq 'demo;rev=2'
+            $ResourceType -eq 'Api' -and $Operation -eq 'Detail' -and $Identifiers["apiId"] -ceq 'demo;rev=2'
         }
         Should -Invoke Invoke-ApimInventoryRead -ModuleName Inventory-APIm -Times 0 -Exactly -ParameterFilter {
             $ResourceType -eq 'GatewayApi' -or $ResourceType -like 'Workspace?*'
         }
     }
 
-    It 'contains <_> and never emits unsafe content' -ForEach 'denyParent','denyOld','foreignRevision','wrongScope','dynamic','unsafe' {
+    It 'keeps schema value fallback in memory only' {
+        $script:case = 'valueSchema'
+        Invoke-ApimInventory @run | Should -Be PARTIAL
+        $pair.Source.Collections.ApiSchema.State | Should -Be COMPLETE
+        $pair.Source.Resources.ApiSchema[0].FieldAvailability['properties.document'] | Should -Be MEMORY_ONLY
+        ($pair | ConvertTo-Json -Depth 12) | Should -Not -Match 'SyntheticCanary'
+    }
+
+    It 'contains <_> and never emits unsafe content' -ForEach 'denyParent','denyOld','duplicateRevision','denyRevision','noCurrent','foreignRevision','wrongScope','dynamic','unsafe' {
         $script:case = $_
         Invoke-ApimInventory @run | Should -Be PARTIAL
         $side = $pair.Source
@@ -181,6 +197,9 @@ Describe 'Scoped dual inventory' {
                 $side.Resources.Contains('Operation') | Should -BeFalse
                 $side.Collections.OperationPolicy.Code | Should -Be PARENT_INCOMPLETE
             }
+            denyRevision { $side.Collections.ApiRevision.Code | Should -Be ACCESS_DENIED }
+            duplicateRevision { $side.Collections.ApiRevision.Code | Should -Be DUPLICATE_IDENTITY }
+            noCurrent { $side.Collections.ApiRevision.Code | Should -Be IDENTITY_MISMATCH }
             foreignRevision { $side.Collections.ApiRevision.Code | Should -Be IDENTITY_MISMATCH }
             wrongScope { $side.Collections.OperationPolicy.Code | Should -Be IDENTITY_MISMATCH }
             dynamic {
@@ -197,5 +216,28 @@ Describe 'Scoped dual inventory' {
         foreach ($file in Get-ChildItem -LiteralPath $dir | Where-Object { $_.Extension -in '.log','.jsonl' }) {
             [IO.File]::ReadAllText($file.FullName) | Should -Not -Match 'SyntheticCanary|MissingCanary|source-demo|target-demo'
         }
+    }
+}
+
+Describe 'Additional graph evidence' {
+    It 'resolves thumbprints and preserves both schema forms and dynamic placeholders' {
+        $xml = '<policies><authentication-certificate thumbprint="ABC"/><validate-content schema-id="a"><content schema-id="b"/></validate-content><get-authorization-context provider-id="demo"/>{{bad key}}</policies>'
+        $refs = @(Get-ApimPolicyReference $xml)
+        $refs.Target | Should -Be @('Certificate','ServiceSchema','ServiceSchema','CredentialProvider','NamedValue')
+        $refs[4].Key | Should -BeNullOrEmpty
+        $hint = $refs[0]
+        $hint.From='/demo/policies/policy'
+        $hint.Evidence='Policy'
+        $resources = @{
+            Certificate=@(@{LocalId='cert';ArmId='/demo/certificates/cert';ParentId='/demo';Metadata=@{'properties.thumbprint'='ABC'};References=@{}})
+            Subscription=@(@{LocalId='sub';ArmId='/demo/subscriptions/sub';ParentId='/demo';Metadata=@{'properties.scope'='/apis'};References=@{}})
+            ProductApi=@(@{ParentId='/demo/products/product';ArmId='/demo/apis/absent'})
+        }
+        $entries = @{Certificate=@{IdentityKind='ArmResource'};Subscription=@{IdentityKind='ArmResource'};ProductApi=@{IdentityKind='RelatedResource'}}
+        $edges = @(Resolve-ApimRelationship $resources $entries @($hint) '/demo')
+        ($edges | Where-Object Kind -eq Certificate).To | Should -Be '/demo/certificates/cert'
+        ($edges | Where-Object Kind -eq AllApis).Resolution | Should -Be RESOLVED
+        ($edges | Where-Object Kind -eq ProductApi).Resolution | Should -Be MISSING
+        @($edges | Where-Object Kind -eq Parent).Resolution | Should -Be @('MISSING','MISSING')
     }
 }

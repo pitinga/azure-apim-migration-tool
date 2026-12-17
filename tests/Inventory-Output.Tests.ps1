@@ -51,7 +51,7 @@ Describe 'Private inventory output' {
             [IO.File]::ReadAllText($path) | Should -Not -Match 'SyntheticCanary'
             if (-not $IsWindows) { [int][IO.File]::GetUnixFileMode($path) | Should -Be 384 }
         }
-        (Get-ChildItem -LiteralPath $dir -Force).Count | Should -Be 4
+        @(Get-ChildItem -LiteralPath $dir -Force).Count | Should -Be 4
     }
 
     It 'rejects an occupied <_> before any GET or new output' -ForEach 'source.json','target.json','source.json.pending','target.json.pending' {
@@ -61,7 +61,7 @@ Describe 'Private inventory output' {
         Should -Invoke Invoke-ApimInventoryRead -ModuleName Inventory-APIm -Times 0 -Exactly
         [IO.File]::ReadAllText($file) | Should -BeExactly 'retain'
         $pair | Should -BeNullOrEmpty
-        (Get-ChildItem -LiteralPath $dir -Force).Count | Should -Be 1
+        @(Get-ChildItem -LiteralPath $dir -Force).Count | Should -Be 1
     }
 
     It 'rejects paths outside the trusted boundary before discovery' {
@@ -161,7 +161,7 @@ Describe 'Private inventory output' {
             edge { $pair.Source.Relationships = @(@{secret='SyntheticCanary'}) }
         }
         { Write-ApimInventoryPair -Inventory $pair -Directory $other -SourceId $sourceId -TargetId $targetId } | Should -Throw -ExpectedMessage 'OUTPUT_FAILED'
-        (Get-ChildItem -LiteralPath $other -Force).Count | Should -Be 0
+        @(Get-ChildItem -LiteralPath $other -Force).Count | Should -Be 0
     }
 
     It 'detects a changed first file while the second is being published' {
@@ -202,5 +202,113 @@ Describe 'Private inventory output' {
         $body.resources.psbase.Count | Should -Be 0
         $body.collections.Service.State | Should -Be DENIED
         $body.capabilities.Sku | Should -Be UNKNOWN
+    }
+    It 'fails if publication leaves a pending sibling' {
+        Mock -ModuleName Inventory-Output Publish-InventoryFile {
+            [IO.File]::Move($Pending,$Path,$false)
+            [IO.File]::WriteAllText($Pending,'unexpected')
+        }
+        { Invoke-ApimInventory @run } | Should -Throw -ExpectedMessage OUTPUT_FAILED
+        $pair | Should -BeNullOrEmpty
+        Test-ApimInventoryPair $dir | Should -BeFalse
+    }
+
+    It 'rejects mixed runs even with individually valid bodies' {
+        Invoke-ApimInventory @run | Should -Be PARTIAL
+        $bodies = @{}
+        foreach ($role in 'Source','Target') {
+            $path = Join-Path $dir ($role.ToLowerInvariant()+'.json')
+            $body = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json -AsHashtable -DateKind String
+            $body.Remove('pairSha256')
+            if ($role -eq 'Target') { $body.runId=[guid]::NewGuid().ToString() }
+            $bodies[$role] = ConvertTo-Json -InputObject $body -Depth 32 -Compress
+        }
+        InModuleScope Inventory-Output -Parameters @{PairText=$bodies} {
+            param($PairText)
+            $PairText.Count | Should -Be 2
+            { Assert-InventoryPairContent $PairText } | Should -Throw -ExpectedMessage 'Mixed pair.'
+        }
+    }
+
+    It 'rejects inconsistent collection and dependency evidence' {
+        Invoke-ApimInventory @run | Should -Be PARTIAL
+        $body = Get-Content -LiteralPath $left -Raw | ConvertFrom-Json -AsHashtable -DateKind String
+        $body.Remove('pairSha256')
+        InModuleScope Inventory-Output -Parameters @{Envelope=$body} {
+            param($Envelope)
+            $config = Get-ApimConfiguration
+            $catalog = Get-ApimResourceCatalog
+            $check = { Assert-InventoryBody $Envelope Source $config $catalog }
+            $check | Should -Not -Throw
+            $gap = $Envelope.collections.WorkspaceApi
+            $gap.PageCount = -1L
+            $check | Should -Throw -ExpectedMessage 'Invalid collection.'
+            $gap.PageCount = 0L
+            $gap.ItemCount = 0L
+            $check | Should -Throw -ExpectedMessage 'Invalid gap.'
+            $gap.ItemCount = $null
+            $edge = @{From=$Envelope.serviceIdentity;To=$null;Kind='Other';Required=$true;Resolution='RESOLVED';Provenance=@('Other');LinkIds=@()}
+            $Envelope.relationships = @($edge)
+            $check | Should -Throw -ExpectedMessage 'Invalid edge.'
+            $edge.Kind = 'Parent'
+            $check | Should -Throw -ExpectedMessage 'Invalid dependency.'
+            $edge.Resolution = 'MISSING'
+            $check | Should -Throw -ExpectedMessage 'Invalid dependency gap.'
+            $edge.Required = 'UNKNOWN'
+            $check | Should -Throw -ExpectedMessage 'Invalid provenance.'
+            $edge.Provenance = @('Hierarchy')
+            $check | Should -Not -Throw
+        }
+    }
+
+}
+
+Describe 'Projection invariants' {
+    It 'rejects substituted keys, non-string IDs and traversal' {
+        InModuleScope Inventory-Output {
+            { Assert-Shape @{other=1} @('type') } | Should -Throw -ExpectedMessage 'Missing field.'
+            { Assert-ScopedId 1 '/demo' } | Should -Throw -ExpectedMessage 'Invalid identity.'
+            { Assert-ScopedId '/demo/../other' '/demo' } | Should -Throw -ExpectedMessage 'Invalid segment.'
+        }
+    }
+
+    It 'rejects invalid service identity, maps and state transitions' {
+        InModuleScope Inventory-Output {
+            $config = Get-ApimConfiguration
+            $entry = (Get-ApimResourceCatalog).Resources | Where-Object ResourceType -eq Service
+            $fields = @{}
+            foreach ($key in $entry.MetadataFields) { $fields[$key]='MISSING' }
+            $item = @{
+                Type='Service';LocalId='demo';ArmId='/demo';ParentId=$null;Scope=$entry.Scope
+                Metadata=@{};References=@{};FieldAvailability=$fields
+            }
+            $check = { Assert-ResourceProjection $item $entry '/demo' $config }
+            $check | Should -Throw -ExpectedMessage 'Required leaf.'
+            $fields['sku.name']='PRESENT'
+            $check | Should -Throw -ExpectedMessage 'Missing leaf.'
+            $fields['sku.name']='OTHER'
+            $check | Should -Throw -ExpectedMessage 'Invalid field state.'
+            $item.Metadata=$null
+            $check | Should -Throw -ExpectedMessage 'Invalid projection.'
+            $item.FieldAvailability=$null
+            $check | Should -Throw -ExpectedMessage 'Invalid availability.'
+            $item.ParentId='/demo'
+            $check | Should -Throw -ExpectedMessage 'Invalid service.'
+            $item.LocalId='other'
+            $check | Should -Throw -ExpectedMessage 'Invalid ID.'
+            $item.Type='Api'
+            $check | Should -Throw -ExpectedMessage 'Invalid resource.'
+        }
+    }
+
+    It 'requires explicit memory-only exclusion for schema documents' {
+        InModuleScope Inventory-Output {
+            $entry = (Get-ApimResourceCatalog).Resources | Where-Object ResourceType -eq ServiceSchema
+            $item = @{
+                Type='ServiceSchema';LocalId='a';ArmId='/demo/schemas/a';ParentId='/demo';Scope=$entry.Scope
+                Metadata=@{};References=@{};FieldAvailability=@{'properties.document'='MISSING';'properties.schemaType'='MISSING'}
+            }
+            { Assert-ResourceProjection $item $entry '/demo' (Get-ApimConfiguration) } | Should -Throw -ExpectedMessage 'Invalid exclusion.'
+        }
     }
 }

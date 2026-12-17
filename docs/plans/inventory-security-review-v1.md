@@ -25,7 +25,15 @@ An in-memory HTTP handler observed 79 eligible GET operations for each role, 158
 
 The [source checks](../../tests/Security-Boundary.Tests.ps1) inspect command invocations and selected method calls. The current source has one HTTP send site, one token process start and two no-overwrite local file moves. Each of the 13 modules was imported alone in a fresh runspace. These tests are regression checks. They cannot establish that arbitrary code changes or third-party processes are safe.
 
-## Pester command coverage
+## M1-13 follow-up — exact command coverage
+
+On 2026-12-17 the offline suite increased from 218 to 247 passing tests relative to 19f1dd0c962459e06d9322775cdbd7eae71ceb21. No failures, skips or inconclusive cases. Pester recorded **1,799 of 1,799 commands across all 13 modules (100%)**. Nine native checks passed and static analysis reported zero findings across 26 scripts and modules. The environment and versions above were unchanged.
+
+The gate checks exact counts and module paths without exclusions. A separate two-command synthetic module with one unexecuted command caused the gate to fail despite a passing test. The denominator changed after separating CLI process construction, Windows ACL access and diagnostic field validation. Diagnostics now check required keys before alias allocation. Additional tests cover malformed projections, incomplete relationships, revisions, inconsistent pairs, pending files, failed stream cleanup and throttling.
+
+Windows launcher arguments and ACL decisions were exercised with synthetic inputs. Linux tests verified that the native Windows identity and ACL calls fail on an unsupported platform. Native Windows execution, actual Azure behavior and exhaustive branch coverage remain unverified. No Azure write operation was added.
+
+## Initial M1-13 Pester command coverage (19f1dd0)
 
 | Module | Executed | Missed | Coverage |
 | --- | ---: | ---: | ---: |
