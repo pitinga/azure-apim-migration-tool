@@ -50,20 +50,26 @@ function Get-SubscriptionCredential {
     $document = [Text.Json.JsonDocument]::Parse($json, $options)
     try {
         if ($document.RootElement.ValueKind -ne 'Object') { throw 'Invalid CLI envelope.' }
+        $keys = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        foreach ($property in $document.RootElement.EnumerateObject()) {
+            if (-not $keys.Add($property.Name) -or $property.Name -match '[\p{Cc}\p{Cf}]') { throw 'Ambiguous CLI field.' }
+        }
     } finally {
         $document.Dispose()
     }
     $record = ConvertFrom-Json -InputObject $json -AsHashtable -DateKind String -ErrorAction Stop
     if ($record -isnot [System.Collections.IDictionary] -or
         $record.subscription -isnot [string] -or $record.tenant -isnot [string] -or
-        $record.tokenType -isnot [string] -or $record.subscription -ne $Subscription.ToString('D') -or
-        $record.tokenType -ne 'Bearer' -or $record.accessToken -isnot [string] -or
+        $record.tokenType -isnot [string] -or
+        -not [string]::Equals($record.subscription,$Subscription.ToString('D'),[StringComparison]::OrdinalIgnoreCase) -or
+        -not [string]::Equals($record.tokenType,'Bearer',[StringComparison]::OrdinalIgnoreCase) -or $record.accessToken -isnot [string] -or
         $record.accessToken -cnotmatch '\A[A-Za-z0-9._~+/-]+=*\z' -or
         $record.expires_on -isnot [long] -or $record.expires_on -le [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()) {
         throw 'Invalid token response.'
     }
     $tenant = [guid]::ParseExact($record.tenant,'D')
-    if ($tenant -eq [guid]::Empty) { throw 'Unknown tenant.' }
+    if ($tenant -eq [guid]::Empty -or
+        -not [string]::Equals($record.tenant,$tenant.ToString('D'),[StringComparison]::OrdinalIgnoreCase)) { throw 'Unknown tenant.' }
     return @{ Tenant = $tenant; Token = $record.accessToken }
 }
 

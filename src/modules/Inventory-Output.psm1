@@ -190,16 +190,6 @@ function Assert-InventoryPairContent {
     if ($assessment.Comparison.HasGaps -and $pair.Source.status -eq $config.CollectionStates.Complete) { throw 'Hidden gap.' }
 }
 
-function Assert-InventoryFile {
-    param([string] $Path, [string] $Digest)
-    Assert-ApimPrivateAccess ([IO.FileInfo]::new($Path))
-    $stream = [IO.File]::OpenRead($Path)
-    try {
-        $actual = [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData($stream))
-        if ($actual -cne $Digest) { throw 'Changed output.' }
-    } finally { $stream.Dispose() }
-}
-
 function Publish-InventoryFile {
     param($Pending, $Path)
     [IO.File]::Move($Pending,$Path,$false)
@@ -250,12 +240,12 @@ function Write-ApimInventoryPair {
         foreach ($role in 'Source','Target') {
             $pending = $paths[$role] + $config.Files.PendingSuffix
             Assert-ApimPrivateDirectory $Directory
-            Assert-InventoryFile -Path $pending -Digest $digests[$role]
+            Assert-ApimFileDigest -Path $pending -Digest $digests[$role]
             Publish-InventoryFile -Pending $pending -Path $paths[$role]
         }
         Assert-ApimPrivateDirectory $Directory
         foreach ($role in 'Source','Target') {
-            Assert-InventoryFile -Path $paths[$role] -Digest $digests[$role]
+            Assert-ApimFileDigest -Path $paths[$role] -Digest $digests[$role]
             if ([IO.Path]::Exists($paths[$role] + $config.Files.PendingSuffix)) { throw 'Pending output.' }
         }
     } catch { throw $config.Errors.OutputFailed }

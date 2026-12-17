@@ -93,7 +93,7 @@ M5 validation and release readiness: public synthetic tests, independent securit
 M6 proposed broader compatibility: same-tier, reverse direction, Consumption and further v2 combinations.
 
 ## Pending decisions and next step
-License; remaining runtime/dependency compatibility and extended REST contracts; inventory schema evolution and selection UX; workspace/cross-tenant coverage; nonportable credentials and historical revisions; safe staging/conflict resolution; integration test approach. M1-5 catalog implementation was authorized. Next is M1-13 synthetic security review and coverage evidence. Retain GET-only inventory. Do not invoke the CLI publisher against Azure; no engine adoption or live POC approved. See the numbered [M1 implementation plan](docs/plans/feature-inventory-v1.md) and [resource catalog contract](docs/specifications/resource-catalog-v1.md). Separate authorization is required for live Azure access. Update HANDOFF after each iteration with public-safe project status only.
+License; remaining runtime/dependency compatibility and extended REST contracts; inventory schema evolution and selection UX; workspace/cross-tenant coverage; nonportable credentials and historical revisions; safe staging/conflict resolution; integration test approach. M1-5 catalog implementation was authorized. Next is M1-14 deterministic packaging and safe extraction verification. Retain GET-only inventory. Do not invoke the CLI publisher against Azure; no engine adoption or live POC approved. See the numbered [M1 implementation plan](docs/plans/feature-inventory-v1.md) and [resource catalog contract](docs/specifications/resource-catalog-v1.md). Separate authorization is required for live Azure access. Update HANDOFF after each iteration with public-safe project status only.
 
 ## Public references
 - https://learn.microsoft.com/en-us/azure/api-management/api-management-features
@@ -206,3 +206,10 @@ License; remaining runtime/dependency compatibility and extended REST contracts;
 - Implemented [private output v1](docs/specifications/inventory-output-v1.md), shared private storage and field checks, pair integrity verification, protected pending names and no-overwrite publication. Each file moves separately. Never use a singleton or a pending file. Successful integrity checks can still describe a PARTIAL inventory.
 - Linux, PowerShell 7.6.9. Pester 6.3.0 passed 199/199 synthetic tests including 22 file cases. Native catalog checks passed 9/9. PSScriptAnalyzer 1.25.0 completed all 23 files with zero findings using DOTNET_PROCESSOR_COUNT=1. The final digest recheck detects changes during the second move.
 - Windows ACLs, large inventories, Azure and packaging remain unverified. No permissions changed on Azure, no migration, operational data transfer, merge or release. P0 unchanged. Next M1-13 synthetic security review and coverage evidence.
+
+## 2026-12-17 — M1-13 offline review
+
+- Baseline commit: 7e3acae3c703e5f2ff040bf19199c61e7b965b38 (feature/m1-inventory-design, draft PR #1).
+- [Security review and coverage](docs/plans/inventory-security-review-v1.md). Hardened ARM selectors, pagination and dispatch, CLI metadata and diagnostic file verification. The synthetic handler recorded 158 bodyless GET requests across 79 eligible operations per role. Added isolated import and source boundary tests.
+- Debian 13 x86-64, PowerShell 7.6.9, .NET 10.0.14, Pester 6.3.0. Passed 218/218 synthetic tests with 1,670/1,787 commands covered (93.45%). Native checks passed 9/9. PSScriptAnalyzer 1.25.0 found zero issues in 24 files with DOTNET_PROCESSOR_COUNT=1.
+- No real Azure access, operational evidence transfer, permission changes, merge or release. TEST-010, Windows, actual CLI and packaged execution remain unverified. No write mode approved. Next M1-14 deterministic single-file packaging and safe extraction tests.

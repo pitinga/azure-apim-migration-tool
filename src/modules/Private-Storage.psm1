@@ -64,4 +64,18 @@ function Open-ApimPrivateWriter {
     }
 }
 
-Export-ModuleMember -Function Assert-ApimPrivateAccess,Assert-ApimPrivateDirectory,Open-ApimPrivateWriter
+function Assert-ApimFileDigest {
+    <#
+    .SYNOPSIS
+        Verifies permissions and bytes against the producer's expected SHA-256.
+    #>
+    param([string] $Path, [string] $Digest)
+    Assert-ApimPrivateAccess ([IO.FileInfo]::new($Path))
+    $stream = [IO.File]::OpenRead($Path)
+    try {
+        $actual = [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData($stream))
+        if ($actual -cne $Digest) { throw 'Changed output.' }
+    } finally { $stream.Dispose() }
+}
+
+Export-ModuleMember -Function Assert-ApimFileDigest,Assert-ApimPrivateAccess,Assert-ApimPrivateDirectory,Open-ApimPrivateWriter

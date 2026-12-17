@@ -23,7 +23,7 @@ Import [Logging.psm1](../../src/modules/Logging.psm1) and pipe a single run of d
 
 - The private text log uses fixed labels, UTC time, phase, event and applicable role, resource category, alias, retry, status and error code. It omits raw identities too.
 - AI JSONL is UTF-8 without BOM. Each compact object contains schemaVersion, phase and event. Retry and collection events add resourceType and alias (32 lowercase hexadecimal characters). Retry adds retry. Collection and finish events add status and optionally code. There is no timestamp, role, free text, precise item count or identity. No raw dictionaries are serialized.
-- Both writers flush each accepted event. The AI file stays under the configured name plus .pending until the last event and successful stream closure. A no-overwrite move publishes the final local name. On invalid input or I/O failure the logger throws OUTPUT_FAILED. Stop the producer. Never share pending files, failed runs or private text. The logger neither deletes nor replaces pre-existing files. Use a fresh directory for the next attempt.
+- Both writers flush each accepted event. The AI file stays under the configured name plus .pending until the last event and successful stream closure. The logger checks both byte streams against incremental digests before a no-overwrite move and rechecks the final AI file. A mismatch blocks successful completion. These checks do not prevent later edits. On invalid input or I/O failure the logger throws OUTPUT_FAILED. Stop the producer. Never share pending files, failed runs or private text. The logger neither deletes nor replaces pre-existing files. Use a fresh directory for the next attempt.
 
 ## Preconditions and evidence
 

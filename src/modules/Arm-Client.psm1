@@ -26,13 +26,14 @@ function Test-PageAddress {
     $prefix = $Base + '?'
     if (-not $Address.StartsWith($prefix, [StringComparison]::Ordinal) -or
         $Address -cmatch '[^\x21-\x7E]|[#\\]|%(?![0-9a-fA-F]{2})') { return $false }
+    $allowed = [string[]]@('api-version','$skip','$top','$skiptoken','skipToken','skip','top')
     $names = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     foreach ($pair in $Address.Substring($prefix.Length).Split('&')) {
         $parts = $pair.Split('=',2)
         if ($parts.Length -ne 2 -or -not $parts[1]) { return $false }
         $key = [uri]::UnescapeDataString($parts[0])
-        if ($key -cnotin 'api-version','$skip','$top','$skiptoken','skipToken','skip','top' -or
-            -not $names.Add($key)) { return $false }
+        if ([array]::IndexOf($allowed,$key) -lt 0 -or -not $names.Add($key) -or
+            [uri]::UnescapeDataString($parts[1]) -match '[\p{Cc}\p{Cf}]') { return $false }
         if ($key -eq 'api-version' -and $parts[1] -cne $Version) { return $false }
     }
     return $names.Contains('api-version')
@@ -40,6 +41,10 @@ function Test-PageAddress {
 
 function Invoke-ArmPage {
     param($Client, [uri] $Address, [securestring] $Token)
+    if (-not $Address.IsAbsoluteUri -or $Address.UserInfo -or $Address.Fragment -or
+        -not [string]::Equals($Address.GetLeftPart([UriPartial]::Authority),(Get-ApimConfiguration).ArmEndpoint,[StringComparison]::Ordinal)) {
+        throw 'Invalid ARM origin.'
+    }
     $request = [Net.Http.HttpRequestMessage]::new([Net.Http.HttpMethod]::Get, $Address)
     $response = $null
     try {
@@ -123,6 +128,13 @@ function ConvertFrom-ArmPage {
     }
 }
 
+function Get-ArmHandler {
+    $handler = [Net.Http.HttpClientHandler]::new()
+    $handler.AllowAutoRedirect = $false
+    $handler.UseCookies = $false
+    return $handler
+}
+
 function Invoke-ApimInventoryRead {
     <#
     .SYNOPSIS
@@ -151,12 +163,12 @@ function Invoke-ApimInventoryRead {
     try {
         $source = Resolve-ApimServiceIdentity $SourceResourceId
         $target = Resolve-ApimServiceIdentity $TargetResourceId
-        if ($source.Path -eq $target.Path -or $Role -notin 'Source','Target' -or
-            $Operation -notin 'Discovery','Detail') { return $result }
+        if ($source.Path -eq $target.Path -or $Role -notmatch '\A(?:Source|Target)\z' -or
+            $Operation -cnotmatch '\A(?:Discovery|Detail)\z') { return $result }
         $selected, $peer = if ($Role -eq 'Source') { $source, $target } else { $target, $source }
         $catalog = Get-ApimResourceCatalog
         $requestedType = $ResourceType
-        $entry = $catalog.Resources.Where({ $_.ResourceType -ceq $requestedType }, 'First') | Select-Object -First 1
+        $entry = $catalog.Resources.Where({ [string]::Equals($_.ResourceType,$requestedType,[StringComparison]::Ordinal) }, 'First') | Select-Object -First 1
         if ($null -eq $entry -or $entry.AssessmentOnly -or $entry.ContractStatus -ne 'Documented' -or
             $null -eq $entry[$Operation] -or $catalog.Method -cne [Net.Http.HttpMethod]::Get.Method) {
             $result.Status = $states.NotImplemented
@@ -169,10 +181,7 @@ function Invoke-ApimInventoryRead {
         $address = $base + '?api-version=' + $catalog.ApiVersion
         $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
         $records = [Collections.Generic.List[object]]::new()
-        $handler = [Net.Http.HttpClientHandler]::new()
-        $handler.AllowAutoRedirect = $false
-        $handler.UseCookies = $false
-        $client = [Net.Http.HttpClient]::new($handler)
+        $client = [Net.Http.HttpClient]::new((Get-ArmHandler))
         $client.Timeout = [TimeSpan]::FromSeconds($settings.Limits.RequestTimeoutSeconds)
         while ($address) {
             $result.HttpStatus = $null

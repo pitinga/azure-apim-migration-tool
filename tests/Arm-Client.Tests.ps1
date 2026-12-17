@@ -49,6 +49,28 @@ Describe 'Inventory transport' {
         Should -Invoke Invoke-ArmPage -ModuleName Arm-Client -Exactly -Times 1
     }
 
+    It 'blocks noncanonical query keys and control characters before the next GET' {
+        foreach ($suffix in 'skip%00=1','skip%C2%AD=1','skip=1%0a','skip=1%00','skip=1%0D') {
+            $script:query = $suffix
+            Mock -ModuleName Arm-Client Invoke-ArmPage {
+                @{Status=200; Body=(@{value=@();nextLink=($Address.ToString()+'&'+$script:query)} | ConvertTo-Json)}
+            }
+            $result = Invoke-ApimInventoryRead @args7
+            $result.Code | Should -Be INVALID_CONTINUATION
+            $result.Pages | Should -Be 1
+        }
+        Should -Invoke Invoke-ArmPage -ModuleName Arm-Client -Times 5 -Exactly
+    }
+
+    It 'rejects ignorable characters in operation selectors' {
+        $args7.ResourceType = "Api$([char]0)"
+        (Invoke-ApimInventoryRead @args7).Status | Should -Be NOT_IMPLEMENTED
+        $args7.ResourceType = 'Api'
+        $args7.Role = "Source$([char]0)"
+        (Invoke-ApimInventoryRead @args7).Code | Should -Be INVALID_INPUT
+        Should -Invoke Get-ApimReadToken -ModuleName Arm-Client -Times 0 -Exactly
+    }
+
     It 'reads empty pages as complete' {
         (Invoke-ApimInventoryRead @args7).Status | Should -Be COMPLETE
         $items.Count | Should -Be 0
@@ -179,6 +201,26 @@ Describe 'Inventory transport' {
         Should -Invoke Invoke-ArmPage -ModuleName Arm-Client -Times 3 -Exactly
     }
 
+    It 'stops on a malformed retry header' {
+        Mock -ModuleName Arm-Client Invoke-ArmPage { @{Status=429;Delay=$null} }
+        (Invoke-ApimInventoryRead @args7).Code | Should -Be UNSAFE_RETRY_DELAY
+        Should -Invoke Start-Sleep -ModuleName Arm-Client -Times 0 -Exactly
+    }
+
+    It 'recovers after a transient response with an HTTP date on the same resource' {
+        $script:attempt = 0
+        Mock -ModuleName Arm-Client Invoke-ArmPage {
+            $script:attempt++
+            if ($script:attempt -eq 1) {
+                return @{Status=503;Delay=[Net.Http.Headers.RetryConditionHeaderValue]::new([DateTimeOffset]::UtcNow.AddSeconds(20))}
+            }
+            @{Status=200;Body='{"value":[]}'}
+        }
+        (Invoke-ApimInventoryRead @args7).Status | Should -Be COMPLETE
+        Should -Invoke Start-Sleep -ModuleName Arm-Client -Times 1 -Exactly -ParameterFilter { $Seconds -gt 0 -and $Seconds -le 20 }
+        Should -Invoke Invoke-ArmPage -ModuleName Arm-Client -Times 2 -Exactly -ParameterFilter { $Address.ToString().Contains('/service/source-demo/apis?') }
+    }
+
     It 'never retries earlier than a long Retry-After' {
         Mock -ModuleName Arm-Client Invoke-ArmPage { @{Status=503;Delay=[Net.Http.Headers.RetryConditionHeaderValue]::Parse('601')} }
         (Invoke-ApimInventoryRead @args7).Code | Should -Be UNSAFE_RETRY_DELAY
@@ -200,13 +242,18 @@ Describe 'HTTP message construction without a network' {
             Add-Type -TypeDefinition @'
 public sealed class SyntheticArmHandler : System.Net.Http.HttpMessageHandler {
     public string Method, Address, Scheme;
+    public string Body = "{}";
+    public int Calls;
+    public bool HasContent;
     protected override System.Threading.Tasks.Task<System.Net.Http.HttpResponseMessage> SendAsync(
         System.Net.Http.HttpRequestMessage request, System.Threading.CancellationToken cancellationToken) {
+        Calls++;
+        HasContent = request.Content != null;
         Method = request.Method.Method;
         Address = request.RequestUri.AbsoluteUri;
         Scheme = request.Headers.Authorization.Scheme;
         return System.Threading.Tasks.Task.FromResult(new System.Net.Http.HttpResponseMessage(System.Net.HttpStatusCode.OK) {
-            Content = new System.Net.Http.StringContent("{}")
+            Content = new System.Net.Http.StringContent(Body)
         });
     }
 }
@@ -219,15 +266,87 @@ public sealed class SyntheticArmHandler : System.Net.Http.HttpMessageHandler {
             $client = [Net.Http.HttpClient]::new($handler)
             $token = [Net.NetworkCredential]::new('', 'SyntheticToken').SecurePassword
             try {
-                $reply = Invoke-ArmPage -Client $client -Address 'https://example.invalid/collection' -Token $token
+                $reply = Invoke-ArmPage -Client $client -Address 'https://management.azure.com/collection' -Token $token
                 $reply.Status | Should -Be 200
                 $handler.Method | Should -BeExactly 'GET'
                 $handler.Scheme | Should -BeExactly 'Bearer'
-                $handler.Address | Should -BeExactly 'https://example.invalid/collection'
+                $handler.Address | Should -BeExactly 'https://management.azure.com/collection'
             } finally {
                 $client.Dispose()
                 $token.Dispose()
             }
+        }
+    }
+
+    It 'disables cookies and automatic redirects on the production handler' {
+        InModuleScope Arm-Client {
+            $handler = Get-ArmHandler
+            try {
+                $handler.UseCookies | Should -BeFalse
+                $handler.AllowAutoRedirect | Should -BeFalse
+            } finally { $handler.Dispose() }
+        }
+    }
+
+    It 'refuses a foreign authority at the last HTTP boundary' {
+        InModuleScope Arm-Client {
+            $handler = [SyntheticArmHandler]::new()
+            $client = [Net.Http.HttpClient]::new($handler)
+            $token = [Net.NetworkCredential]::new('', 'SyntheticToken').SecurePassword
+            try {
+                foreach ($uri in 'https://example.invalid/collection','http://management.azure.com/','https://management.azure.com:444/','https://user@management.azure.com/') {
+                    { Invoke-ArmPage -Client $client -Address $uri -Token $token } | Should -Throw -ExpectedMessage 'Invalid ARM origin.'
+                }
+                $handler.Calls | Should -Be 0
+            } finally {
+                $client.Dispose()
+                $token.Dispose()
+            }
+        }
+    }
+
+    It 'observes 158 bodyless GET messages across both roles and no dispatch for deferred operations' {
+        InModuleScope Arm-Client {
+            $source = '/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/demo/providers/Microsoft.ApiManagement/service/source-demo'
+            $target = $source.Replace('source-demo','target-demo')
+            $items = $null
+            $read = @{SourceResourceId=$source;TargetResourceId=$target;Data=[ref]$items}
+            $catalog = Get-ApimResourceCatalog
+            $count = 0
+            Mock Get-ApimReadToken { [Net.NetworkCredential]::new('', 'SyntheticToken').SecurePassword }
+            Mock Get-ArmHandler { $script:receiver }
+            foreach ($role in 'Source','Target') {
+                $service = $read["${role}ResourceId"]
+                foreach ($entry in $catalog.Resources) {
+                    foreach ($operation in 'Discovery','Detail') {
+                        $script:receiver = [SyntheticArmHandler]::new()
+                        $spec = $entry[$operation]
+                        $parameters = @{Role=$role;ResourceType=$entry.ResourceType;Operation=$operation;Identifiers=@{}}
+                        if ($entry.AssessmentOnly -or $null -eq $spec -or $entry.ContractStatus -ne 'Documented') {
+                            (Invoke-ApimInventoryRead @read @parameters).Status | Should -Be NOT_IMPLEMENTED
+                            $script:receiver.Calls | Should -Be 0
+                            $script:receiver.Dispose()
+                            continue
+                        }
+                        foreach ($slot in [regex]::Matches($spec.Path,'\{(\w+)\}')) {
+                            $parameters.Identifiers[$slot.Groups[1].Value] = 'demo'
+                        }
+                        $path = $spec.Path -replace '\{\w+\}','demo'
+                        $script:receiver.Body = if ($spec.Shape -eq 'Singleton') { '{"name":"demo"}' } else { '{"value":[]}' }
+                        $status = Invoke-ApimInventoryRead @read @parameters
+                        $status.Status | Should -Be COMPLETE -Because "$operation $($entry.ResourceType)"
+                        $script:receiver.Calls | Should -Be 1
+                        $script:receiver.Method | Should -BeExactly GET
+                        $script:receiver.HasContent | Should -BeFalse
+                        $script:receiver.Scheme | Should -BeExactly Bearer
+                        $script:receiver.Address | Should -BeExactly "https://management.azure.com$service${path}?api-version=$($catalog.ApiVersion)"
+                        $count++
+                    }
+                }
+            }
+            $count | Should -Be 158
+            Should -Invoke Get-ApimReadToken -Times 158 -Exactly
+            Should -Invoke Get-ArmHandler -Times 158 -Exactly
         }
     }
 }

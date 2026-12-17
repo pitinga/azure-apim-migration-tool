@@ -31,7 +31,7 @@ function Write-ApimDiagnosticLog {
         [object] $Overrides = @{}
     )
     begin {
-        $privateWriter = $aiWriter = $null
+        $privateWriter = $aiWriter = $privateHash = $aiHash = $null
         $settings = Get-ApimConfiguration -Overrides $Overrides
         $failure = $settings.Errors.OutputFailed
         try {
@@ -45,7 +45,10 @@ function Write-ApimDiagnosticLog {
                 Map = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
                 Used = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
             }
-            $privateWriter = Open-ApimPrivateWriter ([IO.Path]::Combine($Directory,$settings.Files.PrivateLog))
+            $privatePath = [IO.Path]::Combine($Directory,$settings.Files.PrivateLog)
+            $privateHash = [Security.Cryptography.IncrementalHash]::CreateHash('SHA256')
+            $aiHash = [Security.Cryptography.IncrementalHash]::CreateHash('SHA256')
+            $privateWriter = Open-ApimPrivateWriter $privatePath
             $aiWriter = Open-ApimPrivateWriter $pending
             $started = $finished = $false
         } catch { throw $failure }
@@ -60,7 +63,10 @@ function Write-ApimDiagnosticLog {
             $started = $true
             $finished = $row.event -eq $settings.Events.InventoryFinished
             $line = ConvertTo-Json -InputObject $row -Compress -Depth 2 -ErrorAction Stop
-            $privateWriter.WriteLine((Format-PrivateEvent $diagnostic))
+            $privateLine = Format-PrivateEvent $diagnostic
+            $privateHash.AppendData($privateWriter.Encoding.GetBytes($privateLine + $privateWriter.NewLine))
+            $aiHash.AppendData($aiWriter.Encoding.GetBytes($line + $aiWriter.NewLine))
+            $privateWriter.WriteLine($privateLine)
             $privateWriter.Flush()
             $aiWriter.WriteLine($line)
             $aiWriter.Flush()
@@ -71,11 +77,17 @@ function Write-ApimDiagnosticLog {
             if (-not $finished) { throw 'Incomplete event stream.' }
             $privateWriter.Dispose()
             $aiWriter.Dispose()
+            $privateDigest = [Convert]::ToHexStringLower($privateHash.GetHashAndReset())
+            $aiDigest = [Convert]::ToHexStringLower($aiHash.GetHashAndReset())
+            Assert-ApimPrivateDirectory $Directory
+            Assert-ApimFileDigest -Path $privatePath -Digest $privateDigest
+            Assert-ApimFileDigest -Path $pending -Digest $aiDigest
             [IO.File]::Move($pending,$path,$false)
+            Assert-ApimFileDigest -Path $path -Digest $aiDigest
         } catch { throw $failure }
     }
     clean {
-        foreach ($writer in $privateWriter,$aiWriter) {
+        foreach ($writer in $privateWriter,$aiWriter,$privateHash,$aiHash) {
             if ($null -ne $writer) {
                 try { $writer.Dispose() } catch { Write-Warning 'Log close failed.' }
             }

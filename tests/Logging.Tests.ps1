@@ -177,6 +177,20 @@ Describe 'Dual local diagnostics' {
         Test-Path -LiteralPath $ai | Should -BeTrue
     }
 
+    It 'detects substitution of the pending AI file before publishing' -Skip:$IsWindows {
+        {
+            & {
+                $start
+                [IO.File]::Move("$ai.pending","$ai.displaced",$false)
+                [IO.File]::WriteAllText("$ai.pending",'SyntheticCanary')
+                [IO.File]::SetUnixFileMode("$ai.pending",[IO.UnixFileMode]384)
+                $end
+            } | Write-ApimDiagnosticLog -Directory $dir
+        } | Should -Throw -ExpectedMessage 'OUTPUT_FAILED'
+        Test-Path -LiteralPath $ai | Should -BeFalse
+        [IO.File]::ReadAllText("$ai.pending") | Should -BeExactly 'SyntheticCanary'
+    }
+
     It 'does not publish when the private writer fails' {
         Mock -ModuleName Logging Open-ApimPrivateWriter { throw 'SyntheticCanary' }
         { $start,$end | Write-ApimDiagnosticLog -Directory $dir } | Should -Throw -ExpectedMessage 'OUTPUT_FAILED'

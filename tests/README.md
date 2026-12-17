@@ -40,3 +40,27 @@ M1-10 adds Relationships.Tests.ps1 and terminal pagination coverage. Synthetic d
 M1-11 adds Capabilities.Tests.ps1 and paired inventory assertions. After intermittent analyzer initialization exceptions, a full per-file default scan completed with DOTNET_PROCESSOR_COUNT=1 in the analyzer process. No rules were disabled.
 
 M1-12 adds Inventory-Output.Tests.ps1 with isolated synthetic files. Coverage includes schema rejection, interrupted publication, conflicting writers, mixed runs, checksum changes and owner-only Unix access. Integration suites check confidential inventory content separately from the stricter log boundary. See the [file contract](../docs/specifications/inventory-output-v1.md).
+
+## M1-13 offline review
+
+Run in a trusted checkout on Linux with the pinned dependencies above. Set $coveragePath to a new, private absolute XML path outside Git. The synthetic CLI process cases require an executable temporary directory with /bin/sh and /bin/sleep available. For the analyzer run set DOTNET_PROCESSOR_COUNT=1 before starting PowerShell. No production modules need that setting.
+
+```powershell
+Import-Module Pester -RequiredVersion 6.3.0
+$c = New-PesterConfiguration
+$c.Run.Path = './tests'
+$c.Run.PassThru = $true
+$c.CodeCoverage.Enabled = $true
+$c.CodeCoverage.Path = @('./src/modules/*.psm1')
+$c.CodeCoverage.OutputPath = $coveragePath
+$r = Invoke-Pester -Configuration $c
+$r.CodeCoverage | Select-Object CommandsExecutedCount,CommandsAnalyzedCount,CoveragePercent
+if ($r.Result -ne 'Passed') { throw 'Synthetic review failed.' }
+pwsh -NoProfile -NonInteractive -File ./tests/Test-ResourceCatalog.ps1
+if ($LASTEXITCODE -ne 0) { throw 'Catalog checks failed.' }
+Import-Module PSScriptAnalyzer -RequiredVersion 1.25.0
+$issues = @(foreach ($file in Get-ChildItem src,tests -Recurse -File) { Invoke-ScriptAnalyzer -Path $file.FullName -ErrorAction Stop })
+if ($issues.Count) { throw 'Analyzer findings require review.' }
+```
+
+The HTTP test substitutes an in-memory handler and the CLI fixture uses an isolated PATH. Do not use real credentials or operational fixtures. See the [review report](../docs/plans/inventory-security-review-v1.md) for tested versions and limits.

@@ -58,6 +58,18 @@ Describe 'Explicit subscription credentials' {
         }
     }
 
+    It 'rejects ignorable characters in <_>' -ForEach 'tokenType','subscription','tenant' {
+        $record[$_] += [char]0
+        Mock -ModuleName Azure-Authentication Invoke-AzTokenProcess { $script:record | ConvertTo-Json }
+        { Get-ApimReadToken $one $one } | Should -Throw -ExpectedMessage 'AUTHENTICATION_FAILED'
+    }
+
+    It 'rejects a second differently cased token field' {
+        $script:json = ($record | ConvertTo-Json -Compress).Insert(1,'"AccessToken":"other",')
+        Mock -ModuleName Azure-Authentication Invoke-AzTokenProcess { $script:json }
+        { Get-ApimReadToken $one $one } | Should -Throw -ExpectedMessage 'AUTHENTICATION_FAILED'
+    }
+
     It 'suppresses CLI error text' {
         Mock -ModuleName Azure-Authentication Invoke-AzTokenProcess { throw 'SyntheticCanary' }
         { Get-ApimReadToken $one $one } | Should -Throw -ExpectedMessage 'AUTHENTICATION_FAILED'
@@ -72,5 +84,42 @@ Describe 'CLI response shape' {
         foreach ($script:body in @("[$json]", ('{"subscription":"wrong",'+$json.Substring(1)), $json.Replace(('"' + $id + '"'),'true'))) {
             { Get-ApimReadToken $id $id } | Should -Throw -ExpectedMessage 'AUTHENTICATION_FAILED'
         }
+    }
+}
+
+Describe 'Synthetic Azure CLI process on Linux' -Skip:(-not $IsLinux) {
+    BeforeEach {
+        $script:originalPath = $env:PATH
+        $script:stub = Join-Path $TestDrive 'az'
+        $script:id = [guid]::NewGuid()
+        $env:PATH = $TestDrive
+    }
+    AfterEach { $env:PATH = $script:originalPath }
+
+    It 'executes only the expected account token arguments and captures stderr' {
+        $body = @'
+#!/bin/sh
+[ "$#" = 9 ] || exit 11
+[ "$*" = "account get-access-token --subscription SUB_ID --resource https://management.azure.com/ --output json --only-show-errors" ] || exit 12
+[ "$AZURE_CORE_COLLECT_TELEMETRY" = false ] || exit 13
+echo SyntheticCanary >&2
+echo '{"tenant":"SUB_ID","subscription":"SUB_ID","accessToken":"SyntheticToken","tokenType":"Bearer","expires_on":4102444800}'
+'@
+        [IO.File]::WriteAllText($stub,$body.Replace('SUB_ID',$id.ToString()))
+        [IO.File]::SetUnixFileMode($stub,[IO.UnixFileMode]448)
+        $credential = Get-ApimReadToken $id $id
+        $credential | Should -BeOfType [securestring]
+        $credential.Dispose()
+    }
+
+    It 'stops on CLI <_> without forwarding output' -ForEach 'failure','timeout','malformed' {
+        $command = switch ($_) {
+            failure { 'echo SyntheticCanary >&2; exit 2' }
+            timeout { 'exec /bin/sleep 3' }
+            malformed { 'echo SyntheticCanary' }
+        }
+        [IO.File]::WriteAllText($stub,"#!/bin/sh`n$command`n")
+        [IO.File]::SetUnixFileMode($stub,[IO.UnixFileMode]448)
+        { Get-ApimReadToken $id $id -Overrides @{RequestTimeoutSeconds=1} } | Should -Throw -ExpectedMessage 'AUTHENTICATION_FAILED'
     }
 }
