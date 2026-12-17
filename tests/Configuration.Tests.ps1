@@ -100,4 +100,28 @@ Describe 'M1 inventory configuration' {
         $sourceText = Get-Content -LiteralPath $modulePath -Raw
         $sourceText | Should -Not -Match ([regex]::Escape($catalog.ApiVersion))
     }
+
+    It 'defines distinct read-only M3 execution settings, events and P0 error codes' {
+        $config = Get-ApimConfiguration
+        $config.Files.ExecutionApproval | Should -BeExactly 'execution-approval.json'
+        $config.Schemas.ExecutionApproval | Should -Be 1
+        $config.Execution.ApprovalDecision | Should -BeExactly 'APPROVE_EXECUTION_ADDITIVE_ONLY'
+        $config.Execution.ApprovalDecision | Should -Not -BeExactly $config.Planning.ApprovalDecision
+        $config.Execution.ApprovalScope | Should -BeExactly 'EXECUTION_ADDITIVE_ONLY'
+        $config.Execution.ApprovalLimitBytes | Should -Be 8KB
+        $config.Execution.MaxLroPolls | Should -Be 30
+        $config.Execution.LroPollDelaySeconds | Should -Be 2
+        $config.Execution.States.Created | Should -BeExactly 'CREATED'
+        $config.Execution.States.Uncertain | Should -BeExactly 'UNCERTAIN'
+        $config.Events.ExecutionStarted | Should -BeExactly 'EXECUTION_STARTED'
+        $config.Events.ExecutionStopped | Should -BeExactly 'EXECUTION_STOPPED'
+        $config.Events.ValidationFinished | Should -BeExactly 'VALIDATION_FINISHED'
+        $config.Errors.P0GuardBlocked | Should -BeExactly 'P0_GUARD_BLOCKED'
+        $config.Errors.PreconditionFailed | Should -BeExactly 'PRECONDITION_FAILED'
+        $config.Errors.PreflightDrift | Should -BeExactly 'PREFLIGHT_DRIFT'
+        $config.Errors.AuditLogFailed | Should -BeExactly 'AUDIT_LOG_FAILED'
+        $config.Errors.UncertainWriteOutcome | Should -BeExactly 'UNCERTAIN_WRITE_OUTCOME'
+        { $config.Execution['ApprovalDecision'] = 'Mutated' } | Should -Throw
+        { $config.Execution.States['Created'] = 'Mutated' } | Should -Throw
+    }
 }

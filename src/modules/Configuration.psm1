@@ -72,6 +72,7 @@ function Get-ApimConfiguration {
             Inventory = 1
             Plan = 1
             Approval = 1
+            ExecutionApproval = 1
             Event = 1
             AiLog = 1
         }
@@ -80,6 +81,7 @@ function Get-ApimConfiguration {
             Selection = 'selection.json'
             Plan = 'plan.json'
             Approval = 'approval.json'
+            ExecutionApproval = 'execution-approval.json'
             Source = 'source.json'
             Target = 'target.json'
             PrivateLog = 'migration-private.log'
@@ -117,6 +119,23 @@ function Get-ApimConfiguration {
             AccessEvidenceTypes = [Array]::AsReadOnly([string[]]@('Subscription','User','Group','GroupMember','Product','ProductApi','ProductApiLink','ProductGroup','ProductGroupLink','Api','CredentialAccessPolicy'))
             AccessEdgeKinds = [Array]::AsReadOnly([string[]]@('ProductApi','ProductGroup','GroupMember','properties.ownerId','properties.scope','AllApis'))
         }
+        Execution = ConvertTo-ReadOnlyMap @{
+            ApprovalDecision = 'APPROVE_EXECUTION_ADDITIVE_ONLY'
+            ApprovalScope = 'EXECUTION_ADDITIVE_ONLY'
+            ApprovalLimitBytes = 8KB
+            MaxLroPolls = 30
+            LroPollDelaySeconds = 2
+            Blocked = 'BLOCKED'
+            Failed = 'EXECUTION_FAILED'
+            States = ConvertTo-ReadOnlyMap @{
+                Created = 'CREATED'
+                Reused = 'REUSED'
+                Blocked = 'BLOCKED'
+                Failed = 'FAILED'
+                Uncertain = 'UNCERTAIN'
+                Skipped = 'SKIPPED'
+            }
+        }
         CollectionStates = ConvertTo-ReadOnlyMap @{
             Complete = 'COMPLETE'
             Partial = 'PARTIAL'
@@ -150,6 +169,13 @@ function Get-ApimConfiguration {
             CollectionFinished = 'COLLECTION_FINISHED'
             RetryScheduled = 'RETRY_SCHEDULED'
             InventoryFinished = 'INVENTORY_FINISHED'
+            ExecutionStarted = 'EXECUTION_STARTED'
+            PreflightFinished = 'PREFLIGHT_FINISHED'
+            ResourceCreated = 'RESOURCE_CREATED'
+            ExecutionStopped = 'EXECUTION_STOPPED'
+            ExecutionFinished = 'EXECUTION_FINISHED'
+            ValidationStarted = 'VALIDATION_STARTED'
+            ValidationFinished = 'VALIDATION_FINISHED'
         }
         Errors = ConvertTo-ReadOnlyMap @{
             InvalidInput = 'INVALID_INPUT'
@@ -175,6 +201,14 @@ function Get-ApimConfiguration {
             PageLimitExceeded = 'PAGE_LIMIT_EXCEEDED'
             RetryExhausted = 'RETRY_EXHAUSTED'
             OutputFailed = 'OUTPUT_FAILED'
+            P0GuardBlocked = 'P0_GUARD_BLOCKED'
+            PreconditionFailed = 'PRECONDITION_FAILED'
+            TargetConflict = 'TARGET_CONFLICT'
+            PreflightDrift = 'PREFLIGHT_DRIFT'
+            LroFailed = 'LRO_FAILED'
+            LroTimeout = 'LRO_TIMEOUT'
+            AuditLogFailed = 'AUDIT_LOG_FAILED'
+            UncertainWriteOutcome = 'UNCERTAIN_WRITE_OUTCOME'
         }
     }
 }
