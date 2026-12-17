@@ -3,6 +3,8 @@
 .env.*
 !.env.example
 *.log
+migration-ai.jsonl
+migration-ai.jsonl.pending
 .DS_Store
 Thumbs.db
 *.tmp

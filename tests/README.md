@@ -30,3 +30,5 @@ Configuration tests cover defaults, override boundaries and types, snapshot isol
 PowerShell 7.6.9 and PSScriptAnalyzer 1.25.0 intermittently threw an internal exception resolving Export-ModuleMember metadata on cold startup. The analyzer command initializes the affected rule on a synthetic declaration before scanning both trees with the full default rules. Treat any analyzer exception as a failed check.
 
 M1-7 uses Pester mocks for CLI and ARM, plus an in-memory HTTP handler. No Azure login or network is required. The tests exercise eligible catalog routes, credentials, pagination, failure classification and bounded retries. The full P0 release gate remains pending.
+
+M1-8 uses synthetic events and isolated test directories. Run the logging suite with Pester 6.3.0 using a private temporary volume outside Git. The Linux run covers Unix permission checks. Windows ACL behavior is unverified.

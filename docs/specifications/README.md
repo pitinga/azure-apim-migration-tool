@@ -9,3 +9,5 @@ Armazene requisitos funcionais e não funcionais, contratos de API, formatos e c
 - [Configuration v1](configuration-v1.md) — read-only shared inventory settings and supported limits.
 
 - [Inventory transport v1](inventory-transport-v1.md) — M1-7 GET-only reads and credential boundaries.
+
+- [Local diagnostic events v1](diagnostics-v1.md) — M1-8 producer contract, pseudonymization and local output safety.
