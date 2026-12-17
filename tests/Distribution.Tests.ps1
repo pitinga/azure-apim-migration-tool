@@ -20,7 +20,7 @@ BeforeAll {
     }
 
     function Invoke-IsolatedPackage {
-        param([string] $Path,[string] $Operation='VerifyPackage',[string] $Destination)
+        param([string] $Path,[string] $Operation='VerifyPackage',[string] $Destination,[string] $InvDir,[string] $OutDir,[switch] $IncludeRuntimeCheck)
         $start = [Diagnostics.ProcessStartInfo]::new($executable)
         $start.UseShellExecute = $false
         $start.RedirectStandardOutput = $true
@@ -33,6 +33,9 @@ BeforeAll {
                 $start.ArgumentList.Add($part)
             }
         }
+        if ($InvDir) { foreach ($part in '-InventoryDirectory',$InvDir) { $start.ArgumentList.Add($part) } }
+        if ($OutDir) { foreach ($part in '-OutputDirectory',$OutDir) { $start.ArgumentList.Add($part) } }
+        if ($IncludeRuntimeCheck) { $start.ArgumentList.Add('-IncludeRuntimeCheck') }
         $child = [Diagnostics.Process]::Start($start)
         try {
             $stdout = $child.StandardOutput.ReadToEndAsync()
@@ -151,6 +154,29 @@ Describe 'Single-file distribution' {
         $result.Code | Should -Not -Be 0
         $result.Failure | Should -Match 'INVENTORY_FAILED'
         @(Get-ChildItem -LiteralPath $outDir -Force).Count | Should -Be 0
+    }
+
+    It 'fails closed in standalone Execute and Validate modes when inputs or az CLI are missing' {
+        $missExec = Invoke-IsolatedPackage -Path $package -Operation Execute
+        $missExec.Code | Should -Not -Be 0
+        $missExec.Failure | Should -Match 'EXECUTION_FAILED'
+
+        $missVal = Invoke-IsolatedPackage -Path $package -Operation Validate -IncludeRuntimeCheck
+        $missVal.Code | Should -Not -Be 0
+        $missVal.Failure | Should -Match 'VALIDATION_FAILED'
+
+        $invDir = Get-TestFolder
+        $execOut = Get-TestFolder
+        $cliExec = Invoke-IsolatedPackage -Path $package -Operation Execute -InvDir $invDir -OutDir $execOut
+        $cliExec.Code | Should -Not -Be 0
+        $cliExec.Failure | Should -Match 'EXECUTION_FAILED'
+        @(Get-ChildItem -LiteralPath $execOut -Force).Count | Should -Be 0
+
+        $valOut = Get-TestFolder
+        $cliVal = Invoke-IsolatedPackage -Path $package -Operation Validate -InvDir $invDir -OutDir $valOut -IncludeRuntimeCheck
+        $cliVal.Code | Should -Not -Be 0
+        $cliVal.Failure | Should -Match 'VALIDATION_FAILED'
+        @(Get-ChildItem -LiteralPath $valOut -Force).Count | Should -Be 0
     }
 
     It 'matches source inventory with a synthetic CLI denial and no HTTP' -Skip:(-not $IsLinux) {

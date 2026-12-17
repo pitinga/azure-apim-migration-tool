@@ -347,3 +347,18 @@ License; remaining runtime/dependency compatibility and extended REST contracts;
   - `tests/Validate-Migration.Tests.ps1` + `tests/Security-Boundary.Tests.ps1` + `tests/Distribution.Tests.ps1`: **100% command coverage (274/274)** in `Validate-Migration-APIm.psm1`, 0 PSScriptAnalyzer findings.
 - No live Azure access or writes, permission changes, operational data transfer, signing, merge or release. P0 ZERO AZURE DELETIONS remains mandatory.
 - **Next step**: **M3-7** — wire `-Mode Execute` and `-Mode Validate` into `src/Azure-APIm-Migration-Tool.ps1`, verify full offline suite, coverage, PSSA, standalone `VerifyPackage`, and update PR #2.
+
+## 2026-12-17 — M3-7 offline gates complete (`feature/m3-execution-poc`, Draft PR #2)
+
+- Base `b340e65` on `feature/m3-execution-poc`. Implemented **M3-7** offline:
+  - Wired `-Mode Execute` and `-Mode Validate` (with opt-in `[switch] $IncludeRuntimeCheck`) into `src/Azure-APIm-Migration-Tool.ps1`, enforcing required inputs (`InventoryDirectory`, `OutputDirectory`), `az` CLI presence check, compact JSON status output, and non-zero exit code on non-complete/non-match outcomes.
+  - Added standalone isolated package fail-closed negative tests for `Execute` and `Validate` modes in `tests/Distribution.Tests.ps1`, and added explicit `Logging.psm1` import in `tests/Execute-Migration.Tests.ps1` `BeforeAll` for test-order independence.
+  - Updated [docs/plans/feature-execution-v1.md](docs/plans/feature-execution-v1.md) and [ROADMAP.md](ROADMAP.md).
+- Full offline verification on native Windows (PowerShell 7.7.1, Pester 6.3.0, PSScriptAnalyzer 1.25.0):
+  - All 19 test files (`tests/*.Tests.ps1`): **358/358 executed passed**, 0 failed, 13 skipped (Linux-only `/bin/sh` stub and Unix file-mode cases).
+  - Code coverage across all 19 modules (`src/modules/*.psm1`): **3,901/3,920 commands executed (99.52%)**; all 17 cross-platform modules (including all M3 modules `Arm-Client`, `Configuration`, `Resource-Catalog`, `Plan-Approval`, `Anonymization`, `Logging`, `Execute-Migration-APIm`, `Validate-Migration-APIm`) achieved **100% (0 missed)**, with remaining 19 missed lines solely in Linux-skipped branches of `Azure-Authentication.psm1` (14) and `Private-Storage.psm1` (5).
+  - `tests/Test-ResourceCatalog.ps1`: **9/9** native catalog checks passed.
+  - `PSScriptAnalyzer 1.25.0`: **42 files scanned, 0 findings**.
+  - Standalone build (`scripts/Build-Distribution.ps1`) + `-Mode VerifyPackage`: **PACKAGE_VERIFIED** (exit 0).
+- No live Azure access or writes, permission changes, operational data transfer, signing, merge or release. P0 ZERO AZURE DELETIONS remains mandatory.
+- **Pending gates before M3-8 live POC**: (1) cross-model final code review (Claude Sonnet/Opus) requested by user, (2) GitHub Copilot PR #2 review once quota resets (prior request `6399972522` hit quota exhaustion), (3) Linux 100% no-skip coverage run, and (4) explicit operator authorization for dedicated non-production live M3-8 POC.

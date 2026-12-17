@@ -56,7 +56,7 @@ Each high-risk failure mode below MUST have dedicated synthetic tests in its own
 | M3-4 | Add explicit execution-approval contract (distinct from `APPROVE_REVIEW_ONLY`) in `Plan-Approval.psm1`/`Configuration.psm1` and live read-only preflight drift revalidation before any target write | Complete offline |
 | M3-5 | Implement `Execute-Migration-APIm.psm1` for the M3 POC slice with strict dependency ordering, ARM ID remapping, in-memory secret transfer, audit-log fail-stop and safe partial-failure handling | Complete offline |
 | M3-6 | Implement `Validate-Migration-APIm.psm1` for static post-migration comparison, secret-safe key equality verification (boolean only) and opt-in runtime check contract | Complete offline |
-| M3-7 | Integrate M3 modules into `src/Azure-APIm-Migration-Tool.ps1` and `scripts/Build-Distribution.ps1`, pass offline E2E parity/coverage/lint/AST gates and complete GitHub Copilot code review triage | Planned |
+| M3-7 | Integrate M3 modules into `src/Azure-APIm-Migration-Tool.ps1` and `scripts/Build-Distribution.ps1`, pass offline E2E parity/coverage/lint/AST gates and complete GitHub Copilot code review triage | Offline gates complete; cross-model & Copilot review pending |
 | M3-8 | Operator-authorized live generic POC (Developer Classic to Standard v2) verifying linked slice, both subscription keys, negative auth, idempotent rerun and zero deletions (private evidence only) | Planned |
 
 ### Stage Details, Interfaces & Verification

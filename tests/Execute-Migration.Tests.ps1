@@ -2,6 +2,7 @@
 #Requires -Modules @{ ModuleName = 'Pester'; RequiredVersion = '6.3.0' }
 
 BeforeAll {
+    Import-Module "$PSScriptRoot/../src/modules/Logging.psm1" -Force
     Import-Module "$PSScriptRoot/../src/modules/Execute-Migration-APIm.psm1" -Force
     Import-Module "$PSScriptRoot/../src/modules/Configuration.psm1" -Force
     $script:settings = Get-ApimConfiguration
