@@ -1,0 +1,97 @@
+#Requires -Version 7.6
+Set-StrictMode -Version Latest
+Import-Module "$PSScriptRoot/Configuration.psm1" -Scope Local -ErrorAction Stop
+
+function Invoke-AzTokenProcess {
+    param([guid] $Subscription, [int] $TimeoutSeconds, [uri] $Audience)
+
+    $cli = Get-Command az -CommandType Application -ErrorAction Stop | Select-Object -First 1
+    $arguments = @('account','get-access-token','--subscription',$Subscription.ToString('D'),
+        '--resource',$Audience.AbsoluteUri,'--output','json','--only-show-errors')
+    $start = [System.Diagnostics.ProcessStartInfo]::new($cli.Source)
+    $start.UseShellExecute = $false
+    $start.RedirectStandardOutput = $true
+    $start.RedirectStandardError = $true
+    $start.CreateNoWindow = $true
+    $start.Environment['AZURE_CORE_COLLECT_TELEMETRY'] = 'false'
+    if ($IsWindows -and [IO.Path]::GetExtension($cli.Source) -in '.cmd','.bat') {
+        # Use a trusted absolute launcher path, a fixed audience and typed GUID only.
+        if ($cli.Source -match '[%!"&|<>^\r\n]') { throw 'Unsafe launcher.' }
+        $start.FileName = [IO.Path]::Combine([Environment]::SystemDirectory,'cmd.exe')
+        $start.Arguments = '/d /v:off /s /c ""' + $cli.Source + '" ' + ($arguments -join ' ') + '"'
+    } else {
+        foreach ($argument in $arguments) { $start.ArgumentList.Add($argument) }
+    }
+
+    $process = [System.Diagnostics.Process]::new()
+    $process.StartInfo = $start
+    try {
+        if (-not $process.Start()) { throw 'CLI unavailable.' }
+        $stdout = $process.StandardOutput.ReadToEndAsync()
+        $stderr = $process.StandardError.ReadToEndAsync()
+        $tasks = [Threading.Tasks.Task[]]@($stdout, $stderr, $process.WaitForExitAsync())
+        if (-not [Threading.Tasks.Task]::WaitAll($tasks, $TimeoutSeconds * 1000)) {
+            if (-not $process.HasExited) { $process.Kill($true) }
+            throw 'CLI timeout.'
+        }
+        if ($process.ExitCode -ne 0) { throw 'CLI failed.' }
+        return $stdout.Result
+    } finally {
+        $process.Dispose()
+    }
+}
+
+function Get-SubscriptionCredential {
+    param([guid] $Subscription, $Settings)
+
+    $json = Invoke-AzTokenProcess -Subscription $Subscription -TimeoutSeconds $Settings.Limits.RequestTimeoutSeconds -Audience $Settings.ArmEndpoint
+    $options = [Text.Json.JsonDocumentOptions]::new()
+    $options.AllowDuplicateProperties = $false
+    $document = [Text.Json.JsonDocument]::Parse($json, $options)
+    try {
+        if ($document.RootElement.ValueKind -ne 'Object') { throw 'Invalid CLI envelope.' }
+    } finally {
+        $document.Dispose()
+    }
+    $record = ConvertFrom-Json -InputObject $json -AsHashtable -DateKind String -ErrorAction Stop
+    if ($record -isnot [System.Collections.IDictionary] -or
+        $record.subscription -isnot [string] -or $record.tenant -isnot [string] -or
+        $record.tokenType -isnot [string] -or $record.subscription -ne $Subscription.ToString('D') -or
+        $record.tokenType -ne 'Bearer' -or $record.accessToken -isnot [string] -or
+        $record.accessToken -cnotmatch '\A[A-Za-z0-9._~+/-]+=*\z' -or
+        $record.expires_on -isnot [long] -or $record.expires_on -le [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()) {
+        throw 'Invalid token response.'
+    }
+    $tenant = [guid]::ParseExact($record.tenant,'D')
+    if ($tenant -eq [guid]::Empty) { throw 'Unknown tenant.' }
+    return @{ Tenant = $tenant; Token = $record.accessToken }
+}
+
+function Get-ApimReadToken {
+    <#
+    .SYNOPSIS
+        Resolves a short-lived credential for the selected subscription in memory.
+    .DESCRIPTION
+        Internal dependency of Arm-Client. Never log or serialize this result.
+    #>
+    [CmdletBinding()]
+    [OutputType([securestring])]
+    param(
+        [Parameter(Mandatory)][guid] $Subscription,
+        [Parameter(Mandatory)][guid] $PeerSubscription,
+        [object] $Overrides = @{}
+    )
+    $settings = Get-ApimConfiguration -Overrides $Overrides
+    try {
+        if ($Subscription -eq [guid]::Empty -or $PeerSubscription -eq [guid]::Empty) { throw 'Missing subscription.' }
+        $selected = Get-SubscriptionCredential $Subscription $settings
+        if ($PeerSubscription -ne $Subscription) {
+            $peer = Get-SubscriptionCredential $PeerSubscription $settings
+            if ($peer.Tenant -ne $selected.Tenant) { throw 'Tenant mismatch.' }
+        }
+        return [Net.NetworkCredential]::new('', $selected.Token).SecurePassword
+    } catch {
+        throw $settings.Errors.AuthenticationFailed
+    }
+}
+Export-ModuleMember -Function Get-ApimReadToken

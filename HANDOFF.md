@@ -3,7 +3,7 @@
 # Handoff — Azure APIM Migration Tool
 
 ## Status
-M1 implementation started. Repository initialized from a governance template. The read-only catalog, shared configuration and synthetic tests are present. No inventory executor, migration engine, cloud integration test or release exists yet. This document contains product-level planning only; never add real deployment information or operational evidence. License, remaining dependency versions and extended API contracts remain pending. The catalog pins the stable 2024-05-01 baseline.
+M1 implementation started. Repository initialized from a governance template. The read-only catalog, shared configuration, GET-only transport and synthetic tests are present. No inventory executor, migration engine, cloud integration test or release exists yet. This document contains product-level planning only; never add real deployment information or operational evidence. License, remaining dependency versions and extended API contracts remain pending. The catalog pins the stable 2024-05-01 baseline.
 
 ## P0 — ZERO DELETIONS / NO EXCEPTIONS
 **RULE 1 — P0 / ZERO AZURE DELETIONS / NON-NEGOTIABLE.** NEVER DELETE, REMOVE, PURGE, REPLACE OR CAUSE THE LOSS OF ANY AZURE RESOURCE, APIM CONFIGURATION, DATA OR RELATIONSHIP IN EITHER INSTANCE, INCLUDING SERVICE-GENERATED RESOURCES AND ASSOCIATIONS. No exception, no override, no force flag, no cleanup, no destructive rollback, no cascade or indirect deletion, regardless of permissions, plan approval, retry, failure, or engine. Source is read-only; destination is strictly additive with approved, verified non-destructive creates or reuse of equivalent existing resources. When safety cannot be established and enforced before execution, BLOCK the affected operation. A migration may fail or remain incomplete; deletion is never an acceptable outcome.
@@ -93,7 +93,7 @@ M5 validation and release readiness: public synthetic tests, independent securit
 M6 proposed broader compatibility: same-tier, reverse direction, Consumption and further v2 combinations.
 
 ## Pending decisions and next step
-License; remaining runtime/dependency compatibility and extended REST contracts; exact inventory schema and selection UX; workspace/cross-tenant coverage; nonportable credentials and historical revisions; safe staging/conflict resolution; integration test approach. M1-5 catalog implementation was authorized. Next is M1-7 input validation, explicit subscription authentication and GET-only ARM transport. Retain GET-only inventory. Do not invoke the CLI publisher against Azure; no engine adoption or live POC approved. See the numbered [M1 implementation plan](docs/plans/feature-inventory-v1.md) and [resource catalog contract](docs/specifications/resource-catalog-v1.md). Separate authorization is required for live Azure access. Update HANDOFF after each iteration with public-safe project status only.
+License; remaining runtime/dependency compatibility and extended REST contracts; exact inventory schema and selection UX; workspace/cross-tenant coverage; nonportable credentials and historical revisions; safe staging/conflict resolution; integration test approach. M1-5 catalog implementation was authorized. Next is M1-8 typed events and dual local diagnostics. Retain GET-only inventory. Do not invoke the CLI publisher against Azure; no engine adoption or live POC approved. See the numbered [M1 implementation plan](docs/plans/feature-inventory-v1.md) and [resource catalog contract](docs/specifications/resource-catalog-v1.md). Separate authorization is required for live Azure access. Update HANDOFF after each iteration with public-safe project status only.
 
 ## Public references
 - https://learn.microsoft.com/en-us/azure/api-management/api-management-features
@@ -164,3 +164,10 @@ License; remaining runtime/dependency compatibility and extended REST contracts;
 - PowerShell 7.6.9 offline verification passed 10 configuration and 20 catalog Pester 6.3.0 tests, 9 native catalog checks and zero PSScriptAnalyzer 1.25.0 findings across src and tests. Pester command coverage for Configuration alone was 80/80. No live access or operational data.
 - Next M1-7. No transport, logging implementation, runtime P0 proof, packaging, cross-platform verification, Azure operations, permission changes, merge or release. APIOps CLI remains excluded. Neither input settings nor operator approval may authorize deletion.
 - The analyzer intermittently failed on cold start during command metadata resolution. Three complete scans passed after a synthetic rule initialization step documented in tests/README.md. No project rule was suppressed.
+
+## 2026-12-16 — M1-7 offline implementation
+
+- Baseline commit: 7a0db481573a6976e85ce61f4c5039f6df13e881 (feature/m1-inventory-design, draft PR #1).
+- Implemented [GET-only inventory transport](docs/specifications/inventory-transport-v1.md), explicit subscription credentials, tenant checks, service identity validation, pagination, bounded retries and shared error codes.
+- PowerShell 7.6.9 on Linux. Pester 6.3.0 passed 55/55 synthetic tests including 25 new cases. Native catalog checks passed 9/9. After a cold-start analyzer exception, PSScriptAnalyzer 1.25.0 completed per-file scans of source and tests with zero findings. A separate synthetic CLI process verified arguments and captured streams offline.
+- No live Azure access, Windows validation, permission changes, migration, merge or release. P0 remains mandatory. No deletion or write path. Next M1-8 typed events and dual local diagnostics.

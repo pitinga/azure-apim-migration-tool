@@ -7,3 +7,5 @@ Armazene requisitos funcionais e não funcionais, contratos de API, formatos e c
 - [Resource catalog v1](resource-catalog-v1.md) — M1-5 contract, module interface, REST scope, feature evidence and verification limits.
 
 - [Configuration v1](configuration-v1.md) — read-only shared inventory settings and supported limits.
+
+- [Inventory transport v1](inventory-transport-v1.md) — M1-7 GET-only reads and credential boundaries.

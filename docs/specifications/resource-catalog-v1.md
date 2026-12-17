@@ -10,7 +10,7 @@ The PowerShell 7.6 LTS line is the runtime target. The [Microsoft ARM versions i
 
 ## Consumer contract
 
-`Get-ApimResourceCatalog` returns one independent ordered hashtable each time. It performs no import-time or invocation-time network, Azure, filesystem or credential actions. No shared mutable catalog state is retained. The catalog is data only and is the canonical source for the operation paths, REST version, method and feature evidence. Consumers receive the catalog explicitly from the launcher.
+`Get-ApimResourceCatalog` returns one independent ordered hashtable each time. It performs no import-time or invocation-time network, Azure, filesystem or credential actions. No shared mutable catalog state is retained. The catalog is data only and is the canonical source for the operation paths, REST version, method and feature evidence. The transport resolves an independent catalog directly to prevent caller-supplied route changes.
 
 | Field | Meaning |
 |---|---|

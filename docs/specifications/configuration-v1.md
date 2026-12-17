@@ -25,5 +25,5 @@ Only these four keys are accepted in an optional dictionary. Keys are ordinal ca
 
 - Mode is Inventory. ArmEndpoint is fixed to the public Azure ARM origin. No engine switch, method override, force, deletion or redirect option. No configuration can relax [P0](../../SECURITY.md). The future transport must independently enforce the GET-only gate.
 - Files contains basenames for Source, Target, PrivateLog and AiLog. The output directory must be separately validated. This module creates no outputs. Never store credentials, identifiers or paths in overrides.
-- Schemas provides initial Inventory, Event and AiLog version IDs. CollectionStates carries the eight plan states. Events and Errors provide initial shared codes. These are vocabulary for subsequent modules. Schema validation, rendering, retries, authentication and transport are pending.
+- Schemas provides initial Inventory, Event and AiLog version IDs. CollectionStates carries the eight plan states. Events and Errors provide initial shared codes. These are vocabulary for subsequent modules. M1-7 implements retries, authentication and read transport. Schema validation and rendering remain pending.
 - M1-7 receives run-specific resource IDs separately and validates normalized identity and subscription scope. A configuration snapshot alone cannot prove resource safety or inventory completeness.

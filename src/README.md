@@ -7,3 +7,5 @@ Código-fonte do produto, organizado conforme convenções da stack aprovada. N�
 M1-5: [Resource-Catalog.psm1](modules/Resource-Catalog.psm1) contains the first pure data module. It exposes Get-ApimResourceCatalog and performs no network or filesystem activity. See the [catalog contract](../docs/specifications/resource-catalog-v1.md) for current coverage and limits.
 
 M1-6 added [Configuration.psm1](modules/Configuration.psm1). See the [configuration contract](../docs/specifications/configuration-v1.md) for Get-ApimConfiguration, limits and consumer boundaries.
+
+M1-7 added [Arm-Client.psm1](modules/Arm-Client.psm1) and [Azure-Authentication.psm1](modules/Azure-Authentication.psm1). See the [transport contract](../docs/specifications/inventory-transport-v1.md) before using either internal module.

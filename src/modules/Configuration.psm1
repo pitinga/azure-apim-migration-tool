@@ -97,6 +97,12 @@ function Get-ApimConfiguration {
         }
         Errors = ConvertTo-ReadOnlyMap @{
             InvalidInput = 'INVALID_INPUT'
+            HttpFailed = 'HTTP_FAILED'
+            TransportFailed = 'TRANSPORT_FAILED'
+            UnexpectedRedirect = 'UNEXPECTED_REDIRECT'
+            UnsafeRetryDelay = 'UNSAFE_RETRY_DELAY'
+            MissingResource = 'MISSING_RESOURCE'
+            UnverifiedOperation = 'UNVERIFIED_OPERATION'
             AuthenticationFailed = 'AUTHENTICATION_FAILED'
             AccessDenied = 'ACCESS_DENIED'
             InvalidResponse = 'INVALID_RESPONSE'
