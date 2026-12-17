@@ -105,12 +105,12 @@ Describe 'Single-file distribution' {
         (Get-FileHash -LiteralPath $second.Path).Hash | Should -BeExactly $script:firstBuild.Hash
     }
 
-    It 'contains only the fifteen source modules with matching bytes' {
+    It 'contains only the sixteen source modules with matching bytes' {
         $stream = [IO.MemoryStream]::new($original,$false)
         try {
             $zip = [IO.Compression.ZipArchive]::new($stream,'Read')
             try {
-                $zip.Entries.Count | Should -Be 15
+                $zip.Entries.Count | Should -Be 16
                 foreach ($entry in $zip.Entries) {
                     $entry.FullName | Should -Match '^[a-z-]+\.psm1$'
                     $reader = $entry.Open()

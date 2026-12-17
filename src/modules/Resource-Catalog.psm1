@@ -75,6 +75,28 @@ function Get-ApimResourceCatalog {
             "Gateway": {"Developer":5,"Premium":100}
         }
     },
+    "PlanningEvidence": {
+        "DeveloperAccountTypes": ["User","Group"],
+        "DeveloperAccounts": {
+            "SupportedSkus": ["Developer","Basic","BasicV2","Standard","StandardV2","Premium","PremiumV2"],
+            "UnsupportedSkus": ["Consumption"]
+        },
+        "ApiKinds": {
+            "websocket": {
+                "SupportedSkus": ["Developer","Basic","BasicV2","Standard","StandardV2","Premium","PremiumV2"],
+                "UnsupportedSkus": ["Consumption"]
+            },
+            "grpc": {
+                "SupportedSkus": [],
+                "UnsupportedSkus": ["Consumption","BasicV2","StandardV2","PremiumV2"]
+            }
+        },
+        "CollisionFields": {
+            "Api": ["properties.path"],
+            "NamedValue": ["properties.displayName"],
+            "Operation": ["properties.method","properties.urlTemplate"]
+        }
+    },
     "Features": {
         "Source": "https://learn.microsoft.com/en-us/azure/api-management/api-management-features",
         "GatewaySource": "https://learn.microsoft.com/en-us/azure/api-management/api-management-gateways-overview",

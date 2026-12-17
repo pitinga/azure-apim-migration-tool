@@ -36,7 +36,7 @@ Exit 0 indicates successful package verification or complete inventory. Exit 2 i
 
 ## M2 offline selection preview
 
-The [selection guide](docs/plans/feature-selection-v1.md) describes the private selection.json input and the AnalyzeSelection mode. It reviews explicit roots, outgoing dependencies, observed descendants, policy scopes, links and access context across a verified inventory pair without Azure access. Effective policies and access equivalence remain unverified. Results remain BLOCKED with exit 2. No executable plan or approval is generated.
+The [selection guide](docs/plans/feature-selection-v1.md) describes the private selection.json input and the AnalyzeSelection mode. It reviews explicit roots, outgoing dependencies, observed descendants, policy scopes, links and access context across a verified inventory pair without Azure access. It also assesses documented SKU features, additive selected-resource estimates against published limits, projection differences, potential alternate-ID collisions and blocked dependents. Effective capacity, policy and access equivalence, and safe writes remain unverified. Results remain BLOCKED with exit 2. No executable plan or approval is generated.
 
 ## Navigation
 - [AGENTS.md](AGENTS.md): mandatory governance.

@@ -1,6 +1,6 @@
 ---
 goal: "Review an explicit selection and dependencies offline"
-version: "1.1"
+version: "1.2"
 date_created: "2026-12-17"
 last_updated: "2026-12-17"
 owner: "contributor"
@@ -26,7 +26,7 @@ tags: [planning, security, m2]
 | M2-2 | Bind explicit inclusion and exclusion lists to that snapshot and reject invalid requests | Complete offline |
 | M2-3 | Review reachable outgoing dependencies, exclusions, unresolved edges, cycles and target ID observations | Complete offline |
 | M2-4 | Review child coverage, explicit links, access implications and effective policy evidence by resource type | Complete offline |
-| M2-5 | Evaluate mandatory capabilities, quotas, conflicts, equivalence and blocked dependents | Pending |
+| M2-5 | Evaluate mandatory capabilities, quotas, conflicts, equivalence and blocked dependents | Complete offline |
 | M2-6 | Generate a private reviewable plan, bind explicit approval to its immutable content and require freshness checks | Pending |
 | M2-7 | Verify negative cases, deterministic results, confidentiality and package parity before further stages | Pending |
 
@@ -83,7 +83,24 @@ A physical link selected by exact ID contributes its parent and referenced endpo
 
 SourceScope and TargetScope in the aggregate summary count observed associations, association gaps, policy scopes, incomplete policy collections, access review items, incomplete access collections, children outside the dependency closure and incomplete child collections. Counts describe observations, so overlapping scopes or incomplete collection states can be counted repeatedly. A target-only observation may require review even when the source has no matching association. No effective-access equality or safe-create conclusion follows. The command still returns BLOCKED and exit 2.
 
-Microsoft Learn documents [policy scopes and inheritance](https://learn.microsoft.com/en-us/azure/api-management/api-management-howto-policies), including the effect of subscription scope on product policies, and [developer groups and product visibility](https://learn.microsoft.com/en-us/azure/api-management/api-management-howto-create-groups). The review applies these as conservative risks. It does not compute runtime authorization, prove policy equivalence, approve subscription key use, or create permissions. M2-5 must address compatibility and conflicts, and M2-6 must bind explicit approval to a private plan.
+Microsoft Learn documents [policy scopes and inheritance](https://learn.microsoft.com/en-us/azure/api-management/api-management-howto-policies), including the effect of subscription scope on product policies, and [developer groups and product visibility](https://learn.microsoft.com/en-us/azure/api-management/api-management-howto-create-groups). The review applies these as conservative risks. It does not compute runtime authorization, prove policy equivalence, approve subscription key use, or create permissions. M2-5 adds compatibility and conflict observations below. M2-6 must bind explicit approval to a private plan.
+
+### M2-5 — Compatibility review
+
+The private Compatibility object adds items, quota scenarios, and global blockers to the original graph and scope evidence. No data is persisted or sent to Azure, GitHub or AI at runtime. The console returns only aggregate counts.
+
+| Evidence | Interpretation |
+| --- | --- |
+| SourceFeature / TargetFeature | The published SKU feature matrix for the resource's documented feature. Developer accounts (users/groups) and observed API kinds WebSocket/gRPC get additional conservative rules. gRPC on classic is unknown because its documented support is qualified; other unmapped API kinds remain unknown. SUPPORTED is documentation evidence only, not a verified migration or runtime operation. |
+| Projection | UNKNOWN for incomplete target read; NOT_OBSERVED for an absent ID in a complete collection; occupied IDs are compared using persisted fields and availability, parent and service-relative references. PROJECTION_MATCH_UNVERIFIED, PROJECTION_DIFFERENT or TYPE_MISMATCH are descriptive, never reuse approval. Memory-only and missing data stay unavailable. |
+| CollisionIds | Potential alternate-ID collisions among candidates or with observed target items: API path, Named Value display name, operation method and URL template within the same mapped API/revision. Keys are compared conservatively, ignoring case. Missing key evidence in either candidate or relevant observed target type is a blocker. This is not a comprehensive APIM uniqueness or overlap model; versioned/revision paths, parameterized routes, and link equivalence require further review. |
+| Quotas | One row per type in the selected dependency closure. SelectedCount includes explicit roots and inferred dependencies. AdditiveEstimate sums the complete target count and all selected candidates, without subtracting occupied IDs or assuming reuse. AT/ABOVE/BELOW use only the documented published baseline when both count and limit exist; otherwise UNKNOWN. |
+| Reasons / DependencyBlockers | Direct evidence blockers (unknown or unsupported features, incomplete source or target evidence, occupied IDs, potential collisions, quota concerns, dependency issues, child and association gaps) and immediate dependencies that are directly or transitively blocked. Propagation terminates even on cycles. A direct blocker does not necessarily mean the migration is impossible. |
+| GlobalBlockers | Relationship gaps, workspace coverage, cycles, child/association scope gaps, unknown effective policies and access-review context. Not every global blocker is attributable to one candidate. |
+
+Published quota scenarios are service-only and not actual create counts or effective quotas. They exclude unselected children, incomplete workspace scope, automatic APIM side effects and unobserved resources; API operations across revisions/versions may affect actual counts. Even BELOW or zero collision findings cannot prove capacity or safety. M1's whole-source scenario is not reused as a selected-resource quota. EffectiveQuota and WriteSupport are always UNKNOWN; ReuseAuthorized and Executable are always false. Even a complete reason-free candidate cannot authorize execution. All results remain BLOCKED with exit 2.
+
+The published feature/limit references are [tier features](https://learn.microsoft.com/en-us/azure/api-management/api-management-features), [gateway features](https://learn.microsoft.com/en-us/azure/api-management/api-management-gateways-overview) and [service limits](https://learn.microsoft.com/en-us/azure/api-management/service-limits), reviewed December 17, 2026. The separate PlanningEvidence rules in the resource catalog do not change the M1 persisted inventory contract. No new ARM endpoint or operation was added.
 
 ## 6. Testing
 

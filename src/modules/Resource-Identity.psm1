@@ -28,4 +28,21 @@ function Test-ApimResourceSegment {
         $Value -notin '.', '..' -and ($AllowRevision -or -not $Value.Contains(';'))
 }
 
-Export-ModuleMember -Function Resolve-ApimServiceIdentity,Test-ApimResourceSegment
+function Get-ApimPlanningResourceIndex {
+    <#
+    .SYNOPSIS
+        Indexes verified physical resource identities for offline selection and compatibility.
+    #>
+    param($Body,$Entries)
+    $index = [Collections.Generic.Dictionary[string,object]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($type in $Body.resources.psbase.Keys) {
+        # Related views repeat another resource's ID. The service is context, never a candidate.
+        if ($type -eq 'Service' -or $Entries[$type].IdentityKind -eq 'RelatedResource') { continue }
+        foreach ($item in $Body.resources[$type]) {
+            $index.Add($item.ArmId,$item)
+        }
+    }
+    return $index
+}
+
+Export-ModuleMember -Function Resolve-ApimServiceIdentity,Test-ApimResourceSegment,Get-ApimPlanningResourceIndex

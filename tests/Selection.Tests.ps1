@@ -43,6 +43,9 @@ Describe 'Pair-bound offline selection' {
         $summary = Get-ApimSelectionReview -Directory $dir -Data ([ref]$script:details)
         $summary.TargetOccupied | Should -Be 1
         $summary.TargetUnknown | Should -Be 0
+        $summary.Compatibility.ProjectionMatches | Should -Be 1
+        $summary.Compatibility.DirectBlockers | Should -Be 1
+        $summary.Compatibility.PotentialCollisions | Should -Be 0
         $summary.TargetNotObserved | Should -Be 0
         $summary.Selected | Should -Be 1
         $summary.Dependencies | Should -Be 0
@@ -51,6 +54,8 @@ Describe 'Pair-bound offline selection' {
         $summary.InventoryStatus | Should -Be PARTIAL
         ($summary | ConvertTo-Json) | Should -Not -Match 'source-demo|target-demo|groups|subscriptions|pairSha256'
         $script:details.Items[0].TargetEvidence | Should -Be ID_OCCUPIED
+        $script:details.Compatibility.Items[0].ReuseAuthorized | Should -BeFalse
+        $script:details.Compatibility.WriteSupport | Should -Be UNKNOWN
         $script:details.Items[0].TargetId | Should -BeExactly "$script:target/groups/demo"
         (Get-ChildItem -LiteralPath $dir -File | Get-FileHash).Hash | Should -BeExactly $before
     }

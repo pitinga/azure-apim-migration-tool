@@ -85,6 +85,15 @@ function Get-ApimConfiguration {
             SelectionLimitBytes = 1MB
             Failed = 'SELECTION_FAILED'
             Blocked = 'BLOCKED'
+            Compatibility = ConvertTo-ReadOnlyMap @{
+                Match='PROJECTION_MATCH_UNVERIFIED'; Different='PROJECTION_DIFFERENT'
+                TypeMismatch='TYPE_MISMATCH'; Collision='POTENTIAL_KEY_COLLISION'
+                MissingKey='COLLISION_KEY_UNKNOWN'; Occupied='TARGET_ID_OCCUPIED'
+                UnknownTarget='TARGET_ID_UNKNOWN'; DependencyGap='DEPENDENCY_EVIDENCE_GAP'
+                ChildGap='CHILD_SCOPE_GAP'; AssociationGap='ASSOCIATION_EVIDENCE_GAP'
+                Cycle='DEPENDENCY_CYCLE'; PolicyGap='EFFECTIVE_POLICY_UNKNOWN'
+                AccessGap='ACCESS_REVIEW_REQUIRED'
+            }
             PolicyScopes = ConvertTo-ReadOnlyMap @{
                 Service='ServicePolicy'; Product='ProductPolicy'; Api='ApiPolicy'
                 Operation='OperationPolicy'; GraphQLResolver='GraphQLResolverPolicy'

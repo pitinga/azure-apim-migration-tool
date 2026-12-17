@@ -1,6 +1,6 @@
 #Requires -Version 7.6
 Set-StrictMode -Version Latest
-foreach ($dependency in 'Configuration','Resource-Catalog','Private-Storage','Inventory-Output','Selection-Scope') {
+foreach ($dependency in 'Configuration','Resource-Catalog','Resource-Identity','Private-Storage','Inventory-Output','Selection-Scope','Selection-Compatibility') {
     Import-Module "$PSScriptRoot/$dependency.psm1" -Scope Local -ErrorAction Stop
 }
 
@@ -41,25 +41,12 @@ function Read-SelectionRequest {
     } finally { $doc.Dispose() }
 }
 
-function Get-ResourceIndex {
-    param($Body,$Entries)
-    $index = [Collections.Generic.Dictionary[string,object]]::new([StringComparer]::OrdinalIgnoreCase)
-    foreach ($type in $Body.resources.psbase.Keys) {
-        # Related views repeat another resource's ID. The service is context, never a candidate.
-        if ($type -eq 'Service' -or $Entries[$type].IdentityKind -eq 'RelatedResource') { continue }
-        foreach ($item in $Body.resources[$type]) {
-            $index.Add($item.ArmId,$item)
-        }
-    }
-    return $index
-}
-
 function Get-DependencyReview {
     param($Pair,$Request,$Settings)
     $entries = @{}
     foreach ($entry in (Get-ApimResourceCatalog).Resources) { $entries[$entry.ResourceType] = $entry }
-    $source = Get-ResourceIndex $Pair.Source $entries
-    $target = Get-ResourceIndex $Pair.Target $entries
+    $source = Get-ApimPlanningResourceIndex $Pair.Source $entries
+    $target = Get-ApimPlanningResourceIndex $Pair.Target $entries
     $queue = [Collections.Generic.Queue[string]]::new()
     $selected = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     $excluded = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
@@ -141,7 +128,7 @@ function Get-DependencyReview {
     return [pscustomobject]@{
         Status=$Settings.Planning.Blocked; Executable=$false; PairSha256=$Pair.Digest
         InventoryStatus=$Pair.Source.status; RelationshipState=$Pair.Source.relationshipState
-        HasCycle=($visited -ne $rows.Count); Items=@($rows.Values); Issues=$issues.ToArray(); Scope=$null
+        HasCycle=($visited -ne $rows.Count); Items=@($rows.Values); Issues=$issues.ToArray(); Scope=$null; Compatibility=$null
     }
 }
 
@@ -180,6 +167,7 @@ function Get-ApimSelectionReview {
             }
         }
         $review.Scope = $scope
+        $review.Compatibility = Get-ApimCompatibilityReview -Pair $pair -Review $review
         $Data.Value = $review
         return [pscustomobject]@{
             Status=$review.Status; Executable=$false; Selected=$request.include.Count
@@ -187,6 +175,7 @@ function Get-ApimSelectionReview {
             Issues=$review.Issues.Count; InventoryStatus=$review.InventoryStatus
             TargetUnknown=$counts.UNKNOWN; TargetOccupied=$counts.ID_OCCUPIED; TargetNotObserved=$counts.NOT_OBSERVED
             SourceScope=$scopeCounts.Source; TargetScope=$scopeCounts.Target
+            Compatibility=$review.Compatibility.Summary
         }
     } catch { throw $settings.Planning.Failed }
 }

@@ -13,7 +13,7 @@ $launcher = 'Azure-APIm-Migration-Tool.ps1'
 $names = @(
     'Anonymization','Arm-Client','Azure-Authentication','Capabilities','Configuration',
     'Inventory-APIm','Inventory-Fields','Inventory-Output','Logging','Plan-Migration-APIm','Private-Storage',
-    'Relationships','Resource-Catalog','Resource-Identity','Selection-Scope'
+    'Relationships','Resource-Catalog','Resource-Identity','Selection-Compatibility','Selection-Scope'
 )
 
 function Get-TrackedBlob {

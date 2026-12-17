@@ -28,3 +28,7 @@ The scope is SERVICE_ONLY. Nonempty or unverified workspaces raise WORKSPACE_COV
 ## Verification
 
 Synthetic Linux tests cover the eight SKU mappings, unknown and stale service metadata, conflicting observations, denied reads, missing feature coverage, managed gateway separation, absent quotas, workspace gaps and additive boundaries. Live Azure, Windows and actual enforcement remain unverified. No resources, permissions or operational settings were changed.
+
+## M2-5 use in selection review
+
+The M1 comparison remains unchanged. The separate [M2-5 compatibility review](../plans/feature-selection-v1.md#m2-5--compatibility-review) uses the verified per-type target inventory count and published limit for the selected dependency closure only. It does not infer quota or safe writes from the baseline, grant feature support from collection readability, or infer equivalence from matching projected metadata. PlanningEvidence in the catalog captures the limited additional documented developer-account and gateway API-kind rules and observed collision fields. All write support and effective quota stay UNKNOWN.
