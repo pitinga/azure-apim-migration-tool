@@ -350,3 +350,282 @@ public sealed class SyntheticArmHandler : System.Net.Http.HttpMessageHandler {
         }
     }
 }
+
+Describe 'M3-2 P0 pre-execution transport guard' {
+    BeforeEach {
+        $script:sourceId = '/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/demo/providers/Microsoft.ApiManagement/service/source-demo'
+        $script:targetId = $sourceId.Replace('11111111','22222222').Replace('source-demo','target-demo')
+        Mock -ModuleName Arm-Client Get-ApimReadToken { [Net.NetworkCredential]::new('', 'SyntheticToken').SecurePassword }
+        Mock -ModuleName Arm-Client Start-Sleep {}
+    }
+
+    It 'rejects forbidden HTTP verbs, If-Match headers, forbidden actions and non-empty POST bodies at the last HTTP boundary' {
+        InModuleScope Arm-Client {
+            $handler = [SyntheticArmHandler]::new()
+            $client = [Net.Http.HttpClient]::new($handler)
+            $token = [Net.NetworkCredential]::new('', 'SyntheticToken').SecurePassword
+            $validUri = [uri]'https://management.azure.com/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/demo/providers/Microsoft.ApiManagement/service/target-demo/products/p1?api-version=2024-05-01'
+            try {
+                foreach ($verb in 'DELETE','PATCH','HEAD','OPTIONS') {
+                    { Invoke-ArmGuardedHttp -Client $client -Method $verb -Address $validUri -Token $token } | Should -Throw -ExpectedMessage 'P0 guard blocked verb.'
+                }
+                { Invoke-ArmGuardedHttp -Client $client -Method 'PUT' -Address $validUri -Token $token -Headers @{ 'If-Match' = '*' } } | Should -Throw -ExpectedMessage 'P0 guard blocked header.'
+                { Invoke-ArmGuardedHttp -Client $client -Method 'PUT' -Address $validUri -Token $token -RequireIfNoneMatch } | Should -Throw -ExpectedMessage 'P0 guard missing precondition.'
+                $regenUri = [uri]'https://management.azure.com/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/demo/providers/Microsoft.ApiManagement/service/source-demo/subscriptions/s1/regeneratePrimaryKey?api-version=2024-05-01'
+                { Invoke-ArmGuardedHttp -Client $client -Method 'POST' -Address $regenUri -Token $token } | Should -Throw -ExpectedMessage 'P0 guard blocked action.'
+                $secretUri = [uri]'https://management.azure.com/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/demo/providers/Microsoft.ApiManagement/service/source-demo/subscriptions/s1/listSecrets?api-version=2024-05-01'
+                { Invoke-ArmGuardedHttp -Client $client -Method 'POST' -Address $secretUri -Token $token -Body '{"x":1}' } | Should -Throw -ExpectedMessage 'P0 guard blocked body.'
+                $handler.Calls | Should -Be 0
+            } finally {
+                $client.Dispose()
+                $token.Dispose()
+            }
+        }
+    }
+
+    It 'executes allowlisted read-only secret actions in memory without leaking values into the summary' {
+        $script:captured = $null
+        Mock -ModuleName Arm-Client Invoke-ArmGuardedHttp {
+            $script:captured = @{ Method = $Method; Address = $Address.ToString(); Body = $PSBoundParameters['Body'] }
+            if ($Address.ToString().Contains('/listSecrets?')) {
+                return @{ Status = 200; Body = '{"primaryKey":"SyntheticPrimaryCanary","secondaryKey":"SyntheticSecondaryCanary","extra":"ignored"}' }
+            }
+            return @{ Status = 200; Body = '{"value":"SyntheticNamedValueCanary","extra":"ignored"}' }
+        }
+
+        $subData = $null
+        $r1 = Invoke-ApimSecretRead -SourceResourceId $sourceId -TargetResourceId $targetId -Role Source -ActionId SubscriptionListSecrets -Mode Execute -Identifiers @{ sid = 'sub-1' } -Data ([ref]$subData)
+        $r1.Status | Should -BeExactly 'COMPLETE'
+        $r1.Code | Should -BeNullOrEmpty
+        ($r1 | ConvertTo-Json) | Should -Not -Match 'SyntheticPrimaryCanary|SyntheticSecondaryCanary'
+        $subData.Keys.Count | Should -Be 2
+        $subData.primaryKey | Should -BeExactly 'SyntheticPrimaryCanary'
+        $subData.secondaryKey | Should -BeExactly 'SyntheticSecondaryCanary'
+        $script:captured.Method | Should -BeExactly 'POST'
+        $script:captured.Body | Should -BeNullOrEmpty
+
+        $nvData = $null
+        $r2 = Invoke-ApimSecretRead -SourceResourceId $sourceId -TargetResourceId $targetId -Role Source -ActionId NamedValueListValue -Mode Execute -Identifiers @{ namedValueId = 'nv-1' } -Data ([ref]$nvData)
+        $r2.Status | Should -BeExactly 'COMPLETE'
+        $nvData.value | Should -BeExactly 'SyntheticNamedValueCanary'
+        ($r2 | ConvertTo-Json) | Should -Not -Match 'SyntheticNamedValueCanary'
+    }
+
+    It 'blocks unauthorized modes, roles, unknown actions and master subscription on secret read' {
+        Mock -ModuleName Arm-Client Invoke-ArmGuardedHttp { throw 'Should not dispatch' }
+        $data = 'stale'
+        (Invoke-ApimSecretRead -SourceResourceId $sourceId -TargetResourceId $targetId -Role Source -ActionId SubscriptionListSecrets -Mode Inventory -Identifiers @{ sid = 'sub-1' } -Data ([ref]$data)).Code | Should -BeExactly 'P0_GUARD_BLOCKED'
+        $data | Should -BeNullOrEmpty
+        (Invoke-ApimSecretRead -SourceResourceId $sourceId -TargetResourceId $targetId -Role Target -ActionId NamedValueListValue -Mode Execute -Identifiers @{ namedValueId = 'nv-1' } -Data ([ref]$data)).Code | Should -BeExactly 'P0_GUARD_BLOCKED'
+        (Invoke-ApimSecretRead -SourceResourceId $sourceId -TargetResourceId $targetId -Role Source -ActionId 'regeneratePrimaryKey' -Mode Execute -Identifiers @{ sid = 'sub-1' } -Data ([ref]$data)).Code | Should -BeExactly 'P0_GUARD_BLOCKED'
+        (Invoke-ApimSecretRead -SourceResourceId $sourceId -TargetResourceId $targetId -Role Source -ActionId SubscriptionListSecrets -Mode Execute -Identifiers @{ sid = 'master' } -Data ([ref]$data)).Code | Should -BeExactly 'P0_GUARD_BLOCKED'
+        Should -Invoke Invoke-ArmGuardedHttp -ModuleName Arm-Client -Times 0 -Exactly
+    }
+
+    It 'executes approved entity and link creates with If-None-Match wildcard, notify=false and empty link body' {
+        $script:calls = [Collections.Generic.List[hashtable]]::new()
+        Mock -ModuleName Arm-Client Invoke-ArmGuardedHttp {
+            $script:calls.Add(@{ Method = $Method; Address = $Address.ToString(); Headers = $Headers; Body = $Body; RequireIfNoneMatch = [bool]$RequireIfNoneMatch })
+            return @{ Status = 201; Body = '{}' }
+        }
+
+        $subPlan = @{ Approved = $true; Decision = 'APPROVE_EXECUTION_ADDITIVE_ONLY'; Action = 'Create'; ResourceType = 'Subscription'; TargetArmId = "$targetId/subscriptions/sub-1" }
+        $rSub = Invoke-ApimTargetCreate -SourceResourceId $sourceId -TargetResourceId $targetId -ResourceType Subscription -Identifiers @{ sid = 'sub-1' } -PlanItem $subPlan -Properties @{ displayName = 'Demo Sub'; scope = '/products/p1'; ownerId = '/users/u1'; state = 'active'; primaryKey = 'SyntheticKey1'; secondaryKey = 'SyntheticKey2' }
+        $rSub.Status | Should -BeExactly 'CREATED'
+        $script:calls[0].Method | Should -BeExactly 'PUT'
+        $script:calls[0].RequireIfNoneMatch | Should -BeTrue
+        $script:calls[0].Headers['If-None-Match'] | Should -BeExactly '*'
+        $script:calls[0].Address | Should -Match 'notify=false&api-version=2024-05-01$'
+        ($rSub | ConvertTo-Json) | Should -Not -Match 'SyntheticKey1|SyntheticKey2'
+
+        $linkPlan = @{ Approved = $true; Decision = 'APPROVE_EXECUTION_ADDITIVE_ONLY'; Action = 'Create'; ResourceType = 'ProductApiLink'; TargetArmId = "$targetId/products/p1/apis/a1" }
+        $rLink = Invoke-ApimTargetCreate -SourceResourceId $sourceId -TargetResourceId $targetId -ResourceType ProductApiLink -Identifiers @{ productId = 'p1'; apiId = 'a1' } -PlanItem $linkPlan
+        $rLink.Status | Should -BeExactly 'CREATED'
+        $script:calls[1].Method | Should -BeExactly 'PUT'
+        $script:calls[1].RequireIfNoneMatch | Should -BeFalse
+        $script:calls[1].Body | Should -BeNullOrEmpty
+    }
+
+    It 'blocks unapproved plans, REVIEW_ONLY decisions, If-Match, forbidden fields, blocked IDs and all-APIs scope before HTTP dispatch' {
+        Mock -ModuleName Arm-Client Invoke-ArmGuardedHttp { throw 'Should not dispatch' }
+
+        $reviewOnly = @{ Approved = $true; Decision = 'APPROVE_REVIEW_ONLY'; Action = 'Create'; ResourceType = 'Product'; TargetArmId = "$targetId/products/p1" }
+        (Invoke-ApimTargetCreate -SourceResourceId $sourceId -TargetResourceId $targetId -ResourceType Product -Identifiers @{ productId = 'p1' } -PlanItem $reviewOnly -Properties @{ displayName = 'P1' }).Code | Should -BeExactly 'P0_GUARD_BLOCKED'
+
+        $mismatch = @{ Approved = $true; Decision = 'APPROVE_EXECUTION_ADDITIVE_ONLY'; Action = 'Create'; ResourceType = 'Product'; TargetArmId = "$targetId/products/other" }
+        (Invoke-ApimTargetCreate -SourceResourceId $sourceId -TargetResourceId $targetId -ResourceType Product -Identifiers @{ productId = 'p1' } -PlanItem $mismatch -Properties @{ displayName = 'P1' }).Code | Should -BeExactly 'P0_GUARD_BLOCKED'
+
+        $validProd = @{ Approved = $true; Decision = 'APPROVE_EXECUTION_ADDITIVE_ONLY'; Action = 'Create'; ResourceType = 'Product'; TargetArmId = "$targetId/products/p1" }
+        (Invoke-ApimTargetCreate -SourceResourceId $sourceId -TargetResourceId $targetId -ResourceType Product -Identifiers @{ productId = 'p1' } -PlanItem $validProd -Properties @{ displayName = 'P1' } -Headers @{ 'If-Match' = '*' }).Code | Should -BeExactly 'P0_GUARD_BLOCKED'
+
+        $nvPlan = @{ Approved = $true; Decision = 'APPROVE_EXECUTION_ADDITIVE_ONLY'; Action = 'Create'; ResourceType = 'NamedValue'; TargetArmId = "$targetId/namedValues/nv1" }
+        (Invoke-ApimTargetCreate -SourceResourceId $sourceId -TargetResourceId $targetId -ResourceType NamedValue -Identifiers @{ namedValueId = 'nv1' } -PlanItem $nvPlan -Properties @{ displayName = 'nv1'; keyVault = @{ secretIdentifier = 'https://kv.invalid/s' } }).Code | Should -BeExactly 'P0_GUARD_BLOCKED'
+
+        $apiPlan = @{ Approved = $true; Decision = 'APPROVE_EXECUTION_ADDITIVE_ONLY'; Action = 'Create'; ResourceType = 'Api'; TargetArmId = "$targetId/apis/a1" }
+        (Invoke-ApimTargetCreate -SourceResourceId $sourceId -TargetResourceId $targetId -ResourceType Api -Identifiers @{ apiId = 'a1' } -PlanItem $apiPlan -Properties @{ displayName = 'A1'; format = 'openapi+json'; value = '{}' }).Code | Should -BeExactly 'P0_GUARD_BLOCKED'
+
+        $grpPlan = @{ Approved = $true; Decision = 'APPROVE_EXECUTION_ADDITIVE_ONLY'; Action = 'Create'; ResourceType = 'Group'; TargetArmId = "$targetId/groups/administrators" }
+        (Invoke-ApimTargetCreate -SourceResourceId $sourceId -TargetResourceId $targetId -ResourceType Group -Identifiers @{ groupId = 'administrators' } -PlanItem $grpPlan -Properties @{ displayName = 'Admins' }).Code | Should -BeExactly 'P0_GUARD_BLOCKED'
+
+        $subAllApis = @{ Approved = $true; Decision = 'APPROVE_EXECUTION_ADDITIVE_ONLY'; Action = 'Create'; ResourceType = 'Subscription'; TargetArmId = "$targetId/subscriptions/s1" }
+        (Invoke-ApimTargetCreate -SourceResourceId $sourceId -TargetResourceId $targetId -ResourceType Subscription -Identifiers @{ sid = 's1' } -PlanItem $subAllApis -Properties @{ displayName = 'All'; scope = '/apis' }).Code | Should -BeExactly 'P0_GUARD_BLOCKED'
+
+        $linkPlan = @{ Approved = $true; Decision = 'APPROVE_EXECUTION_ADDITIVE_ONLY'; Action = 'Create'; ResourceType = 'GroupMember'; TargetArmId = "$targetId/groups/g1/users/u1" }
+        (Invoke-ApimTargetCreate -SourceResourceId $sourceId -TargetResourceId $targetId -ResourceType GroupMember -Identifiers @{ groupId = 'g1'; userId = 'u1' } -PlanItem $linkPlan -Properties @{ unexpected = 'x' }).Code | Should -BeExactly 'P0_GUARD_BLOCKED'
+
+        Should -Invoke Invoke-ArmGuardedHttp -ModuleName Arm-Client -Times 0 -Exactly
+    }
+
+    It 'fail-stops without retry on 412, 409, 403, 302 and uncertain 504 outcomes' {
+        $prodPlan = @{ Approved = $true; Decision = 'APPROVE_EXECUTION_ADDITIVE_ONLY'; Action = 'Create'; ResourceType = 'Product'; TargetArmId = "$targetId/products/p1" }
+        foreach ($case in @(
+            @{ Http = 412; Status = 'BLOCKED'; Code = 'PRECONDITION_FAILED' }
+            @{ Http = 409; Status = 'BLOCKED'; Code = 'TARGET_CONFLICT' }
+            @{ Http = 403; Status = 'FAILED'; Code = 'ACCESS_DENIED' }
+            @{ Http = 302; Status = 'FAILED'; Code = 'UNEXPECTED_REDIRECT' }
+            @{ Http = 504; Status = 'UNCERTAIN'; Code = 'UNCERTAIN_WRITE_OUTCOME' }
+        )) {
+            $script:nextStatus = $case.Http
+            Mock -ModuleName Arm-Client Invoke-ArmGuardedHttp { @{ Status = $script:nextStatus; Body = '' } }
+            $res = Invoke-ApimTargetCreate -SourceResourceId $sourceId -TargetResourceId $targetId -ResourceType Product -Identifiers @{ productId = 'p1' } -PlanItem $prodPlan -Properties @{ displayName = 'P1' }
+            $res.Status | Should -BeExactly $case.Status
+            $res.Code | Should -BeExactly $case.Code
+        }
+        Should -Invoke Invoke-ArmGuardedHttp -ModuleName Arm-Client -Times 5 -Exactly
+    }
+
+    It 'polls LRO 202 Accepted via GET only on ARM authority and fails closed on foreign or failed LRO' {
+        $apiPlan = @{ Approved = $true; Decision = 'APPROVE_EXECUTION_ADDITIVE_ONLY'; Action = 'Create'; ResourceType = 'Api'; TargetArmId = "$targetId/apis/a1" }
+        $pollUrl = "https://management.azure.com$targetId/operations/op-1?api-version=2024-05-01"
+        $script:step = 0
+        Mock -ModuleName Arm-Client Invoke-ArmGuardedHttp {
+            $script:step++
+            if ($script:step -eq 1) { return @{ Status = 202; Body = ''; AsyncOperation = $pollUrl } }
+            if ($Method -cne 'GET') { throw 'LRO poll must be GET only' }
+            return @{ Status = 200; Body = '{"status":"Succeeded"}' }
+        }
+        $rOk = Invoke-ApimTargetCreate -SourceResourceId $sourceId -TargetResourceId $targetId -ResourceType Api -Identifiers @{ apiId = 'a1' } -PlanItem $apiPlan -Properties @{ displayName = 'A1'; path = 'a1'; protocols = @('https') }
+        $rOk.Status | Should -BeExactly 'CREATED'
+
+        Mock -ModuleName Arm-Client Invoke-ArmGuardedHttp { @{ Status = 202; Body = ''; AsyncOperation = 'https://evil.invalid/poll' } }
+        $rBad = Invoke-ApimTargetCreate -SourceResourceId $sourceId -TargetResourceId $targetId -ResourceType Api -Identifiers @{ apiId = 'a1' } -PlanItem $apiPlan -Properties @{ displayName = 'A1'; path = 'a1'; protocols = @('https') }
+        $rBad.Status | Should -BeExactly 'UNCERTAIN'
+        $rBad.Code | Should -BeExactly 'LRO_TIMEOUT'
+
+        Mock -ModuleName Arm-Client Invoke-ArmGuardedHttp { @{ Status = 202; Body = '' } }
+        (Invoke-ApimTargetCreate -SourceResourceId $sourceId -TargetResourceId $targetId -ResourceType Api -Identifiers @{ apiId = 'a1' } -PlanItem $apiPlan -Properties @{ displayName = 'A1'; path = 'a1'; protocols = @('https') }).Code | Should -BeExactly 'LRO_TIMEOUT'
+
+        $script:lroStep = 0
+        Mock -ModuleName Arm-Client Invoke-ArmGuardedHttp {
+            $script:lroStep++
+            if ($script:lroStep -eq 1) { return @{ Status = 202; Body = ''; AsyncOperation = $pollUrl } }
+            if ($script:lroStep -eq 2) { return @{ Status = 202; Body = '' } }
+            return @{ Status = 200; Body = '{"status":"Failed"}' }
+        }
+        (Invoke-ApimTargetCreate -SourceResourceId $sourceId -TargetResourceId $targetId -ResourceType Api -Identifiers @{ apiId = 'a1' } -PlanItem $apiPlan -Properties @{ displayName = 'A1'; path = 'a1'; protocols = @('https') }).Code | Should -BeExactly 'LRO_FAILED'
+
+        $script:lroErr = 0
+        Mock -ModuleName Arm-Client Invoke-ArmGuardedHttp {
+            $script:lroErr++
+            if ($script:lroErr -eq 1) { return @{ Status = 202; Body = ''; AsyncOperation = $pollUrl } }
+            return @{ Status = 500; Body = '' }
+        }
+        (Invoke-ApimTargetCreate -SourceResourceId $sourceId -TargetResourceId $targetId -ResourceType Api -Identifiers @{ apiId = 'a1' } -PlanItem $apiPlan -Properties @{ displayName = 'A1'; path = 'a1'; protocols = @('https') }).Code | Should -BeExactly 'LRO_FAILED'
+
+        Mock -ModuleName Arm-Client Invoke-ArmGuardedHttp { @{ Status = 202; Body = ''; AsyncOperation = $pollUrl } }
+        (Invoke-ApimTargetCreate -SourceResourceId $sourceId -TargetResourceId $targetId -ResourceType Api -Identifiers @{ apiId = 'a1' } -PlanItem $apiPlan -Properties @{ displayName = 'A1'; path = 'a1'; protocols = @('https') }).Code | Should -BeExactly 'LRO_TIMEOUT'
+    }
+
+    It 'covers secret-read and target-create error classifications and real guarded PUT headers' {
+        $data = $null
+        (Invoke-ApimSecretRead -SourceResourceId $sourceId -TargetResourceId $sourceId -Role Source -ActionId SubscriptionListSecrets -Mode Execute -Identifiers @{ sid = 's1' } -Data ([ref]$data)).Code | Should -BeExactly 'P0_GUARD_BLOCKED'
+
+        Mock -ModuleName Arm-Client Invoke-ArmGuardedHttp { @{ Status = 200; Body = '{"primaryKey":"SyntheticK1","secondaryKey":"SyntheticK2"}' } }
+        (Invoke-ApimSecretRead -SourceResourceId $sourceId -TargetResourceId $targetId -Role Target -ActionId SubscriptionListSecrets -Mode Validate -Identifiers @{ sid = 's1' } -Data ([ref]$data)).Status | Should -BeExactly 'COMPLETE'
+
+        foreach ($case in @(
+            @{ Http = 401; Code = 'AUTHENTICATION_FAILED' }
+            @{ Http = 403; Code = 'ACCESS_DENIED' }
+            @{ Http = 404; Code = 'MISSING_RESOURCE' }
+            @{ Http = 302; Code = 'UNEXPECTED_REDIRECT' }
+            @{ Http = 500; Code = 'HTTP_FAILED' }
+        )) {
+            $script:secHttp = $case.Http
+            Mock -ModuleName Arm-Client Invoke-ArmGuardedHttp { @{ Status = $script:secHttp; Body = '' } }
+            (Invoke-ApimSecretRead -SourceResourceId $sourceId -TargetResourceId $targetId -Role Source -ActionId SubscriptionListSecrets -Mode Execute -Identifiers @{ sid = 's1' } -Data ([ref]$data)).Code | Should -BeExactly $case.Code
+        }
+        foreach ($badBody in '[]','{"primaryKey":""}') {
+            $script:secBody = $badBody
+            Mock -ModuleName Arm-Client Invoke-ArmGuardedHttp { @{ Status = 200; Body = $script:secBody } }
+            (Invoke-ApimSecretRead -SourceResourceId $sourceId -TargetResourceId $targetId -Role Source -ActionId SubscriptionListSecrets -Mode Execute -Identifiers @{ sid = 's1' } -Data ([ref]$data)).Code | Should -BeExactly 'INVALID_RESPONSE'
+        }
+        Mock -ModuleName Arm-Client Invoke-ArmGuardedHttp { throw 'SyntheticTransportError' }
+        (Invoke-ApimSecretRead -SourceResourceId $sourceId -TargetResourceId $targetId -Role Source -ActionId SubscriptionListSecrets -Mode Execute -Identifiers @{ sid = 's1' } -Data ([ref]$data)).Code | Should -BeExactly 'TRANSPORT_FAILED'
+
+        $prodPlan = @{ Approved = $true; Decision = 'APPROVE_EXECUTION_ADDITIVE_ONLY'; Action = 'Create'; ResourceType = 'Product'; TargetArmId = "$targetId/products/p1" }
+        (Invoke-ApimTargetCreate -SourceResourceId $sourceId -TargetResourceId $sourceId -ResourceType Product -Identifiers @{ productId = 'p1' } -PlanItem $prodPlan -Properties @{ displayName = 'P1' }).Code | Should -BeExactly 'P0_GUARD_BLOCKED'
+        (Invoke-ApimTargetCreate -SourceResourceId $sourceId -TargetResourceId $targetId -ResourceType UnknownType -Identifiers @{ productId = 'p1' } -PlanItem $prodPlan -Properties @{ displayName = 'P1' }).Code | Should -BeExactly 'P0_GUARD_BLOCKED'
+        (Invoke-ApimTargetCreate -SourceResourceId $sourceId -TargetResourceId $targetId -ResourceType Product -Identifiers @{ productId = 'p1' } -PlanItem $prodPlan -Properties @{}).Code | Should -BeExactly 'P0_GUARD_BLOCKED'
+
+        foreach ($case in @(
+            @{ Http = 401; Code = 'AUTHENTICATION_FAILED' }
+            @{ Http = 400; Code = 'HTTP_FAILED' }
+        )) {
+            $script:writeHttp = $case.Http
+            Mock -ModuleName Arm-Client Invoke-ArmGuardedHttp { @{ Status = $script:writeHttp; Body = '' } }
+            (Invoke-ApimTargetCreate -SourceResourceId $sourceId -TargetResourceId $targetId -ResourceType Product -Identifiers @{ productId = 'p1' } -PlanItem $prodPlan -Properties @{ displayName = 'P1' }).Code | Should -BeExactly $case.Code
+        }
+        Mock -ModuleName Arm-Client Invoke-ArmGuardedHttp { throw 'SyntheticWriteException' }
+        (Invoke-ApimTargetCreate -SourceResourceId $sourceId -TargetResourceId $targetId -ResourceType Product -Identifiers @{ productId = 'p1' } -PlanItem $prodPlan -Properties @{ displayName = 'P1' }).Code | Should -BeExactly 'UNCERTAIN_WRITE_OUTCOME'
+    }
+
+    It 'sends guarded PUT with If-None-Match wildcard, JSON content and extracts LRO and Retry-After headers' {
+        InModuleScope Arm-Client {
+            if (-not ('SyntheticLroArmHandler' -as [type])) {
+                Add-Type -TypeDefinition @'
+public sealed class SyntheticLroArmHandler : System.Net.Http.HttpMessageHandler {
+    public string Method, IfNoneMatch, AsyncHeader, LocationHeader, RetrySeconds;
+    public int ResponseCode = 201;
+    public bool HasContent;
+    protected override System.Threading.Tasks.Task<System.Net.Http.HttpResponseMessage> SendAsync(
+        System.Net.Http.HttpRequestMessage request, System.Threading.CancellationToken cancellationToken) {
+        Method = request.Method.Method;
+        HasContent = request.Content != null;
+        IfNoneMatch = request.Headers.Contains("If-None-Match") ? string.Join(",", request.Headers.GetValues("If-None-Match")) : null;
+        var resp = new System.Net.Http.HttpResponseMessage((System.Net.HttpStatusCode)ResponseCode);
+        resp.Content = new System.Net.Http.StringContent("{\"name\":\"p1\"}");
+        if (!string.IsNullOrEmpty(AsyncHeader)) { resp.Headers.TryAddWithoutValidation("Azure-AsyncOperation", AsyncHeader); }
+        if (!string.IsNullOrEmpty(LocationHeader)) { resp.Headers.Location = new System.Uri(LocationHeader); }
+        if (!string.IsNullOrEmpty(RetrySeconds)) { resp.Headers.TryAddWithoutValidation("Retry-After", RetrySeconds); }
+        return System.Threading.Tasks.Task.FromResult(resp);
+    }
+}
+'@
+            }
+            $handler = [SyntheticLroArmHandler]::new()
+            $handler.ResponseCode = 202
+            $handler.AsyncHeader = 'https://management.azure.com/ops/1'
+            $handler.RetrySeconds = '2'
+            $client = [Net.Http.HttpClient]::new($handler)
+            $token = [Net.NetworkCredential]::new('', 'SyntheticToken').SecurePassword
+            $uri = [uri]'https://management.azure.com/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/demo/providers/Microsoft.ApiManagement/service/target-demo/products/p1?api-version=2024-05-01'
+            try {
+                $res = Invoke-ArmGuardedHttp -Client $client -Method 'PUT' -Address $uri -Token $token -Headers @{ 'If-None-Match' = '*' } -Body '{"properties":{"displayName":"P1"}}' -RequireIfNoneMatch
+                $res.Status | Should -Be 202
+                $res.AsyncOperation | Should -BeExactly 'https://management.azure.com/ops/1'
+                $res.Delay.Delta.TotalSeconds | Should -Be 2
+                $handler.Method | Should -BeExactly 'PUT'
+                $handler.IfNoneMatch | Should -BeExactly '*'
+                $handler.HasContent | Should -BeTrue
+
+                $handler.AsyncHeader = $null
+                $handler.LocationHeader = 'https://management.azure.com/ops/2'
+                $resLoc = Invoke-ArmGuardedHttp -Client $client -Method 'PUT' -Address $uri -Token $token -Headers @{ 'If-None-Match' = '*' } -Body '{"properties":{"displayName":"P1"}}' -RequireIfNoneMatch
+                $resLoc.AsyncOperation | Should -BeExactly 'https://management.azure.com/ops/2'
+            } finally {
+                $client.Dispose()
+                $token.Dispose()
+            }
+        }
+    }
+}

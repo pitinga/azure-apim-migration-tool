@@ -45,7 +45,7 @@ Describe 'Source review of inventory dispatch boundaries' {
             }
         }
         $sites | Sort-Object | Should -BeExactly @(
-            'Arm-Client [Net.Http.HttpRequestMessage]::new([Net.Http.HttpMethod]::Get, $Address)'
+            'Arm-Client [Net.Http.HttpRequestMessage]::new($httpMethod, $Address)'
             'Arm-Client $Client.SendAsync($request)'
             'Azure-Authentication $process.Start()'
             'Inventory-Output [IO.File]::Move($Pending,$Path,$false)'

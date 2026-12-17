@@ -51,7 +51,7 @@ Each high-risk failure mode below MUST have dedicated synthetic tests in its own
 | Stage | Acceptance | State |
 | --- | --- | --- |
 | M3-1 | Verify official APIM `2024-05-01` create-only REST contracts, secret-read actions, LRO/precondition behavior and side-effect audit for all 11 M3 resource types; author `docs/specifications/execution-p0-gate-v1.md` and extend `Resource-Catalog.psm1` | Complete offline |
-| M3-2 | Implement deny-by-default P0 pre-execution transport guard in `Arm-Client.psm1` (preserving single AST-pinned `SendAsync` site) blocking all forbidden verbs, actions, scopes, overwrites, redirects and unmediated paths | Planned |
+| M3-2 | Implement deny-by-default P0 pre-execution transport guard in `Arm-Client.psm1` (preserving single AST-pinned `SendAsync` site) blocking all forbidden verbs, actions, scopes, overwrites, redirects and unmediated paths | Complete offline |
 | M3-3 | Pass synthetic adversarial P0 zero-deletion test suite (`tests/P0-ZeroDeletion.Tests.ps1`) with HTTP request recording, in-memory APIM state model, AST boundary checks, 100% module coverage and zero analyzer findings | Planned |
 | M3-4 | Add explicit execution-approval contract (distinct from `APPROVE_REVIEW_ONLY`) in `Plan-Approval.psm1`/`Configuration.psm1` and live read-only preflight drift revalidation before any target write | Planned |
 | M3-5 | Implement `Execute-Migration-APIm.psm1` for the M3 POC slice with strict dependency ordering, ARM ID remapping, in-memory secret transfer, audit-log fail-stop and safe partial-failure handling | Planned |

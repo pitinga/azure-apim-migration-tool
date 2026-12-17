@@ -288,3 +288,16 @@ License; remaining runtime/dependency compatibility and extended REST contracts;
   - `tests/Invoke-Coverage.ps1` on native Windows: 324 passed, 13 skipped (Linux-only Unix permission / `/bin/sh` cases; 99.34% of 2,871 commands in 17 modules); `tests/Distribution.Tests.ps1` re-verified after staging changes to Git index. Linux 100% no-skip coverage run remains required for full M3-7/PR gate.
 - No live Azure access or writes, permission changes, operational data transfer, signing, merge or release. P0 ZERO AZURE DELETIONS remains mandatory and blocks all write modes until M3-2 and M3-3 pass.
 - **Next step**: **M3-2** — implement the deny-by-default P0 pre-execution transport guard in `src/modules/Arm-Client.psm1` (preserving the single AST-pinned `SendAsync` dispatch site in `tests/Security-Boundary.Tests.ps1`).
+
+## 2026-12-17 — M3-2 complete offline (`feature/m3-execution-poc`)
+
+- Base `5f38480` on `feature/m3-execution-poc`. Implemented the deny-by-default P0 pre-execution transport guard in `src/modules/Arm-Client.psm1` via TDD:
+  - Added internal last-mile `Invoke-ArmGuardedHttp` holding the **sole** `[Net.Http.HttpRequestMessage]::new($httpMethod, $Address)` and `$Client.SendAsync($request)` dispatch site across all 17 modules (AST-pinned in `tests/Security-Boundary.Tests.ps1`), blocking `DELETE`/`PATCH`/`HEAD`/`OPTIONS`, `If-Match`, missing `If-None-Match: *` when required, forbidden action paths (`regeneratePrimaryKey`, `regenerateSecondaryKey`, etc.), and non-empty `POST` bodies.
+  - Exported `Invoke-ApimSecretRead` (allowlisted `SubscriptionListSecrets` and `NamedValueListValue` `POST` actions in `Execute`/`Validate` modes only, returning filtered secret fields only in memory via `[ref]$Data` and never in summary output).
+  - Exported `Invoke-ApimTargetCreate` (cataloged create-only `PUT` bound to an approved `APPROVE_EXECUTION_ADDITIVE_ONLY` plan item and exact `TargetArmId`, enforcing `If-None-Match: *` on entities, empty body on links, `notify=false` on `User`/`Subscription`, payload allowlist + forbidden-property checks, blocked identifiers and `/apis` scope rejection, `GET`-only LRO `202` polling on ARM authority, and immediate fail-stop without retry on `412`/`409`/`401`/`403`/`3xx`/`5xx`).
+- Verification on native Windows (PowerShell 7.7.1, Pester 6.3.0, PSScriptAnalyzer 1.25.0):
+  - `tests/Arm-Client.Tests.ps1` + `tests/Security-Boundary.Tests.ps1` + `tests/Boundaries.Tests.ps1`: **57/57 passed**, **455/455 commands (100%)** in `src/modules/Arm-Client.psm1`.
+  - `PSScriptAnalyzer 1.25.0`: 37 files scanned, 0 findings.
+  - `tests/Distribution.Tests.ps1`: verified against staged Git index after M3-2 edits.
+- No live Azure access or writes, permission changes, operational data transfer, signing, merge or release. Write modes remain **BLOCKED** until M3-3 passes.
+- **Next step**: **M3-3** — implement the synthetic adversarial P0 zero-deletion qualification gate (`tests/P0-ZeroDeletion.Tests.ps1`) with HTTP request recording and an in-memory APIM state model.
