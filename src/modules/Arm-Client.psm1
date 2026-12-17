@@ -204,6 +204,7 @@ function Invoke-ApimInventoryRead {
         [Parameter(Mandatory)][ref] $Data,
         [string] $Operation = 'Discovery',
         [hashtable] $Identifiers = @{},
+        [hashtable] $TokenCache = $null,
         [object] $Overrides = @{}
     )
     $Data.Value = $null
@@ -245,7 +246,7 @@ function Invoke-ApimInventoryRead {
             }
             if ($null -eq $token) {
                 $result.Code = $codes.AuthenticationFailed
-                $token = Get-ApimReadToken -Subscription $selected.Subscription -PeerSubscription $peer.Subscription -Overrides $Overrides
+                $token = Get-ApimReadToken -Subscription $selected.Subscription -PeerSubscription $peer.Subscription -TokenCache $TokenCache -Overrides $Overrides
             }
             $result.Code = $codes.TransportFailed
             $page = Get-ArmPage -Client $client -Address $address -Token $token -Settings $settings
@@ -313,6 +314,7 @@ function Invoke-ApimSecretRead {
         [Parameter(Mandatory)][string] $Mode,
         [Parameter(Mandatory)][hashtable] $Identifiers,
         [Parameter(Mandatory)][ref] $Data,
+        [hashtable] $TokenCache = $null,
         [object] $Overrides = @{}
     )
     $Data.Value = $null
@@ -341,7 +343,7 @@ function Invoke-ApimSecretRead {
         $address = [uri]($settings.ArmEndpoint + $selected.Path + $path + '?api-version=' + $contract.ApiVersion)
         $result.Status = $states.Error
         $result.Code = $codes.AuthenticationFailed
-        $token = Get-ApimReadToken -Subscription $selected.Subscription -PeerSubscription $peer.Subscription -Overrides $Overrides
+        $token = Get-ApimReadToken -Subscription $selected.Subscription -PeerSubscription $peer.Subscription -TokenCache $TokenCache -Overrides $Overrides
         $client = [Net.Http.HttpClient]::new((Get-ArmHandler))
         $client.Timeout = [TimeSpan]::FromSeconds($settings.Limits.RequestTimeoutSeconds)
         $result.Code = $codes.TransportFailed
@@ -398,6 +400,7 @@ function Invoke-ApimTargetCreate {
         [Parameter(Mandatory)][hashtable] $PlanItem,
         [hashtable] $Properties = $null,
         [hashtable] $Headers = @{},
+        [hashtable] $TokenCache = $null,
         [object] $Overrides = @{}
     )
     $settings = Get-ApimConfiguration -Overrides $Overrides
@@ -463,7 +466,7 @@ function Invoke-ApimTargetCreate {
         $address = [uri]($settings.ArmEndpoint + $expectedTargetArmId + '?' + $query)
         $result.Status = $execStates.Failed
         $result.Code = $codes.AuthenticationFailed
-        $token = Get-ApimReadToken -Subscription $target.Subscription -PeerSubscription $source.Subscription -Overrides $Overrides
+        $token = Get-ApimReadToken -Subscription $target.Subscription -PeerSubscription $source.Subscription -TokenCache $TokenCache -Overrides $Overrides
         $client = [Net.Http.HttpClient]::new((Get-ArmHandler))
         $client.Timeout = [TimeSpan]::FromSeconds($settings.Limits.RequestTimeoutSeconds)
         $result.Status = $execStates.Uncertain

@@ -74,6 +74,7 @@ $created = [Collections.Generic.List[string]]::new()
 $folder = $null
 $failure = 'PACKAGE_FAILED'
 $incomplete = $false
+$completed = $false
 try {
     if (-not $manifest.Count) { throw 'Build required.' }
     if ($IsWindows) { Assert-PackageDirectory ([IO.DirectoryInfo]::new([IO.Path]::GetTempPath())) }
@@ -137,6 +138,8 @@ try {
     if ($Mode -in 'AnalyzeSelection','CreatePlan','VerifyApproval','Execute','Validate') {
         $status = ConvertTo-Json -InputObject $status -Depth 8 -Compress -WarningAction Stop -ErrorAction Stop
     }
+    $status
+    $completed = $true
 } catch { throw $failure }
 finally {
     if ($null -ne $folder) {
@@ -144,8 +147,9 @@ finally {
             Assert-PackageDirectory $folder
             foreach ($path in $created) { [IO.File]::Delete($path) }
             $folder.Delete($false)
-        } catch { throw 'PACKAGE_CLEANUP_FAILED' }
+        } catch {
+            if ($completed) { Write-Warning 'PACKAGE_CLEANUP_FAILED' } else { throw 'PACKAGE_CLEANUP_FAILED' }
+        }
     }
 }
-$status
 if ($incomplete) { exit 2 }

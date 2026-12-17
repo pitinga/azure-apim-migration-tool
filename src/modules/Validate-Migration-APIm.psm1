@@ -1,6 +1,6 @@
 #Requires -Version 7.6
 Set-StrictMode -Version Latest
-foreach ($dependency in 'Configuration','Resource-Catalog','Arm-Client','Plan-Migration-APIm','Inventory-Output','Resource-Identity','Plan-Approval','Logging') {
+foreach ($dependency in 'Configuration','Resource-Catalog','Azure-Authentication','Arm-Client','Plan-Migration-APIm','Inventory-Output','Resource-Identity','Plan-Approval','Logging') {
     Import-Module "$PSScriptRoot/$dependency.psm1" -Scope Local -ErrorAction Stop
 }
 
@@ -18,13 +18,13 @@ function Test-SecretFieldEqual {
 }
 
 function Test-SubscriptionKeyMatch {
-    param([string] $SourceId, [string] $TargetId, [hashtable] $WriteIds, [object] $Overrides)
+    param([string] $SourceId, [string] $TargetId, [hashtable] $WriteIds, [hashtable] $TokenCache, [object] $Overrides)
     $srcKeys = $null
     $tgtKeys = $null
     try {
-        $srcRead = Invoke-ApimSecretRead -SourceResourceId $SourceId -TargetResourceId $TargetId -Role 'Source' -ActionId 'SubscriptionListSecrets' -Mode 'Validate' -Identifiers $WriteIds -Data ([ref]$srcKeys) -Overrides $Overrides
+        $srcRead = Invoke-ApimSecretRead -SourceResourceId $SourceId -TargetResourceId $TargetId -Role 'Source' -ActionId 'SubscriptionListSecrets' -Mode 'Validate' -Identifiers $WriteIds -Data ([ref]$srcKeys) -TokenCache $TokenCache -Overrides $Overrides
         if ($srcRead.Status -cne 'COMPLETE') { return @{ Ok = $false; Code = $srcRead.Code } }
-        $tgtRead = Invoke-ApimSecretRead -SourceResourceId $SourceId -TargetResourceId $TargetId -Role 'Target' -ActionId 'SubscriptionListSecrets' -Mode 'Validate' -Identifiers $WriteIds -Data ([ref]$tgtKeys) -Overrides $Overrides
+        $tgtRead = Invoke-ApimSecretRead -SourceResourceId $SourceId -TargetResourceId $TargetId -Role 'Target' -ActionId 'SubscriptionListSecrets' -Mode 'Validate' -Identifiers $WriteIds -Data ([ref]$tgtKeys) -TokenCache $TokenCache -Overrides $Overrides
         if ($tgtRead.Status -cne 'COMPLETE') { return @{ Ok = $false; Code = $tgtRead.Code } }
         $pMatch = Test-SecretFieldEqual -Left $srcKeys['primaryKey'] -Right $tgtKeys['primaryKey']
         $sMatch = Test-SecretFieldEqual -Left $srcKeys['secondaryKey'] -Right $tgtKeys['secondaryKey']
@@ -108,54 +108,59 @@ function Invoke-ApimMigrationValidation {
     $incomplete = $false
     $failCode = $null
 
-    $items = @($review.Items) + @(Get-ApimDerivedGroupMember -Pair $pair -Review $review)
-    foreach ($item in $items) {
-        $checked++
-        if (-not $writeByType.ContainsKey($item.Type)) {
-            $incomplete = $true
-            if (-not $failCode) { $failCode = $codes.UnverifiedOperation }
-            continue
-        }
-        $wc = $writeByType[$item.Type]
-        $entry = $entries[$item.Type]
-        $ids = Resolve-ApimExecutionIdentifier -WriteContract $wc -Item $item -SourceIndex $sourceIndex -SourceServiceId $srcSvc
-        $srcLive = Invoke-ApimLiveResourceCheck -SourceId $srcSvc -TargetId $tgtSvc -Role 'Source' -Entry $entry -ExpectedArmId $item.SourceId -WriteIds $ids -Overrides $Overrides
-        if ($srcLive.Read.Status -cne $settings.CollectionStates.Complete -or -not $srcLive.Exists) {
-            $incomplete = $true
-            if (-not $failCode) { $failCode = if ($srcLive.Read.Code) { $srcLive.Read.Code } else { $codes.PreflightDrift } }
-            continue
-        }
-        $tgtLive = Invoke-ApimLiveResourceCheck -SourceId $srcSvc -TargetId $tgtSvc -Role 'Target' -Entry $entry -ExpectedArmId $item.TargetId -WriteIds $ids -Overrides $Overrides
-        if ($tgtLive.Read.Status -cnotin $settings.CollectionStates.Complete,$settings.CollectionStates.NotFound) {
-            $incomplete = $true
-            if (-not $failCode) { $failCode = if ($tgtLive.Read.Code) { $tgtLive.Read.Code } else { $codes.PreflightDrift } }
-            continue
-        }
-        if (-not $tgtLive.Exists) {
-            $missing++
-            continue
-        }
-        if (-not (Test-ApimRecordEquivalence -SourceRecord $srcLive.Record -TargetRecord $tgtLive.Record -Contract $wc -SourceServiceId $srcSvc -TargetServiceId $tgtSvc -IncludeApiType)) {
-            $drift++
-            continue
-        }
-        if ($item.Type -ceq 'Subscription') {
-            $keyRes = Test-SubscriptionKeyMatch -SourceId $srcSvc -TargetId $tgtSvc -WriteIds $ids -Overrides $Overrides
-            if (-not $keyRes.Ok) {
-                $keyChecksFailed++
+    $tokenCache = @{}
+    try {
+        $items = @($review.Items) + @(Get-ApimDerivedGroupMember -Pair $pair -Review $review)
+        foreach ($item in $items) {
+            $checked++
+            if (-not $writeByType.ContainsKey($item.Type)) {
                 $incomplete = $true
-                if (-not $failCode) { $failCode = if ($keyRes.Code) { $keyRes.Code } else { $codes.AccessDenied } }
+                if (-not $failCode) { $failCode = $codes.UnverifiedOperation }
                 continue
             }
-            if ($keyRes.Match) {
-                $keysMatched++
-                $matched++
-            } else {
-                $keysMismatched++
+            $wc = $writeByType[$item.Type]
+            $entry = $entries[$item.Type]
+            $ids = Resolve-ApimExecutionIdentifier -WriteContract $wc -Item $item -SourceIndex $sourceIndex -SourceServiceId $srcSvc
+            $srcLive = Invoke-ApimLiveResourceCheck -SourceId $srcSvc -TargetId $tgtSvc -Role 'Source' -Entry $entry -ExpectedArmId $item.SourceId -WriteIds $ids -TokenCache $tokenCache -Overrides $Overrides
+            if ($srcLive.Read.Status -cne $settings.CollectionStates.Complete -or -not $srcLive.Exists) {
+                $incomplete = $true
+                if (-not $failCode) { $failCode = if ($srcLive.Read.Code) { $srcLive.Read.Code } else { $codes.PreflightDrift } }
+                continue
             }
-            continue
+            $tgtLive = Invoke-ApimLiveResourceCheck -SourceId $srcSvc -TargetId $tgtSvc -Role 'Target' -Entry $entry -ExpectedArmId $item.TargetId -WriteIds $ids -TokenCache $tokenCache -Overrides $Overrides
+            if ($tgtLive.Read.Status -cnotin $settings.CollectionStates.Complete,$settings.CollectionStates.NotFound) {
+                $incomplete = $true
+                if (-not $failCode) { $failCode = if ($tgtLive.Read.Code) { $tgtLive.Read.Code } else { $codes.PreflightDrift } }
+                continue
+            }
+            if (-not $tgtLive.Exists) {
+                $missing++
+                continue
+            }
+            if (-not (Test-ApimRecordEquivalence -SourceRecord $srcLive.Record -TargetRecord $tgtLive.Record -Contract $wc -SourceServiceId $srcSvc -TargetServiceId $tgtSvc -IncludeApiType)) {
+                $drift++
+                continue
+            }
+            if ($item.Type -ceq 'Subscription') {
+                $keyRes = Test-SubscriptionKeyMatch -SourceId $srcSvc -TargetId $tgtSvc -WriteIds $ids -TokenCache $tokenCache -Overrides $Overrides
+                if (-not $keyRes.Ok) {
+                    $keyChecksFailed++
+                    $incomplete = $true
+                    if (-not $failCode) { $failCode = if ($keyRes.Code) { $keyRes.Code } else { $codes.AccessDenied } }
+                    continue
+                }
+                if ($keyRes.Match) {
+                    $keysMatched++
+                    $matched++
+                } else {
+                    $keysMismatched++
+                }
+                continue
+            }
+            $matched++
         }
-        $matched++
+    } finally {
+        Clear-ApimTokenCache -TokenCache $tokenCache
     }
 
     if ($incomplete) {

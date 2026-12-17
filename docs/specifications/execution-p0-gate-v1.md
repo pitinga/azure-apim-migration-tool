@@ -28,8 +28,8 @@ All target writes in the M3 POC slice (Developer Classic → Standard v2) are re
 | 3 | `Group` | `PUT` | `/groups/{groupId}` | `If-None-Match: *` (no `If-Match`) | `api-version=2024-05-01` | No (`200`/`201`) | `displayName`, `description`, `type`, `externalId` | Built-in groups (`administrators`, `developers`, `guests`) and `type=system` **BLOCKED** from creation | Only custom/external groups are created; built-in groups are referenced/reused read-only. |
 | 4 | `GroupMember` | `PUT` | `/groups/{groupId}/users/{userId}` | Link-only additive (no `If-Match`, empty body) | `api-version=2024-05-01` | No (`200`/`201`) | *(empty body)* | Any body payload; any `DELETE` | Strictly adds membership edge; cannot remove other members. |
 | 5 | `Api` | `PUT` | `/apis/{apiId}` | `If-None-Match: *` (no `If-Match`) | `api-version=2024-05-01` | Yes (`200`/`201`/`202`) | `displayName`, `description`, `serviceUrl`, `path`, `protocols`, `subscriptionRequired`, `subscriptionKeyParameterNames`, `apiType`, `apiRevision`, `apiRevisionDescription`, `isCurrent`, `authenticationSettings` | `format`, `value`, `wsdlSelector`, `import` (OpenAPI/WSDL import **PERMANENTLY FORBIDDEN** on writes to prevent unmatched operation removal) | Metadata-only create; operations are created individually via `Operation` contract. |
-| 6 | `Operation` | `PUT` | `/apis/{apiId}/operations/{operationId}` | `If-None-Match: *` (no `If-Match`) | `api-version=2024-05-01` | No (`200`/`201`) | `displayName`, `method`, `urlTemplate`, `description`, `templateParameters`, `request`, `responses`, `policies` | Unlisted fields | Created under newly created target API; never replaces existing operations. |
-| 7 | `ApiPolicy` | `PUT` | `/apis/{apiId}/policies/policy` | `If-None-Match: *` (no `If-Match`) | `api-version=2024-05-01` | No (`200`/`201`) | `format` (`rawxml` or `xml`), `value` | Non-singleton policy names (`policyId != 'policy'`); `xml-link`/`rawxml-link` external URLs | Staged **before** `ProductApiLink` and `Subscription` to prevent unguarded API exposure. |
+| 6 | `ApiPolicy` | `PUT` | `/apis/{apiId}/policies/policy` | `If-None-Match: *` (no `If-Match`) | `api-version=2024-05-01` | No (`200`/`201`) | `format` (`rawxml` or `xml`), `value` | Non-singleton policy names (`policyId != 'policy'`); `xml-link`/`rawxml-link` external URLs | Staged **before** `Operation`, `ProductApiLink`, and `Subscription` to prevent an unguarded operational API exposure window. |
+| 7 | `Operation` | `PUT` | `/apis/{apiId}/operations/{operationId}` | `If-None-Match: *` (no `If-Match`) | `api-version=2024-05-01` | No (`200`/`201`) | `displayName`, `method`, `urlTemplate`, `description`, `templateParameters`, `request`, `responses`, `policies` | Unlisted fields | Created under newly created target API after `ApiPolicy`; never replaces existing operations. |
 | 8 | `Product` | `PUT` | `/products/{productId}` | `If-None-Match: *` (no `If-Match`) | `api-version=2024-05-01` | No (`200`/`201`) | `displayName`, `description`, `terms`, `subscriptionRequired`, `approvalRequired`, `subscriptionsLimit`, `state` | Unlisted fields | **Known APIM side effect**: creating a Product can auto-generate built-in `administrators` group association and/or default subscriptions. **MUST BE PRESERVED** — never deleted or cleaned up (Rule 1). |
 | 9 | `ProductGroupLink` | `PUT` | `/products/{productId}/groups/{groupId}` | Link-only additive (no `If-Match`, empty body) | `api-version=2024-05-01` | No (`200`/`201`) | *(empty body)* | Any body payload; any `DELETE` | Strictly adds group association; preserves auto-generated `administrators` link. |
 | 10 | `ProductApiLink` | `PUT` | `/products/{productId}/apis/{apiId}` | Link-only additive (no `If-Match`, empty body) | `api-version=2024-05-01` | No (`200`/`201`) | *(empty body)* | Any body payload; any `DELETE` | Strictly adds API association; staged after `ApiPolicy`. |
@@ -39,7 +39,7 @@ All target writes in the M3 POC slice (Developer Classic → Standard v2) are re
 
 ## 2. Allowlisted Read-Only Source Secret Actions (`api-version=2024-05-01`)
 
-Source remains strictly read-only. In addition to M1 `GET` operations, only the following two documented read-only `POST` actions are allowlisted — **exclusively on `Role = 'Source'` (or `Target` during `Validate` key-equality check)** and **exclusively within an authorized `Execute` or `Validate` context**:
+Source remains strictly read-only. In addition to M1 `GET` operations, only the following two documented read-only `POST` actions are allowlisted — bounded by explicit `RoleModeMatrix` contracts in `Resource-Catalog.psm1` (`SubscriptionListSecrets` on `Source` in `Execute`/`Validate` and `Target` in `Validate` only; `NamedValueListValue` on `Source` in `Execute` only — never `Target + Execute`):
 
 | ActionId | ResourceType | Method | Relative Path | Query Params | Response Fields Used | Required Azure Action |
 | :--- | :--- | :---: | :--- | :--- | :--- | :--- |
@@ -79,11 +79,14 @@ Before constructing or dispatching any non-`GET` request, the guard MUST assert 
    - Request JSON body (for entity creates) MUST contain only `properties` with keys strictly within the contract's `AllowedProperties` and zero keys in `ForbiddenProperties`.
    - Link-only contracts (`GroupMember`, `ProductApiLink`, `ProductGroupLink`) and secret-read actions MUST have an empty body.
 6. **Plan-item binding**:
-   - Every target `PUT` MUST reference an explicit, non-blocked item present in the verified approved execution plan.
-7. **LRO (`202 Accepted`) & Retry fail-stop**:
-   - LRO polling uses `GET` only against a validated `https://management.azure.com` polling URI (`Azure-AsyncOperation` or `Location`), with bounded poll attempts and timeout.
+   - Every target `PUT` MUST reference an explicit, verified item stamped `PreflightVerified = $true` by the approved execution preflight (`Test-ApprovedPlanItem`), with canonical `;rev=`/`@` escaping (`[uri]::EscapeDataString`), `isCurrent` blocked on `;rev=` creates, and `Subscription.ownerId` matching `\A/users/[A-Za-z0-9_.~@-]+\z`.
+7. **LRO (`202 Accepted`), HTTP `200` Tripwire & Retry fail-stop**:
+   - LRO polling uses `GET` only against a validated `https://management.azure.com` polling URI (`Azure-AsyncOperation` or `Location`), respecting `Retry-After` delays, accepting `200`/`201` terminal resource bodies on `Location` polls, and failing closed (`UNCERTAIN_WRITE_OUTCOME` / `LRO_FAILED` / `LRO_TIMEOUT`) without retry.
+   - HTTP `200` returned for an `IfNoneMatchWildcard` entity create fails closed as `UNCERTAIN` (`OVERWRITE_SUSPECTED`) rather than `CREATED`.
    - Permanent authorization failures (`401`/`403`) and precondition/conflict responses (`412`/`409`) are **never retried** and immediately trigger fail-stop.
    - Uncertain write outcomes (timeout, transport exception, `5xx` after dispatch) are **never blindly overwritten**; execution stops immediately and retains all resources.
+8. **Run-scoped credential hygiene**:
+   - `Get-ApimReadToken` caches `SecureString` copies per subscription in a run-scoped hashtable passed through `Execute` and `Validate` (`Azure-Authentication.psm1`, refreshed with a 120s expiry margin and disposed in `finally`) without extending storage or logging lifetime.
 
 ---
 
@@ -97,8 +100,8 @@ Before constructing or dispatching any non-`GET` request, the guard MUST assert 
 - Before the first target write, `-Mode Execute` MUST:
   1. Re-verify `plan.json` against the current private inventory pair and `selection.json` within the local freshness window.
   2. Verify zero unresolved blockers for the selected M3 slice.
-  3. Run a live **read-only (`GET`-only) preflight** against source and target to confirm service identities, SKU compatibility, unchanged source items, and non-existence of target entities to be created (fail-closed on any drift or conflict).
-  4. Verify both local log sinks (`migration-private.log` and `migration-ai.jsonl`) are writable before dispatching each target write.
+  3. Run a live **read-only (`GET`-only) preflight** against source and target to confirm service identities, SKU compatibility, unchanged source items (projected metadata + derived `GroupMember` items from `GroupMember` graph relationships, while allowing single current `ApiRevision` defaults and `ID_OCCUPIED` built-in groups verified as `SkipExisting`), non-existence of target entities to be created, and property equivalence on non-link `SkipExisting` targets.
+  4. Verify both local log sinks (`migration-private.log` and `migration-ai.jsonl`) are writable, writing and flushing `RESOURCE_WRITE_STARTED` **before** dispatching each target write.
 
 ---
 

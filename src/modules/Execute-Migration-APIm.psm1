@@ -1,6 +1,6 @@
 #Requires -Version 7.6
 Set-StrictMode -Version Latest
-foreach ($dependency in 'Configuration','Resource-Catalog','Arm-Client','Plan-Approval','Logging') {
+foreach ($dependency in 'Configuration','Resource-Catalog','Azure-Authentication','Arm-Client','Plan-Approval','Logging') {
     Import-Module "$PSScriptRoot/$dependency.psm1" -Scope Local -ErrorAction Stop
 }
 
@@ -13,7 +13,7 @@ function ConvertTo-TargetRelativePath {
 }
 
 function Resolve-ExecutionPayload {
-    param($Contract, [hashtable] $Item, [string] $SourceServiceId, [string] $TargetServiceId, $Settings, [object] $Overrides)
+    param($Contract, [hashtable] $Item, [string] $SourceServiceId, [string] $TargetServiceId, $Settings, [hashtable] $TokenCache, [object] $Overrides)
     $execStates = $Settings.Execution.States
     $codes = $Settings.Errors
     if ($Contract.EmptyBodyRequired) { return @{ Ok = $true; Properties = $null } }
@@ -37,7 +37,7 @@ function Resolve-ExecutionPayload {
     }
     if ($Contract.ResourceType -ceq 'NamedValue' -and $payload.ContainsKey('secret') -and ($payload['secret'] -eq $true)) {
         $secret = $null
-        $secRes = Invoke-ApimSecretRead -SourceResourceId $SourceServiceId -TargetResourceId $TargetServiceId -Role 'Source' -ActionId 'NamedValueListValue' -Mode 'Execute' -Identifiers $Item.Identifiers -Data ([ref]$secret) -Overrides $Overrides
+        $secRes = Invoke-ApimSecretRead -SourceResourceId $SourceServiceId -TargetResourceId $TargetServiceId -Role 'Source' -ActionId 'NamedValueListValue' -Mode 'Execute' -Identifiers $Item.Identifiers -Data ([ref]$secret) -TokenCache $TokenCache -Overrides $Overrides
         if ($secRes.Status -cne $Settings.CollectionStates.Complete) {
             return @{ Ok = $false; Status = $execStates.Failed; Code = $secRes.Code }
         }
@@ -51,7 +51,7 @@ function Resolve-ExecutionPayload {
             }
         }
         $secret = $null
-        $secRes = Invoke-ApimSecretRead -SourceResourceId $SourceServiceId -TargetResourceId $TargetServiceId -Role 'Source' -ActionId 'SubscriptionListSecrets' -Mode 'Execute' -Identifiers $Item.Identifiers -Data ([ref]$secret) -Overrides $Overrides
+        $secRes = Invoke-ApimSecretRead -SourceResourceId $SourceServiceId -TargetResourceId $TargetServiceId -Role 'Source' -ActionId 'SubscriptionListSecrets' -Mode 'Execute' -Identifiers $Item.Identifiers -Data ([ref]$secret) -TokenCache $TokenCache -Overrides $Overrides
         if ($secRes.Status -cne $Settings.CollectionStates.Complete) {
             return @{ Ok = $false; Status = $execStates.Failed; Code = $secRes.Code }
         }
@@ -140,71 +140,76 @@ function Invoke-ApimMigrationExecution {
         return [pscustomobject]@{ Status = $execStates.Failed; Code = $codes.AuditLogFailed; Created = 0; Skipped = 0; Remaining = $total; StoppedTargetId = $null; SecretSafe = $true }
     }
 
-    $preflight = Invoke-ApimExecutionPreflight -Context $context -Overrides $Overrides
-    $pfRecord = @{ Event = $events.PreflightFinished; Status = $preflight.Status }
-    if ($preflight.Code) { $pfRecord.Code = $preflight.Code }
-    if (-not (Invoke-SafeAuditRecord -Session $session -Record $pfRecord)) {
-        return Get-AuditAbortResult -Session $session -Status $execStates.Failed -Code $codes.AuditLogFailed -Created 0 -Skipped 0 -Remaining $total
-    }
-    if ($preflight.Status -cne 'READY') {
-        return Resolve-AuditStoppedResult -Session $session -Status $execStates.Blocked -Code $preflight.Code -Created 0 -Skipped 0 -Remaining $total -Events $events -FailStatus $execStates.Failed -AuditFailCode $codes.AuditLogFailed
-    }
-
-    $catalog = Get-ApimResourceCatalog
-    $writeByType = @{}
-    foreach ($wc in $catalog.WriteContracts) { $writeByType[$wc.ResourceType] = $wc }
-    $ordered = [Collections.Generic.List[hashtable]]::new()
-    for ($ord = 1; $ord -le 11; $ord++) {
-        $bucket = @($preflight.PlanItems | Where-Object { [int]$_.Order -eq $ord })
-        if ($bucket.Count -gt 1) {
-            $sorted = [Collections.Generic.SortedDictionary[string, hashtable]]::new([StringComparer]::OrdinalIgnoreCase)
-            foreach ($b in $bucket) { $sorted[$b.TargetArmId] = $b }
-            $bucket = @($sorted.Values)
+    $tokenCache = @{}
+    try {
+        $preflight = Invoke-ApimExecutionPreflight -Context $context -TokenCache $tokenCache -Overrides $Overrides
+        $pfRecord = @{ Event = $events.PreflightFinished; Status = $preflight.Status }
+        if ($preflight.Code) { $pfRecord.Code = $preflight.Code }
+        if (-not (Invoke-SafeAuditRecord -Session $session -Record $pfRecord)) {
+            return Get-AuditAbortResult -Session $session -Status $execStates.Failed -Code $codes.AuditLogFailed -Created 0 -Skipped 0 -Remaining $total
         }
-        foreach ($b in $bucket) { $ordered.Add($b) }
-    }
-    if ($ordered.Count -ne @($preflight.PlanItems).Count) {
-        return Resolve-AuditStoppedResult -Session $session -Status $execStates.Failed -Code $codes.PreflightDrift -Created 0 -Skipped 0 -Remaining @($preflight.PlanItems).Count -Events $events -FailStatus $execStates.Failed -AuditFailCode $codes.AuditLogFailed
-    }
+        if ($preflight.Status -cne 'READY') {
+            return Resolve-AuditStoppedResult -Session $session -Status $execStates.Blocked -Code $preflight.Code -Created 0 -Skipped 0 -Remaining $total -Events $events -FailStatus $execStates.Failed -AuditFailCode $codes.AuditLogFailed
+        }
 
-    $created = 0
-    $skipped = 0
-    $processed = 0
-    foreach ($item in $ordered) {
-        $payloadRes = $null
-        try {
-            if ($item.Action -ceq 'SkipExisting') {
-                $processed++
-                $skipped++
-                if (-not (Invoke-SafeAuditRecord -Session $session -Record @{ Event = $events.ResourceCreated; Role = 'Target'; ResourceType = $item.ResourceType; Identity = $item.TargetArmId; Status = $execStates.Skipped })) {
+        $catalog = Get-ApimResourceCatalog
+        $writeByType = @{}
+        foreach ($wc in $catalog.WriteContracts) { $writeByType[$wc.ResourceType] = $wc }
+        $ordered = [Collections.Generic.List[hashtable]]::new()
+        for ($ord = 1; $ord -le 11; $ord++) {
+            $bucket = @($preflight.PlanItems | Where-Object { [int]$_.Order -eq $ord })
+            if ($bucket.Count -gt 1) {
+                $sorted = [Collections.Generic.SortedDictionary[string, hashtable]]::new([StringComparer]::OrdinalIgnoreCase)
+                foreach ($b in $bucket) { $sorted[$b.TargetArmId] = $b }
+                $bucket = @($sorted.Values)
+            }
+            foreach ($b in $bucket) { $ordered.Add($b) }
+        }
+        if ($ordered.Count -ne @($preflight.PlanItems).Count) {
+            return Resolve-AuditStoppedResult -Session $session -Status $execStates.Failed -Code $codes.PreflightDrift -Created 0 -Skipped 0 -Remaining @($preflight.PlanItems).Count -Events $events -FailStatus $execStates.Failed -AuditFailCode $codes.AuditLogFailed
+        }
+
+        $created = 0
+        $skipped = 0
+        $processed = 0
+        foreach ($item in $ordered) {
+            $payloadRes = $null
+            try {
+                if ($item.Action -ceq 'SkipExisting') {
+                    $processed++
+                    $skipped++
+                    if (-not (Invoke-SafeAuditRecord -Session $session -Record @{ Event = $events.ResourceCreated; Role = 'Target'; ResourceType = $item.ResourceType; Identity = $item.TargetArmId; Status = $execStates.Skipped })) {
+                        return Get-AuditAbortResult -Session $session -Status $execStates.Failed -Code $codes.AuditLogFailed -Created $created -Skipped $skipped -Remaining ($ordered.Count - $processed) -StoppedTargetId $item.TargetArmId
+                    }
+                    continue
+                }
+                $wc = $writeByType[$item.ResourceType]
+                $payloadRes = Resolve-ExecutionPayload -Contract $wc -Item $item -SourceServiceId $context.SourceServiceId -TargetServiceId $context.TargetServiceId -Settings $settings -TokenCache $tokenCache -Overrides $Overrides
+                if (-not $payloadRes.Ok) {
+                    return Resolve-AuditStoppedResult -Session $session -Status $payloadRes.Status -Code $payloadRes.Code -Created $created -Skipped $skipped -Remaining ($ordered.Count - $processed) -Events $events -FailStatus $execStates.Failed -AuditFailCode $codes.AuditLogFailed -StoppedTargetId $item.TargetArmId
+                }
+                if (-not (Invoke-SafeAuditRecord -Session $session -Record @{ Event = $events.WriteStarted; Role = 'Target'; ResourceType = $item.ResourceType; Identity = $item.TargetArmId })) {
                     return Get-AuditAbortResult -Session $session -Status $execStates.Failed -Code $codes.AuditLogFailed -Created $created -Skipped $skipped -Remaining ($ordered.Count - $processed) -StoppedTargetId $item.TargetArmId
                 }
-                continue
+                $writeRes = Invoke-ApimTargetCreate -SourceResourceId $context.SourceServiceId -TargetResourceId $context.TargetServiceId -ResourceType $item.ResourceType -Identifiers $item.Identifiers -PlanItem $item -Properties $payloadRes.Properties -TokenCache $tokenCache -Overrides $Overrides
+                $payloadRes.Properties = $null
+                $itemRec = @{ Event = $events.ResourceCreated; Role = 'Target'; ResourceType = $item.ResourceType; Identity = $item.TargetArmId; Status = $writeRes.Status }
+                if ($writeRes.Code) { $itemRec.Code = $writeRes.Code }
+                if (-not (Invoke-SafeAuditRecord -Session $session -Record $itemRec)) {
+                    return Get-AuditAbortResult -Session $session -Status $execStates.Failed -Code $codes.AuditLogFailed -Created $created -Skipped $skipped -Remaining ($ordered.Count - $processed) -StoppedTargetId $item.TargetArmId
+                }
+                if ($writeRes.Status -cne $execStates.Created) {
+                    return Resolve-AuditStoppedResult -Session $session -Status $writeRes.Status -Code $writeRes.Code -Created $created -Skipped $skipped -Remaining ($ordered.Count - $processed) -Events $events -FailStatus $execStates.Failed -AuditFailCode $codes.AuditLogFailed -StoppedTargetId $item.TargetArmId
+                }
+                $created++
+                $processed++
+            } catch {
+                if ($null -ne $payloadRes) { $payloadRes.Properties = $null }
+                return Resolve-AuditStoppedResult -Session $session -Status $execStates.Failed -Code $codes.HttpFailed -Created $created -Skipped $skipped -Remaining ($ordered.Count - $processed) -Events $events -FailStatus $execStates.Failed -AuditFailCode $codes.AuditLogFailed -StoppedTargetId $item.TargetArmId
             }
-            $wc = $writeByType[$item.ResourceType]
-            $payloadRes = Resolve-ExecutionPayload -Contract $wc -Item $item -SourceServiceId $context.SourceServiceId -TargetServiceId $context.TargetServiceId -Settings $settings -Overrides $Overrides
-            if (-not $payloadRes.Ok) {
-                return Resolve-AuditStoppedResult -Session $session -Status $payloadRes.Status -Code $payloadRes.Code -Created $created -Skipped $skipped -Remaining ($ordered.Count - $processed) -Events $events -FailStatus $execStates.Failed -AuditFailCode $codes.AuditLogFailed -StoppedTargetId $item.TargetArmId
-            }
-            if (-not (Invoke-SafeAuditRecord -Session $session -Record @{ Event = $events.WriteStarted; Role = 'Target'; ResourceType = $item.ResourceType; Identity = $item.TargetArmId })) {
-                return Get-AuditAbortResult -Session $session -Status $execStates.Failed -Code $codes.AuditLogFailed -Created $created -Skipped $skipped -Remaining ($ordered.Count - $processed) -StoppedTargetId $item.TargetArmId
-            }
-            $writeRes = Invoke-ApimTargetCreate -SourceResourceId $context.SourceServiceId -TargetResourceId $context.TargetServiceId -ResourceType $item.ResourceType -Identifiers $item.Identifiers -PlanItem $item -Properties $payloadRes.Properties -Overrides $Overrides
-            $payloadRes.Properties = $null
-            $itemRec = @{ Event = $events.ResourceCreated; Role = 'Target'; ResourceType = $item.ResourceType; Identity = $item.TargetArmId; Status = $writeRes.Status }
-            if ($writeRes.Code) { $itemRec.Code = $writeRes.Code }
-            if (-not (Invoke-SafeAuditRecord -Session $session -Record $itemRec)) {
-                return Get-AuditAbortResult -Session $session -Status $execStates.Failed -Code $codes.AuditLogFailed -Created $created -Skipped $skipped -Remaining ($ordered.Count - $processed) -StoppedTargetId $item.TargetArmId
-            }
-            if ($writeRes.Status -cne $execStates.Created) {
-                return Resolve-AuditStoppedResult -Session $session -Status $writeRes.Status -Code $writeRes.Code -Created $created -Skipped $skipped -Remaining ($ordered.Count - $processed) -Events $events -FailStatus $execStates.Failed -AuditFailCode $codes.AuditLogFailed -StoppedTargetId $item.TargetArmId
-            }
-            $created++
-            $processed++
-        } catch {
-            if ($null -ne $payloadRes) { $payloadRes.Properties = $null }
-            return Resolve-AuditStoppedResult -Session $session -Status $execStates.Failed -Code $codes.HttpFailed -Created $created -Skipped $skipped -Remaining ($ordered.Count - $processed) -Events $events -FailStatus $execStates.Failed -AuditFailCode $codes.AuditLogFailed -StoppedTargetId $item.TargetArmId
         }
+    } finally {
+        Clear-ApimTokenCache -TokenCache $tokenCache
     }
 
     if (-not (Invoke-SafeAuditRecord -Session $session -Record @{ Event = $events.ExecutionFinished; Status = $settings.CollectionStates.Complete })) {

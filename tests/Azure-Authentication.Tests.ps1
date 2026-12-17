@@ -74,6 +74,24 @@ Describe 'Explicit subscription credentials' {
         Mock -ModuleName Azure-Authentication Invoke-AzTokenProcess { throw 'SyntheticCanary' }
         { Get-ApimReadToken $one $one } | Should -Throw -ExpectedMessage 'AUTHENTICATION_FAILED'
     }
+
+    It 'reuses fresh cached tokens within a run, refreshes near expiry, and disposes safely' {
+        $cache = @{}
+        $t1 = Get-ApimReadToken -Subscription $one -PeerSubscription $two -TokenCache $cache
+        $t2 = Get-ApimReadToken -Subscription $two -PeerSubscription $one -TokenCache $cache
+        $t1.Dispose()
+        $t2.Dispose()
+        Should -Invoke Invoke-AzTokenProcess -ModuleName Azure-Authentication -Exactly -Times 2
+
+        $cache[$one.ToString('D')].ExpiresOn = [DateTimeOffset]::UtcNow.AddSeconds(60).ToUnixTimeSeconds()
+        $t3 = Get-ApimReadToken -Subscription $one -PeerSubscription $one -TokenCache $cache
+        $t3.Dispose()
+        Should -Invoke Invoke-AzTokenProcess -ModuleName Azure-Authentication -Exactly -Times 3
+
+        Clear-ApimTokenCache -TokenCache $cache
+        $cache.Count | Should -Be 0
+        Clear-ApimTokenCache -TokenCache $null
+    }
 }
 
 Describe 'CLI response shape' {

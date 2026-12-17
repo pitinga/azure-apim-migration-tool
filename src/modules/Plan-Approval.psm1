@@ -288,7 +288,16 @@ function Test-ApimExecutionApproval {
             if ($gb -in $globalBlockers) { throw 'Global blocker.' }
         }
         foreach ($child in @($review.Scope.Source.Children)) {
-            if ($child.OutsideClosure.Count -gt 0) { throw 'Child scope gap.' }
+            if ($child.OutsideClosure.Count -eq 0) { continue }
+            if ($child.Type -ceq 'ApiRevision') {
+                foreach ($revId in @($child.OutsideClosure)) {
+                    if (-not $sourceIndex.ContainsKey($revId) -or ($sourceIndex[$revId].Metadata['isCurrent'] -ne $true)) {
+                        throw 'Child scope gap.'
+                    }
+                }
+                continue
+            }
+            throw 'Child scope gap.'
         }
         foreach ($assoc in @($review.Scope.Source.Associations)) {
             if ($assoc.Evidence -cin 'INCONSISTENT','UNRESOLVED','MISSING_EDGE') { throw 'Association gap.' }
@@ -339,7 +348,7 @@ function Invoke-ApimLiveResourceCheck {
     #>
     [CmdletBinding()]
     [OutputType([hashtable])]
-    param([string] $SourceId, [string] $TargetId, [string] $Role, $Entry, [string] $ExpectedArmId, [hashtable] $WriteIds, [object] $Overrides)
+    param([string] $SourceId, [string] $TargetId, [string] $Role, $Entry, [string] $ExpectedArmId, [hashtable] $WriteIds, [hashtable] $TokenCache = $null, [object] $Overrides)
     $data = $null
     if ($null -ne $Entry.Detail) {
         $detailIds = @{}
@@ -347,7 +356,7 @@ function Invoke-ApimLiveResourceCheck {
             $k = $m.Groups[1].Value
             $detailIds[$k] = $WriteIds[$k]
         }
-        $read = Invoke-ApimInventoryRead -SourceResourceId $SourceId -TargetResourceId $TargetId -Role $Role -ResourceType $Entry.ResourceType -Operation 'Detail' -Identifiers $detailIds -Data ([ref]$data) -Overrides $Overrides
+        $read = Invoke-ApimInventoryRead -SourceResourceId $SourceId -TargetResourceId $TargetId -Role $Role -ResourceType $Entry.ResourceType -Operation 'Detail' -Identifiers $detailIds -Data ([ref]$data) -TokenCache $TokenCache -Overrides $Overrides
         $rec = if ($read.Status -ceq 'COMPLETE' -and @($data).Count -gt 0) { @($data)[-1] } else { $null }
         return @{ Read = $read; Exists = ($null -ne $rec); Record = $rec }
     }
@@ -356,7 +365,7 @@ function Invoke-ApimLiveResourceCheck {
         $k = $m.Groups[1].Value
         $discIds[$k] = $WriteIds[$k]
     }
-    $read = Invoke-ApimInventoryRead -SourceResourceId $SourceId -TargetResourceId $TargetId -Role $Role -ResourceType $Entry.ResourceType -Operation 'Discovery' -Identifiers $discIds -Data ([ref]$data) -Overrides $Overrides
+    $read = Invoke-ApimInventoryRead -SourceResourceId $SourceId -TargetResourceId $TargetId -Role $Role -ResourceType $Entry.ResourceType -Operation 'Discovery' -Identifiers $discIds -Data ([ref]$data) -TokenCache $TokenCache -Overrides $Overrides
     $matched = $null
     if ($read.Status -ceq 'COMPLETE') {
         $linkSpec = switch ($Entry.ResourceType) {
@@ -457,6 +466,7 @@ function Invoke-ApimExecutionPreflight {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][hashtable] $Context,
+        [hashtable] $TokenCache = $null,
         [object] $Overrides = @{}
     )
     $settings = Get-ApimConfiguration -Overrides $Overrides
@@ -471,7 +481,7 @@ function Invoke-ApimExecutionPreflight {
     $tgtSvc = $review.TargetServiceId
     foreach ($role in 'Source','Target') {
         $svcData = $null
-        $svcRead = Invoke-ApimInventoryRead -SourceResourceId $srcSvc -TargetResourceId $tgtSvc -Role $role -ResourceType 'Service' -Operation 'Discovery' -Data ([ref]$svcData) -Overrides $Overrides
+        $svcRead = Invoke-ApimInventoryRead -SourceResourceId $srcSvc -TargetResourceId $tgtSvc -Role $role -ResourceType 'Service' -Operation 'Discovery' -Data ([ref]$svcData) -TokenCache $TokenCache -Overrides $Overrides
         if ($svcRead.Status -cne $settings.CollectionStates.Complete -or @($svcData).Count -eq 0) {
             $failCode = $codes.PreflightDrift
             if ($svcRead.Code) { $failCode = $svcRead.Code }
@@ -504,7 +514,7 @@ function Invoke-ApimExecutionPreflight {
             $wc = $writeByType[$item.Type]
             $entry = $entries[$item.Type]
             $ids = Resolve-ApimExecutionIdentifier -WriteContract $wc -Item $item -SourceIndex $Context['SourceIndex'] -SourceServiceId $srcSvc
-            $srcLive = Invoke-ApimLiveResourceCheck -SourceId $srcSvc -TargetId $tgtSvc -Role 'Source' -Entry $entry -ExpectedArmId $item.SourceId -WriteIds $ids -Overrides $Overrides
+            $srcLive = Invoke-ApimLiveResourceCheck -SourceId $srcSvc -TargetId $tgtSvc -Role 'Source' -Entry $entry -ExpectedArmId $item.SourceId -WriteIds $ids -TokenCache $TokenCache -Overrides $Overrides
             if (-not $srcLive.Exists) {
                 return [pscustomobject]@{ Status = $settings.Execution.Blocked; Code = $codes.PreflightDrift; Executable = $false; PreflightPassed = $false; CreateCount = 0; SkipCount = 0; PlanItems = @() }
             }
@@ -513,7 +523,7 @@ function Invoke-ApimExecutionPreflight {
                     return [pscustomobject]@{ Status = $settings.Execution.Blocked; Code = $codes.PreflightDrift; Executable = $false; PreflightPassed = $false; CreateCount = 0; SkipCount = 0; PlanItems = @() }
                 }
             }
-            $tgtLive = Invoke-ApimLiveResourceCheck -SourceId $srcSvc -TargetId $tgtSvc -Role 'Target' -Entry $entry -ExpectedArmId $item.TargetId -WriteIds $ids -Overrides $Overrides
+            $tgtLive = Invoke-ApimLiveResourceCheck -SourceId $srcSvc -TargetId $tgtSvc -Role 'Target' -Entry $entry -ExpectedArmId $item.TargetId -WriteIds $ids -TokenCache $TokenCache -Overrides $Overrides
             if ($tgtLive.Read.Status -notin $settings.CollectionStates.Complete,$settings.CollectionStates.NotFound) {
                 $failCode = $codes.PreflightDrift
                 if ($tgtLive.Read.Code) { $failCode = $tgtLive.Read.Code }
