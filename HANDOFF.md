@@ -326,3 +326,14 @@ License; remaining runtime/dependency compatibility and extended REST contracts;
   - `tests/Plan-Approval.Tests.ps1` + `tests/Security-Boundary.Tests.ps1`: **37/37 executed passed** (3 Linux-only permission tests skipped), **388/388 commands (100%)** in `src/modules/Plan-Approval.psm1`.
   - `PSScriptAnalyzer 1.25.0` and `tests/Distribution.Tests.ps1` verified against staged Git index.
 - **Next step**: **M3-5** — streaming dual audit logs (`Anonymization.psm1` / `Logging.psm1`) and `Execute-Migration-APIm.psm1`.
+
+## 2026-12-17 — M3-5 complete offline (`feature/m3-execution-poc`, Draft PR #2)
+
+- Base `c24954c` on `feature/m3-execution-poc`. Implemented **M3-5** offline (`Execute-Migration-APIm.psm1` + streaming `Logging.psm1` / `Anonymization.psm1` sessions):
+  - Extended `src/modules/Logging.psm1` and `src/modules/Anonymization.psm1` with `Open-ApimDiagnosticSession`, `Write-ApimDiagnosticRecord`, and `Close-ApimDiagnosticSession` (`-Phase 'Inventory'|'Execute'|'Validate'`, plus `-Abort` handle-safe abort path) preserving non-replacing atomic `.pending` publication and strict pseudonymized event allowlists.
+  - Created `src/modules/Execute-Migration-APIm.psm1` exporting `Invoke-ApimMigrationExecution`: re-verifies `Test-ApimExecutionApproval` and `Invoke-ApimExecutionPreflight`, opens required dual audit logging before any target call, orders items `1..11` with ordinal case-insensitive `TargetArmId` tie-breaking, skips verified `SkipExisting` items, blocks Key Vault Named Values, transfers secret Named Values (`listValue`) and Subscription `primaryKey`/`secondaryKey` (`listSecrets`) strictly in memory, remaps `scope`/`ownerId` service prefixes to target-relative paths, and fail-stops without deletions or rollback on any HTTP/LRO/audit failure.
+  - Registered `Execute-Migration-APIm` (18th module) in `scripts/Build-Distribution.ps1`, `tests/Security-Boundary.Tests.ps1`, and `tests/Distribution.Tests.ps1`.
+- Verification on native Windows (PowerShell 7.7.1, Pester 6.3.0, PSScriptAnalyzer 1.25.0):
+  - `tests/Logging.Tests.ps1` + `tests/Execute-Migration.Tests.ps1` + `tests/Security-Boundary.Tests.ps1` + `tests/Distribution.Tests.ps1`: **100% command coverage (406/406)** across `Anonymization.psm1`, `Logging.psm1`, and `Execute-Migration-APIm.psm1`, 0 PSScriptAnalyzer findings.
+- No live Azure access or writes, permission changes, operational data transfer, signing, merge or release. P0 ZERO AZURE DELETIONS remains mandatory.
+- **Next step**: **M3-6** — implement `Validate-Migration-APIm.psm1` (read-only post-migration comparison and secret-safe key verification).

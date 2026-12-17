@@ -39,6 +39,7 @@ function ConvertTo-ApimDiagnostic {
     param([object] $Record, [object] $Context)
     $config = $Context.Settings
     $events = $config.Events
+    $phase = if ($Context.ContainsKey('Phase')) { [string]$Context.Phase } else { $config.Mode }
     if ($Record -isnot [Collections.IDictionary]) { throw 'Expected event dictionary.' }
     $fields = [Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal)
     foreach ($pair in $Record.psbase.GetEnumerator()) {
@@ -46,11 +47,13 @@ function ConvertTo-ApimDiagnostic {
         $fields.Add($pair.Key, $pair.Value)
     }
     $kind = Get-AllowedString $fields['Event'] $events.Values
-    $row = [ordered]@{schemaVersion=$config.Schemas.AiLog; phase=$config.Mode; event=$kind}
+    $row = [ordered]@{schemaVersion=$config.Schemas.AiLog; phase=$phase; event=$kind}
+    $resourceEvents = @($events.RetryScheduled,$events.CollectionFinished,$events.ResourceCreated)
+    $statusEvents = @($events.CollectionFinished,$events.InventoryFinished,$events.PreflightFinished,$events.ResourceCreated,$events.ExecutionStopped,$events.ExecutionFinished,$events.ValidationFinished)
     $required = @('Event')
-    if ($kind -in $events.RetryScheduled,$events.CollectionFinished) { $required += 'Role','ResourceType','Identity' }
+    if ($kind -in $resourceEvents) { $required += 'Role','ResourceType','Identity' }
     if ($kind -eq $events.RetryScheduled) { $required += 'Retry' }
-    if ($kind -in $events.CollectionFinished,$events.InventoryFinished) {
+    if ($kind -in $statusEvents) {
         $required += 'Status'
         if ($fields.ContainsKey('Code')) { $required += 'Code' }
     }
@@ -59,7 +62,7 @@ function ConvertTo-ApimDiagnostic {
         if (-not $fields.ContainsKey($key)) { throw 'Missing field.' }
     }
     $role = $null
-    if ($kind -in $events.RetryScheduled,$events.CollectionFinished) {
+    if ($kind -in $resourceEvents) {
         $role = Get-AllowedString $fields['Role'] @('Source','Target')
         $type = Get-AllowedString $fields['ResourceType'] $Context.Types
         $identity = $fields['Identity']
@@ -76,11 +79,16 @@ function ConvertTo-ApimDiagnostic {
         }
         $row.retry = [Convert]::ToInt32($retry)
     }
-    if ($kind -in $events.CollectionFinished,$events.InventoryFinished) {
-        $row.status = Get-AllowedString $fields['Status'] $config.CollectionStates.Values
+    if ($kind -in $statusEvents) {
+        $allowedStates = if ($kind -in $events.CollectionFinished,$events.InventoryFinished) {
+            @($config.CollectionStates.Values)
+        } else {
+            @($config.CollectionStates.Values) + @($config.Execution.States.Values) + @('READY','MATCH','DRIFT','INCOMPLETE')
+        }
+        $row.status = Get-AllowedString $fields['Status'] $allowedStates
         if ($fields.ContainsKey('Code')) {
             $row.code = Get-AllowedString $fields['Code'] $config.Errors.Values
-            if ($row.status -eq $config.CollectionStates.Complete) { throw 'Contradictory status.' }
+            if ($row.status -in $config.CollectionStates.Complete,'READY','MATCH') { throw 'Contradictory status.' }
         }
     }
     # Only validated scalars reach the serializer. Role stays private.

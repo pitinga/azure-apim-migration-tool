@@ -11,7 +11,7 @@ $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $git = (Get-Command git -CommandType Application | Select-Object -First 1).Source
 $launcher = 'Azure-APIm-Migration-Tool.ps1'
 $names = @(
-    'Anonymization','Arm-Client','Azure-Authentication','Capabilities','Configuration',
+    'Anonymization','Arm-Client','Azure-Authentication','Capabilities','Configuration','Execute-Migration-APIm',
     'Inventory-APIm','Inventory-Fields','Inventory-Output','Logging','Plan-Approval','Plan-Migration-APIm','Private-Storage',
     'Relationships','Resource-Catalog','Resource-Identity','Selection-Compatibility','Selection-Scope'
 )
