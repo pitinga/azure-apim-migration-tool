@@ -6,7 +6,7 @@ Scripts auxiliares de build, manutenção, desenvolvimento e automação. Use no
 
 ## M1-14 — Build local
 
-Use PowerShell 7.6 e Git em um checkout confiável. Revise o índice antes de gerar o pacote. O build lê os blobs do índice de Git para o launcher e 13 módulos permitidos, incluindo alterações já adicionadas ao índice. Alterações fora do índice ficam de fora. Não inclua dados operacionais. Aponte $OutputDirectory para uma pasta local existente e confiável, fora do Git e sem arquivo de mesmo nome.
+Use PowerShell 7.6 e Git em um checkout confiável. Revise o índice antes de gerar o pacote. O build lê os blobs do índice de Git para o launcher e 14 módulos permitidos, incluindo alterações já adicionadas ao índice. Alterações fora do índice ficam de fora. Não inclua dados operacionais. Aponte $OutputDirectory para uma pasta local existente e confiável, fora do Git e sem arquivo de mesmo nome.
 
 ```powershell
 pwsh -NoProfile -NonInteractive -File ./scripts/Build-Distribution.ps1 -OutputDirectory $OutputDirectory

@@ -75,10 +75,16 @@ function Get-ApimConfiguration {
         }
         Files = ConvertTo-ReadOnlyMap @{
             PendingSuffix = '.pending'
+            Selection = 'selection.json'
             Source = 'source.json'
             Target = 'target.json'
             PrivateLog = 'migration-private.log'
             AiLog = 'migration-ai.jsonl'
+        }
+        Planning = ConvertTo-ReadOnlyMap @{
+            SelectionLimitBytes = 1MB
+            Failed = 'SELECTION_FAILED'
+            Blocked = 'BLOCKED'
         }
         CollectionStates = ConvertTo-ReadOnlyMap @{
             Complete = 'COMPLETE'

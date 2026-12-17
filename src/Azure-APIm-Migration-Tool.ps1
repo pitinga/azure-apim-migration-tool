@@ -5,10 +5,11 @@
 #>
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][ValidateSet('Inventory','VerifyPackage')][string] $Mode,
+    [Parameter(Mandatory)][ValidateSet('Inventory','VerifyPackage','AnalyzeSelection')][string] $Mode,
     [string] $SourceResourceId,
     [string] $TargetResourceId,
-    [string] $OutputDirectory
+    [string] $OutputDirectory,
+    [string] $InventoryDirectory
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -81,7 +82,15 @@ try {
     $module = Import-Module -Name ([IO.Path]::Combine($folder.FullName,'Inventory-APIm.psm1')) -Scope Local -PassThru -Force
     $command = $module.ExportedCommands['Invoke-ApimInventory']
     if (-not $command) { throw 'Missing entry point.' }
-    if ($Mode -eq 'VerifyPackage') {
+    $planner = Import-Module -Name ([IO.Path]::Combine($folder.FullName,'Plan-Migration-APIm.psm1')) -Scope Local -PassThru -Force
+    $review = $planner.ExportedCommands['Get-ApimSelectionReview']
+    if (-not $review) { throw 'Missing review entry point.' }
+    if ($Mode -eq 'AnalyzeSelection') {
+        $failure = 'REVIEW_FAILED'
+        $data = $null
+        $status = & $review -Directory $InventoryDirectory -Data ([ref]$data)
+        $incomplete = $true
+    } elseif ($Mode -eq 'VerifyPackage') {
         $status = 'PACKAGE_VERIFIED'
     } else {
         $failure = 'INVENTORY_FAILED'

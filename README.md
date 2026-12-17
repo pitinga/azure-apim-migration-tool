@@ -34,6 +34,10 @@ pwsh -NoProfile -NonInteractive -File ./Azure-APIm-Migration-Tool.ps1 -Mode Inve
 
 Exit 0 indicates successful package verification or complete inventory. Exit 2 indicates incomplete inventory. Other execution errors also return nonzero. Expect PARTIAL with the current 46 of 76 eligible types. Never promote a partial result to an approved plan. Keep the entire output private.
 
+## M2 offline selection preview
+
+The [selection guide](docs/plans/feature-selection-v1.md) describes the private selection.json input and the AnalyzeSelection mode. It reviews explicit roots and outgoing dependencies using a verified inventory pair without Azure access. Results remain BLOCKED with exit 2. No executable plan or approval is generated.
+
 ## Navigation
 - [AGENTS.md](AGENTS.md): mandatory governance.
 - [HANDOFF.md](HANDOFF.md): requirements, current checkpoint and next steps.

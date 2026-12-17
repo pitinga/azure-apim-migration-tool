@@ -63,3 +63,9 @@ The HTTP test substitutes an in-memory handler and the CLI fixture uses an isola
 The full offline suite now requires Git and a trusted checkout with the launcher and modules tracked in the index. Use a clean checkout for reproducibility. Distribution.Tests.ps1 builds twice, compares source content, refuses overwrites, verifies standalone operation, tests ten damaged packages, checks cleanup and exercises missing CLI and synthetic CLI denial. Source and package JSON are compared structurally after excluding only run IDs, timestamps and pair digests.
 
 On Linux, 262/262 Pester tests passed including 15 package tests. All 1,799 measured commands in the 13 modules executed. The launcher and build script have separate process and build tests outside that percentage. Nine catalog checks passed. PSScriptAnalyzer found zero issues in 29 PowerShell files. No live authentication, real Azure requests, native Windows verification, signing or release.
+
+## M2-1 through M2-3
+
+Run the same offline gate with all 14 modules tracked. Selection.Tests.ps1 and Relationships.Tests.ps1 exercise pair binding, private in-memory output, invalid selections, dependency traversal and the packaged AnalyzeSelection command without CLI access. A persisted synthetic service policy has four reachable dependencies after an explicit logger exclusion. The exclusion is reported, and the review remains blocked.
+
+Linux, PowerShell 7.6.9, Pester 6.3.0. Passed 279/279 tests, 1,982/1,982 measured module commands, 9/9 native checks. PSScriptAnalyzer 1.25.0 clean on 31 PowerShell files. Build and launcher tests remain outside the module percentage.

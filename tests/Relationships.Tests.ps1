@@ -174,6 +174,27 @@ Describe 'Scoped dual inventory' {
         }
     }
 
+    It 'reviews persisted policy dependencies without selecting unrelated groups or service infrastructure' {
+        Invoke-ApimInventory @run | Should -Be PARTIAL
+        Import-Module "$PSScriptRoot/../src/modules/Plan-Migration-APIm.psm1" -Force
+        $inventory = Get-Content -Raw -LiteralPath (Join-Path $dir 'source.json') | ConvertFrom-Json -AsHashtable
+        $selection = @{
+            pairSha256=$inventory.pairSha256
+            include=@($inventory.resources.ServicePolicy[0].ArmId)
+            exclude=@($inventory.resources.Logger[0].ArmId)
+        }
+        $path = Join-Path $dir 'selection.json'
+        [IO.File]::WriteAllText($path,($selection | ConvertTo-Json))
+        if (-not $IsWindows) { [IO.File]::SetUnixFileMode($path,[IO.UnixFileMode]384) }
+        $details = $null
+        $summary = Get-ApimSelectionReview -Directory $dir -Data ([ref]$details)
+        $summary.Status | Should -Be BLOCKED
+        $summary.HasCycle | Should -BeFalse
+        $summary.Dependencies | Should -Be 4
+        $details.Issues[0].Reason | Should -Be EXCLUDED
+        ($details.Items.Type | Sort-Object) | Should -Be @('Backend','Certificate','NamedValue','PolicyFragment','ServicePolicy')
+    }
+
     It 'keeps schema value fallback in memory only' {
         $script:case = 'valueSchema'
         Invoke-ApimInventory @run | Should -Be PARTIAL

@@ -5,6 +5,7 @@
 *.log
 migration-ai.jsonl
 migration-ai.jsonl.pending
+selection.json
 source.json
 target.json
 source.json.pending

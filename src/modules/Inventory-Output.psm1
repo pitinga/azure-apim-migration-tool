@@ -163,7 +163,7 @@ function Assert-SameJson {
 }
 
 function Assert-InventoryPairContent {
-    param($Bodies)
+    param($Bodies, [ref] $Validated)
     $config = Get-ApimConfiguration
     $catalog = Get-ApimResourceCatalog
     $pair = @{}
@@ -188,6 +188,7 @@ function Assert-InventoryPairContent {
     }
     Assert-SameJson $pair.Target.comparison $assessment.Comparison
     if ($assessment.Comparison.HasGaps -and $pair.Source.status -eq $config.CollectionStates.Complete) { throw 'Hidden gap.' }
+    if ($null -ne $Validated) { $Validated.Value = $pair }
 }
 
 function Publish-InventoryFile {
@@ -258,7 +259,8 @@ function Test-ApimInventoryPair {
     #>
     [CmdletBinding()]
     [OutputType([bool])]
-    param([Parameter(Mandatory)][string] $Directory)
+    param([Parameter(Mandatory)][string] $Directory, [ref] $Data)
+    if ($null -ne $Data) { $Data.Value = $null }
     try {
         Assert-ApimPrivateDirectory $Directory
         $config = Get-ApimConfiguration
@@ -275,7 +277,13 @@ function Test-ApimInventoryPair {
             $bodies[$role] = $text.Substring(0,$text.Length-$Matches[0].Length) + '}'
         }
         if ((Get-PairDigest $bodies) -cne $digest) { return $false }
-        Assert-InventoryPairContent $bodies
+        # Keep the validated snapshot in memory. Never reopen a path after validation.
+        $pair = $null
+        Assert-InventoryPairContent -Bodies $bodies -Validated ([ref]$pair)
+        if ($null -ne $Data) {
+            $pair.Digest = $digest
+            $Data.Value = $pair
+        }
         return $true
     } catch { return $false }
 }
