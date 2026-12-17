@@ -57,7 +57,7 @@ Describe 'Source review of inventory dispatch boundaries' {
 
 Describe 'Isolated source imports' {
     It 'loads each module alone with explicit exports and no unexpected output' {
-        $modules.Count | Should -Be 18
+        $modules.Count | Should -Be 19
         foreach ($module in $modules) {
             $shell = [powershell]::Create()
             try {

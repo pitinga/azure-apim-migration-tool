@@ -337,3 +337,13 @@ License; remaining runtime/dependency compatibility and extended REST contracts;
   - `tests/Logging.Tests.ps1` + `tests/Execute-Migration.Tests.ps1` + `tests/Security-Boundary.Tests.ps1` + `tests/Distribution.Tests.ps1`: **100% command coverage (406/406)** across `Anonymization.psm1`, `Logging.psm1`, and `Execute-Migration-APIm.psm1`, 0 PSScriptAnalyzer findings.
 - No live Azure access or writes, permission changes, operational data transfer, signing, merge or release. P0 ZERO AZURE DELETIONS remains mandatory.
 - **Next step**: **M3-6** — implement `Validate-Migration-APIm.psm1` (read-only post-migration comparison and secret-safe key verification).
+
+## 2026-12-17 — M3-6 complete offline (`feature/m3-execution-poc`, Draft PR #2)
+
+- Base `8e2e9a9` on `feature/m3-execution-poc`. Implemented **M3-6** offline (`Validate-Migration-APIm.psm1`):
+  - Created `src/modules/Validate-Migration-APIm.psm1` exporting `Invoke-ApimMigrationValidation`: compares all 11 selected M3 resource types between live `Source` and `Target` via `GET`-only `Invoke-ApimInventoryRead`, preserves and ignores extra APIM service-generated associations on `Product`s, skips secret fields in property diffs, compares Subscription `primaryKey` and `secondaryKey` strictly in memory via `[Security.Cryptography.CryptographicOperations]::FixedTimeEquals` and `Invoke-ApimSecretRead -Mode Validate` with immediate byte-array clearing (`[Array]::Clear`), emits boolean-only match/mismatch outcomes without leaking secret canaries, keeps runtime checks opt-in (`SKIPPED_NOT_REQUESTED` / `DEFERRED_REQUIRES_LIVE_GATEWAY`), and streams dual `Validate` audit logs with handle-safe `-Abort` handling.
+  - Registered `Validate-Migration-APIm` (19th module) in `scripts/Build-Distribution.ps1`, `tests/Security-Boundary.Tests.ps1`, and `tests/Distribution.Tests.ps1`.
+- Verification on native Windows (PowerShell 7.7.1, Pester 6.3.0, PSScriptAnalyzer 1.25.0):
+  - `tests/Validate-Migration.Tests.ps1` + `tests/Security-Boundary.Tests.ps1` + `tests/Distribution.Tests.ps1`: **100% command coverage (274/274)** in `Validate-Migration-APIm.psm1`, 0 PSScriptAnalyzer findings.
+- No live Azure access or writes, permission changes, operational data transfer, signing, merge or release. P0 ZERO AZURE DELETIONS remains mandatory.
+- **Next step**: **M3-7** — wire `-Mode Execute` and `-Mode Validate` into `src/Azure-APIm-Migration-Tool.ps1`, verify full offline suite, coverage, PSSA, standalone `VerifyPackage`, and update PR #2.
