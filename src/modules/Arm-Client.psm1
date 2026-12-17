@@ -60,13 +60,21 @@ function Invoke-ArmGuardedHttp {
         default { throw 'P0 guard blocked verb.' }
     }
     $catalog = Get-ApimResourceCatalog
-    foreach ($forbidden in $catalog.ForbiddenActions) {
-        if ($Address.AbsolutePath -match "(?i)/$forbidden(?:/|\z)") { throw 'P0 guard blocked action.' }
+    if ($Method -ceq 'POST') {
+        foreach ($forbidden in $catalog.ForbiddenActions) {
+            if ($Address.AbsolutePath -match "(?i)/$forbidden(?:/|\z)") { throw 'P0 guard blocked action.' }
+        }
+        $allowedPost = $false
+        foreach ($secret in $catalog.SecretReadContracts) {
+            $suffix = '/' + $secret.Path.Split('/')[-1]
+            if ($Address.AbsolutePath.EndsWith($suffix, [StringComparison]::OrdinalIgnoreCase)) { $allowedPost = $true }
+        }
+        if (-not $allowedPost) { throw 'P0 guard blocked action.' }
     }
     $hasIfNoneMatch = $false
     foreach ($entry in $Headers.psbase.GetEnumerator()) {
-        if ($entry.Key -ieq 'If-Match') { throw 'P0 guard blocked header.' }
-        if ($entry.Key -ieq 'If-None-Match' -and $entry.Value -ceq '*') { $hasIfNoneMatch = $true }
+        if ($entry.Key -ine 'If-None-Match' -or $entry.Value -cne '*') { throw 'P0 guard blocked header.' }
+        $hasIfNoneMatch = $true
     }
     if ($RequireIfNoneMatch -and -not $hasIfNoneMatch) { throw 'P0 guard missing precondition.' }
     if ($Method -ceq 'POST' -and -not [string]::IsNullOrEmpty($Body)) { throw 'P0 guard blocked body.' }
@@ -419,7 +427,13 @@ function Invoke-ApimTargetCreate {
                     return $result
                 }
             }
-            if ($contract.ResourceType -ceq 'Subscription' -and $Properties.ContainsKey('scope') -and [string]$Properties['scope'] -ieq '/apis') {
+            if ($contract.ResourceType -ceq 'Group' -and $Properties.ContainsKey('type') -and [string]$Properties['type'] -ieq 'system') {
+                return $result
+            }
+            if ($contract.ResourceType -ceq 'ApiPolicy' -and (-not $Properties.ContainsKey('format') -or ([string]$Properties['format'] -cnotin 'rawxml','xml'))) {
+                return $result
+            }
+            if ($contract.ResourceType -ceq 'Subscription' -and $Properties.ContainsKey('scope') -and [string]$Properties['scope'] -cnotmatch '\A/(?:products|apis)/[A-Za-z0-9_.~@-]+\z') {
                 return $result
             }
             $bodyJson = ConvertTo-Json -InputObject @{ properties = $Properties } -Depth 16 -Compress -WarningAction Stop -ErrorAction Stop

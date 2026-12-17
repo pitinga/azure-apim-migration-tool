@@ -301,3 +301,17 @@ License; remaining runtime/dependency compatibility and extended REST contracts;
   - `tests/Distribution.Tests.ps1`: verified against staged Git index after M3-2 edits.
 - No live Azure access or writes, permission changes, operational data transfer, signing, merge or release. Write modes remain **BLOCKED** until M3-3 passes.
 - **Next step**: **M3-3** — implement the synthetic adversarial P0 zero-deletion qualification gate (`tests/P0-ZeroDeletion.Tests.ps1`) with HTTP request recording and an in-memory APIM state model.
+
+## 2026-12-17 — M3-3 complete offline (`feature/m3-execution-poc`, Draft PR #2)
+
+- Base `aae1c18` on `feature/m3-execution-poc`. Pushed M3-1 (`5f38480`) and M3-2 (`aae1c18`) and opened Draft PR #2. Requested GitHub Copilot review (`6399972522`, `2026-12-17T20:50:09Z`), which did not run due to exhausted user review quota (gate remains pending).
+- Completed **M3-3** offline via TDD (`tests/P0-ZeroDeletion.Tests.ps1` + sharp-edge hardening in `src/modules/Arm-Client.psm1`):
+  - Built `P0RecorderState` + `P0StateRecordingHandler` in `tests/P0-ZeroDeletion.Tests.ps1` exercising: last-mile guard blocking of forbidden verbs (`DELETE`/`PATCH`/`HEAD`/`OPTIONS`/`TRACE`), header smuggling (`If-Match`, `X-HTTP-Method-Override`, `X-Method-Override`, non-wildcard `If-None-Match`), unlisted/key-regeneration `POST` actions, full 11-resource additive slice with pre-existing resource preservation and Product service-generated side-effect preservation (`administrators` group link + auto-generated subscription), OpenAPI reimport & `xml-link`/`rawxml-link` policy blocking, `system` group blocking, broad/source-scoped subscription blocking, approval bypass blocking, `412`/`409`/`504` fail-stop without retries, idempotent link rerun (`201`→`200`), synthetic secret-canary isolation and fail-closed log sink checks (`Write-ApimDiagnosticLog`), and static AST zero-bypass verification across all 17 modules.
+  - Hardened 5 sharp edges in `src/modules/Arm-Client.psm1` (strict `If-None-Match: *` header allowlist, strict `POST` path allowlist from `SecretReadContracts`, `Group` `type=system` rejection, `ApiPolicy` `rawxml`/`xml` format allowlist, and strict service-relative `Subscription` `scope` allowlist).
+- Verification on native Windows (PowerShell 7.7.1, Pester 6.3.0, PSScriptAnalyzer 1.25.0):
+  - `tests/P0-ZeroDeletion.Tests.ps1` + `tests/Arm-Client.Tests.ps1` + `tests/Security-Boundary.Tests.ps1` + `tests/Boundaries.Tests.ps1`: **63/63 passed**, **469/469 commands (100%)** in `src/modules/Arm-Client.psm1`.
+  - `tests/Test-ResourceCatalog.ps1`: **9/9** native catalog checks passed.
+  - `PSScriptAnalyzer 1.25.0`: **38 files scanned, 0 findings**.
+  - `tests/Distribution.Tests.ps1`: verified against staged Git index after M3-3 edits.
+- No live Azure access or writes, permission changes, operational data transfer, signing, merge or release. Execution engine (`M3-5`) and approval (`M3-4`) remain unimplemented until M3-4/M3-5.
+- **Next step**: **M3-4** — implement distinct execution-approval contract (`execution-approval.json` / `APPROVE_EXECUTION_ADDITIVE_ONLY`) in `Plan-Approval.psm1` and live read-only (`GET`-only) preflight drift revalidation.
