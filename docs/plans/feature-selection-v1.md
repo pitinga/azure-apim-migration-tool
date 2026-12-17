@@ -1,6 +1,6 @@
 ---
 goal: "Review an explicit selection and dependencies offline"
-version: "1.3"
+version: "1.4"
 date_created: "2026-12-17"
 last_updated: "2026-12-17"
 owner: "contributor"
@@ -28,7 +28,7 @@ tags: [planning, security, m2]
 | M2-4 | Review child coverage, explicit links, access implications and effective policy evidence by resource type | Complete offline |
 | M2-5 | Evaluate mandatory capabilities, quotas, conflicts, equivalence and blocked dependents | Complete offline |
 | M2-6 | Generate a private reviewable plan, bind explicit approval to its immutable content and require freshness checks | Complete offline |
-| M2-7 | Verify negative cases, deterministic results, confidentiality and package parity before further stages | Pending |
+| M2-7 | Verify negative cases, deterministic results, confidentiality and package parity before further stages | Complete offline |
 | M2-8 | Request GitHub Copilot code review of the final M2 PR head, triage findings and reverify applicable fixes before M3 | Pending; required |
 
 ## 3. Input and alternatives
@@ -53,7 +53,7 @@ DEP-001 — Use the [M1 inventory contract](../specifications/inventory-output-v
 pwsh -NoProfile -NonInteractive -File ./Azure-APIm-Migration-Tool.ps1 -Mode AnalyzeSelection -InventoryDirectory $privateDirectory
 ```
 
-Valid analysis returns an aggregate summary and exit 2. Invalid input produces an error and nonzero exit. Issues counts unresolved or rejected outgoing edges. HasCycle, inventory gaps and target evidence are separate. Zero issues never grants authorization. AnalyzeSelection creates no plan, logs or approval files. The separate CreatePlan and VerifyApproval modes are described below.
+Valid analysis returns an aggregate JSON summary and exit 2. Invalid input produces an error and nonzero exit. Issues counts unresolved or rejected outgoing edges. HasCycle, inventory gaps and target evidence are separate. Zero issues never grants authorization. AnalyzeSelection creates no plan, logs or approval files. The separate CreatePlan and VerifyApproval modes are described below.
 
 For local inspection from the checkout, hold detailed data in memory. Treat the entire result as private.
 
@@ -140,6 +140,14 @@ VerifyApproval checks strict approval shape (duplicate, additional or invalid fi
 The initial fixed, conservative freshness bound is strictly less than 60 minutes from the inventory's capturedAtUtc through local generation and verification. Future/expired timestamps are rejected. The inventory timestamp is assigned during output preparation after collection, not the age of every cloud read. The bound is a local clock check only: it cannot prove live source/target freshness, file provenance, operator identity or signature. The trust boundary is the local operator and private directory; the file digest does not defend against an actor who can rewrite every trusted input. Live revalidation and actual create qualification are separate future gates; no override or force option exists.
 
 The configuration limits plan.json to 64 MiB and approval.json to 8 KiB; these are byte-size limits, not a bound on all computation or memory during review. Both standalone modes return a small JSON status with no private IDs/digests, exit 2 even for successful creation or acknowledgment, and fail nonzero with a generic error on invalid input. Successful VerifyApproval means ReviewApproved=true, Status=BLOCKED and Executable=false. It is not permission to migrate, reuse, overwrite, delete, or approve changes in Azure. An unsigned decision is not an execution authorization or a transferable token.
+
+### M2-7 — Final offline verification
+
+Persisted resources must match the catalog route and parent scope for their physical type, related view or revision. Reject forged type/route combinations even with recomputed pair checksums, reserved managed gateway identities, non-singleton policy names and revision suffixes on non-API identities. This is a structural validation, not proof of provenance, complete edge evidence or live state. The verified inventory must still come from a trusted private directory.
+
+AnalyzeSelection, CreatePlan and VerifyApproval emit aggregate JSON only. A complex synthetic graph including explicit physical links, old API revisions, service policy dependencies and an explicitly excluded logger exercises module and independently extracted package parity, exact plan SHA-256 equality, and no reuse or execution authorization. Invalid packaged operations return a generic failure; no private input, identity or digest is printed and existing files are retained. Tests also cover dangling pending links, linked review inputs and competing plan publication.
+
+Debian 13, PowerShell 7.6.9, Pester 6.3.0: 333/333 synthetic tests, 2,839/2,839 measured commands (100%) in 17 modules; 9/9 native catalog checks; PSScriptAnalyzer 1.25.0 zero findings on 37 files. Final suite and standalone VerifyPackage passed with network isolation and telemetry opt-out. Native Windows, large-inventory performance, live Azure and actual side effects remain unverified. P0 ZERO AZURE DELETIONS remains mandatory. No migration engine, permissions change, merge, signing or release.
 
 ### M2-8 — Copilot review gate
 

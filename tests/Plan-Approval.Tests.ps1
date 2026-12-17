@@ -113,6 +113,42 @@ Describe 'Immutable local review plan' {
         [IO.File]::ReadAllText($occupied) | Should -BeExactly 'SyntheticCanary'
     }
 
+    It 'rejects a dangling <_> sibling without altering the link' -ForEach 'plan','approval' -Skip:$IsWindows {
+        $occupied = if ($_ -eq 'plan') { $script:planPath + $settings.Files.PendingSuffix } else { $script:approvalPath + $settings.Files.PendingSuffix }
+        $missing = Join-Path $dir 'missing'
+        [void][IO.File]::CreateSymbolicLink($occupied,$missing)
+        { Export-ApimReviewPlan -Directory $dir } | Should -Throw -ExpectedMessage PLAN_FAILED
+        [IO.FileInfo]::new($occupied).LinkTarget | Should -BeExactly $missing
+        [IO.Path]::Exists($script:planPath) | Should -BeFalse
+    }
+
+    It 'rejects linked review inputs and preserves the original plan and approval' -Skip:$IsWindows {
+        $null = Export-ApimReviewPlan -Directory $dir
+        Write-TestApproval -Directory $dir -Digest (Get-TestPlanDigest $dir)
+        foreach ($path in $script:planPath,$script:approvalPath) {
+            $hash = (Get-FileHash -LiteralPath $path).Hash
+            $original = $path + '.original'
+            [IO.File]::Move($path,$original,$false)
+            [void][IO.File]::CreateSymbolicLink($path,$original)
+            { Test-ApimReviewApproval -Directory $dir } | Should -Throw -ExpectedMessage APPROVAL_FAILED
+            (Get-FileHash -LiteralPath $original).Hash | Should -BeExactly $hash
+            [IO.File]::Move($path,($path + '.link'),$false)
+            [IO.File]::Move($original,$path,$false)
+        }
+    }
+
+    It 'never overwrites a competing plan publisher after preflight' {
+        Import-Module "$PSScriptRoot/../src/modules/Private-Storage.psm1" -Force
+        Mock -ModuleName Plan-Approval Open-ApimPrivateWriter {
+            [IO.File]::WriteAllText($script:planPath,'SyntheticCanary')
+            Private-Storage\Open-ApimPrivateWriter -Path $Path
+        }
+        { Export-ApimReviewPlan -Directory $dir } | Should -Throw -ExpectedMessage PLAN_FAILED
+        [IO.File]::ReadAllText($script:planPath) | Should -BeExactly 'SyntheticCanary'
+        [IO.Path]::Exists($script:planPath + $settings.Files.PendingSuffix) | Should -BeTrue
+        [IO.Path]::Exists($script:approvalPath) | Should -BeFalse
+    }
+
     It 'rejects invalid approval: <_>' -ForEach 'wrongDigest','wrongDecision','wrongVersion','duplicate','extra','badJson','oversized','invalidDigest','wrongType','missingField','tampered','rehashed','changedSelection','changedPair','pendingPlan','pendingApproval' {
         $case = $_
         $null = Export-ApimReviewPlan -Directory $dir
@@ -195,6 +231,38 @@ Describe 'Immutable local review plan' {
             # Windows ACL behavior is separately covered by platform-specific private storage tests.
             Test-ApimReviewApproval -Directory $dir | Select-Object -ExpandProperty Executable | Should -BeFalse
         }
+    }
+
+    It 'fails closed in all offline packaged modes without leaking invalid input or changing files' {
+        $packageDirectory = Get-PrivateTestDirectory
+        $package = & "$PSScriptRoot/../scripts/Build-Distribution.ps1" -OutputDirectory $packageDirectory
+        $null = Export-ApimReviewPlan -Directory $dir
+        Write-TestApproval -Directory $dir -Digest (Get-TestPlanDigest $dir)
+        Write-PrivateTestFile -Path (Join-Path $dir $settings.Files.Selection) -Text '{"SyntheticCanary":"invalid"}'
+        $before = @(Get-ChildItem -LiteralPath $dir -File | Get-FileHash)
+        foreach ($mode in 'AnalyzeSelection','CreatePlan','VerifyApproval') {
+            $start = [Diagnostics.ProcessStartInfo]::new((Get-Process -Id $PID).Path)
+            $start.UseShellExecute = $false
+            $start.RedirectStandardOutput = $true
+            $start.RedirectStandardError = $true
+            $start.Environment['PATH'] = $TestDrive
+            foreach ($part in '-NoProfile','-NonInteractive','-File',$package.Path,'-Mode',$mode,'-InventoryDirectory',$dir) {
+                $start.ArgumentList.Add($part)
+            }
+            $child = [Diagnostics.Process]::Start($start)
+            try {
+                $stdout = $child.StandardOutput.ReadToEndAsync()
+                $stderr = $child.StandardError.ReadToEndAsync()
+                if (-not $child.WaitForExit(60000)) { $child.Kill($true); throw 'Test timeout.' }
+                $child.ExitCode | Should -Be 1
+                $stdout.Result.Trim() | Should -BeNullOrEmpty
+                $stderr.Result | Should -Match 'REVIEW_FAILED'
+                $stderr.Result | Should -Not -Match 'SyntheticCanary|source-demo|target-demo|/subscriptions/|pairSha256'
+                $stderr.Result | Should -Not -Match ([regex]::Escape($dir))
+            } finally { $child.Dispose() }
+        }
+        @(Get-ChildItem -LiteralPath $dir -File).Count | Should -Be $before.Count
+        foreach ($file in $before) { (Get-FileHash -LiteralPath $file.Path).Hash | Should -BeExactly $file.Hash }
     }
 
     It 'builds matching plan bytes and verifies approval in independent packaged processes with no CLI' {

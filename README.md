@@ -36,7 +36,7 @@ Exit 0 indicates successful package verification or complete inventory. Exit 2 i
 
 ## M2 offline selection preview
 
-The [selection guide](docs/plans/feature-selection-v1.md) describes the private selection.json input and the AnalyzeSelection mode. It reviews explicit roots, outgoing dependencies, observed descendants, policy scopes, links and access context across a verified inventory pair without Azure access. It also assesses documented SKU features, additive selected-resource estimates against published limits, projection differences, potential alternate-ID collisions and blocked dependents. Effective capacity, policy and access equivalence, and safe writes remain unverified. Results remain BLOCKED with exit 2. AnalyzeSelection generates no files. CreatePlan creates a private, non-replacing plan.json; VerifyApproval checks an explicit local review-only decision bound to the exact plan bytes and revalidated inputs. Even successful verification returns BLOCKED and exit 2; no executable plan or migration authorization is generated.
+The [selection guide](docs/plans/feature-selection-v1.md) describes the private selection.json input and the AnalyzeSelection mode. It reviews explicit roots, outgoing dependencies, observed descendants, policy scopes, links and access context across a verified inventory pair without Azure access. It also assesses documented SKU features, additive selected-resource estimates against published limits, projection differences, potential alternate-ID collisions and blocked dependents. Effective capacity, policy and access equivalence, and safe writes remain unverified. Results remain BLOCKED with exit 2. AnalyzeSelection emits a machine-readable aggregate JSON summary and generates no files. CreatePlan creates a private, non-replacing plan.json; VerifyApproval checks an explicit local review-only decision bound to the exact plan bytes and revalidated inputs. Even successful verification returns BLOCKED and exit 2; no executable plan or migration authorization is generated.
 
 ## Navigation
 - [AGENTS.md](AGENTS.md): mandatory governance.
@@ -47,3 +47,5 @@ The [selection guide](docs/plans/feature-selection-v1.md) describes the private 
 - [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md), [CHANGELOG.md](CHANGELOG.md): contribution, security and releases.
 
 Do not submit real environment configurations, inventories, logs or evidence even if masked. Reproduce problems with independently generated synthetic fixtures. No public CI access to real cloud instances.
+
+M2-1 through M2-7 have passed the synthetic offline gate. M2-8 Copilot review is required before M3. No migration engine is enabled.

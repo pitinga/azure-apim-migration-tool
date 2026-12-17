@@ -98,7 +98,6 @@ try {
         } else {
             $status = & $approval.ExportedCommands['Test-ApimReviewApproval'] -Directory $InventoryDirectory
         }
-        $status = ConvertTo-Json -InputObject $status -Compress -WarningAction Stop -ErrorAction Stop
         $incomplete = $true
     } elseif ($Mode -eq 'VerifyPackage') {
         $status = 'PACKAGE_VERIFIED'
@@ -113,6 +112,9 @@ try {
         $data = $null
         $status = & $command -SourceResourceId $SourceResourceId -TargetResourceId $TargetResourceId -Directory $OutputDirectory -Data ([ref]$data)
         $incomplete = $status -cne $settings.CollectionStates.Complete
+    }
+    if ($Mode -in 'AnalyzeSelection','CreatePlan','VerifyApproval') {
+        $status = ConvertTo-Json -InputObject $status -Depth 8 -Compress -WarningAction Stop -ErrorAction Stop
     }
 } catch { throw $failure }
 finally {

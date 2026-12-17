@@ -92,6 +92,47 @@ function Assert-ResourceProjection {
     }
 }
 
+function Test-ProjectionRoute {
+    param([string] $Path,[string] $Service,[string] $Template,[switch] $Resource)
+    $pattern = [regex]::Escape($Service)
+    foreach ($segment in $Template.Split('/',[StringSplitOptions]::RemoveEmptyEntries)) {
+        if ($segment -ceq '{apiId}') { $pattern += '/[^/]+' }
+        elseif ($segment -cmatch '^\{\w+\}$') { $pattern += '/[^/;]+' }
+        else { $pattern += '/' + [regex]::Escape($segment) }
+    }
+    if ($Resource) { $pattern += '/[^/]+' }
+    return $Path -match ('\A' + $pattern + '\z')
+}
+
+function Assert-ProjectionRoute {
+    param($Item,$Entry,$Service,$Entries)
+    if (-not $Entry.ParentType) { return }
+    $route = $Entry.Discovery.Path
+    $parentRoute = $route.Substring(0,$route.LastIndexOf('/'))
+    if (-not (Test-ProjectionRoute -Path $Item.ParentId -Service $Service -Template $parentRoute)) { throw 'Invalid parent route.' }
+    if ($Entry.IdentityKind -eq 'Revision') {
+        if ($Item.ParentId.Contains(';') -or $Item.Metadata['apiRevision'] -isnot [string] -or
+            $Item.Metadata['apiRevision'] -cnotmatch '\A[0-9]+\z' -or
+            $Item.Metadata['isCurrent'] -isnot [bool] -or
+            $Item.ArmId -ine ("$($Item.ParentId);rev=$($Item.Metadata['apiRevision'])")) { throw 'Invalid revision route.' }
+        return
+    }
+    if ($Entry.IdentityKind -eq 'RelatedResource') {
+        $identityEntry = $Entries[$Entry.RelatedResourceType]
+        $route = $identityEntry.Discovery.Path
+    } else {
+        $identityEntry = $Entry
+        $expected = $Item.ParentId + $route.Substring($route.LastIndexOf('/')) + '/' + $Item.LocalId
+        if ($expected -ine $Item.ArmId) { throw 'Invalid physical route.' }
+    }
+    if (-not (Test-ProjectionRoute -Path $Item.ArmId -Service $Service -Template $route -Resource) -or
+        -not (Test-ApimResourceSegment -Value $Item.LocalId -AllowRevision:($identityEntry.ResourceType -eq 'Api')) -or
+        ($identityEntry.ResourceType -eq 'Gateway' -and $Item.LocalId -eq 'managed') -or
+        ($identityEntry.Detail -and $identityEntry.Detail.Path.EndsWith('/policies/policy') -and $Item.LocalId -cne 'policy')) {
+        throw 'Invalid resource route.'
+    }
+}
+
 function Assert-InventoryBody {
     param($Body, $Role, $Config, $Catalog)
     $keys = @('schemaVersion','runId','role','serviceIdentity','capturedAtUtc','status','capabilities',
@@ -108,6 +149,8 @@ function Assert-InventoryBody {
         $Body.resources -isnot [Collections.IDictionary] -or $Body.relationships -isnot [array]) { throw 'Invalid envelope.' }
     [void][datetime]::ParseExact($Body.capturedAtUtc,'O',[Globalization.CultureInfo]::InvariantCulture)
     Assert-Shape $Body.collections $Catalog.Resources.ResourceType
+    $entries = @{}
+    foreach ($entry in $Catalog.Resources) { $entries[$entry.ResourceType] = $entry }
     $complete = [Collections.Generic.List[string]]::new()
     $kinds = @('AllApis','Parent','Expression','properties.scope') + @($Catalog.Resources.ResourceType)
     foreach ($entry in $Catalog.Resources) {
@@ -130,6 +173,7 @@ function Assert-InventoryBody {
             ($type -eq 'Service' -and $items.Count -ne 1)) { throw 'Invalid resource set.' }
         foreach ($item in $items) {
             Assert-ResourceProjection -Item $item -Entry $entry -Service $Body.serviceIdentity -Config $Config
+            Assert-ProjectionRoute -Item $item -Entry $entry -Service $Body.serviceIdentity -Entries $entries
         }
     }
     Assert-Shape $Body.resources $complete.ToArray()

@@ -61,6 +61,7 @@ Describe 'Scoped dual inventory' {
     BeforeAll {
         Import-Module "$PSScriptRoot/../src/modules/Inventory-APIm.psm1" -Force
         Import-Module "$PSScriptRoot/../src/modules/Resource-Catalog.psm1" -Force
+        Import-Module "$PSScriptRoot/../src/modules/Inventory-Output.psm1" -Force
         $script:types = @{}
         foreach ($entry in (Get-ApimResourceCatalog).Resources) { $script:types[$entry.ResourceType] = $entry }
         $script:sourceId = '/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/demo/providers/Microsoft.ApiManagement/service/source-demo'
@@ -230,6 +231,93 @@ Describe 'Scoped dual inventory' {
         $summary.SourceScope.PolicyScopes | Should -BeGreaterThan 0
         ($details.Scope.Source.Children | Where-Object Type -eq Operation).CollectionState | Should -Not -Contain COMPLETE
         ($summary | ConvertTo-Json -Depth 8) | Should -Not -Match 'source-demo|target-demo|SyntheticCanary|/subscriptions/'
+    }
+
+    It 'rejects a rehashed inventory with <_> identity substitution' -ForEach 'physical','parent','related','revision','gateway','policy','nonApiRevision','nonApiParentRevision' {
+        Invoke-ApimInventory @run | Should -Be PARTIAL
+        $bodies = @{}
+        foreach ($role in 'Source','Target') {
+            $path = Join-Path $dir ($role.ToLowerInvariant()+'.json')
+            $body = Get-Content -Raw -LiteralPath $path | ConvertFrom-Json -AsHashtable -DateKind String
+            $body.Remove('pairSha256')
+            if ($role -eq 'Source') {
+                switch ($_) {
+                    physical { $body.resources.Group[0].ArmId = "$sourceId/apis/demo" }
+                    parent { $body.resources.Operation[0].ParentId = "$sourceId/products/demo" }
+                    related { $body.resources.GroupMember[0].ArmId = "$sourceId/groups/demo" }
+                    revision { $body.resources.ApiRevision[0].Metadata.apiRevision = '99' }
+                    gateway { $body.resources.Gateway[0].LocalId = 'managed'; $body.resources.Gateway[0].ArmId = "$sourceId/gateways/managed" }
+                    policy { $body.resources.ServicePolicy[0].LocalId = 'other'; $body.resources.ServicePolicy[0].ArmId = "$sourceId/policies/other" }
+                    nonApiParentRevision { $body.resources.GroupMember[0].ParentId = "$sourceId/groups/demo;rev=1" }
+                    nonApiRevision { $body.resources.Group[0].LocalId = 'demo;rev=1'; $body.resources.Group[0].ArmId = "$sourceId/groups/demo;rev=1" }
+                }
+            }
+            $bodies[$role] = ConvertTo-Json -InputObject $body -Depth 32 -Compress -WarningAction Stop
+        }
+        $digest = InModuleScope Inventory-Output -Parameters @{Values=$bodies} { param($Values) Get-PairDigest $Values }
+        foreach ($role in 'Source','Target') {
+            $path = Join-Path $dir ($role.ToLowerInvariant()+'.json')
+            [IO.File]::WriteAllText($path,$bodies[$role].Substring(0,$bodies[$role].Length-1)+',"pairSha256":"'+$digest+'"}')
+        }
+        $validated = 'stale'
+        Test-ApimInventoryPair -Directory $dir -Data ([ref]$validated) | Should -BeFalse
+        $validated | Should -BeNullOrEmpty
+    }
+
+    It 'matches the aggregate JSON and canonical plan for a complex graph in offline packaged processes' {
+        Invoke-ApimInventory @run | Should -Be PARTIAL
+        Import-Module "$PSScriptRoot/../src/modules/Plan-Migration-APIm.psm1" -Force
+        Import-Module "$PSScriptRoot/../src/modules/Plan-Approval.psm1" -Force
+        Import-Module "$PSScriptRoot/../src/modules/Configuration.psm1" -Force
+        $config = Get-ApimConfiguration
+        $body = Get-Content -Raw -LiteralPath (Join-Path $dir $config.Files.Source) | ConvertFrom-Json -AsHashtable
+        $selection = @{
+            pairSha256=$body.pairSha256
+            include=@($body.resources.ServicePolicy[0].ArmId,$body.resources.ProductApiLink[0].ArmId,$body.resources.ApiRevision[0].ArmId)
+            exclude=@($body.resources.Logger[0].ArmId)
+        }
+        $path = Join-Path $dir $config.Files.Selection
+        [IO.File]::WriteAllText($path,($selection | ConvertTo-Json))
+        if (-not $IsWindows) { [IO.File]::SetUnixFileMode($path,[IO.UnixFileMode]384) }
+        $other = [IO.Directory]::CreateDirectory((Join-Path $TestDrive ([guid]::NewGuid().ToString()))).FullName
+        if (-not $IsWindows) { [IO.File]::SetUnixFileMode($other,[IO.UnixFileMode]448) }
+        foreach ($name in $config.Files.Source,$config.Files.Target,$config.Files.Selection) {
+            $copy = Join-Path $other $name
+            [IO.File]::Copy((Join-Path $dir $name),$copy,$false)
+            if (-not $IsWindows) { [IO.File]::SetUnixFileMode($copy,[IO.UnixFileMode]384) }
+        }
+        $details = $null
+        $summary = Get-ApimSelectionReview -Directory $dir -Data ([ref]$details)
+        $summary.Status | Should -Be BLOCKED
+        $summary.Executable | Should -BeFalse
+        $details.Issues.Reason | Should -Contain EXCLUDED
+        $details.Items.Type | Should -Not -Contain Logger
+        $details.Items.Type | Should -Contain ProductApiLink
+        $details.Items.Type | Should -Contain ApiRevision
+        $details.Compatibility.Items.ReuseAuthorized | Should -Not -Contain $true
+        $details.Compatibility.Items.WriteSupport | Should -Not -Contain 'SUPPORTED'
+        $null = Export-ApimReviewPlan -Directory $dir
+        $planPath = Join-Path $dir $config.Files.Plan
+        [IO.File]::ReadAllText($planPath) | Should -Not -Match 'SyntheticCanary|<policies|<fragment'
+        $package = & "$PSScriptRoot/../scripts/Build-Distribution.ps1" -OutputDirectory $TestDrive
+        $pwsh = (Get-Process -Id $PID).Path
+        $saved = $env:PATH
+        try {
+            $env:PATH = $TestDrive
+            $json = & $pwsh -NoProfile -NonInteractive -File $package.Path -Mode AnalyzeSelection -InventoryDirectory $other
+            $LASTEXITCODE | Should -Be 2
+            $json | Should -Not -Match 'source-demo|target-demo|SyntheticCanary|/subscriptions/|pairSha256'
+            $actual = [Text.Json.JsonDocument]::Parse([string]$json)
+            $expected = [Text.Json.JsonDocument]::Parse(($summary | ConvertTo-Json -Depth 8 -Compress))
+            try { [Text.Json.JsonElement]::DeepEquals($actual.RootElement,$expected.RootElement) | Should -BeTrue }
+            finally { $actual.Dispose(); $expected.Dispose() }
+            $json = & $pwsh -NoProfile -NonInteractive -File $package.Path -Mode CreatePlan -InventoryDirectory $other
+            $LASTEXITCODE | Should -Be 2
+            ($json | ConvertFrom-Json).Executable | Should -BeFalse
+            $hash = (Get-FileHash -LiteralPath (Join-Path $other $config.Files.Plan)).Hash
+            $hash | Should -BeExactly (Get-FileHash -LiteralPath $planPath).Hash
+            $json | Should -Not -Match 'source-demo|target-demo|SyntheticCanary|/subscriptions/|pairSha256'
+        } finally { $env:PATH = $saved }
     }
 
     It 'keeps schema value fallback in memory only' {
