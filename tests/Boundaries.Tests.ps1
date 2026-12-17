@@ -165,6 +165,21 @@ Describe 'Incomplete evidence and malformed inventory inputs' {
         }
     }
 
+    It 'accepts one-character APIM service names and rejects invalid service name boundaries' {
+        InModuleScope Inventory-APIm {
+            $sub = '11111111-1111-1111-1111-111111111111'
+            $prefix = "/subscriptions/$sub/resourceGroups/demo/providers/Microsoft.ApiManagement/service"
+            $single = Resolve-ApimServiceIdentity "$prefix/a"
+            $single.Subscription | Should -Be ([guid]$sub)
+            $single.Path | Should -Be "$prefix/a"
+            $max = 'a' + ('b' * 48) + 'c'
+            (Resolve-ApimServiceIdentity "$prefix/$max").Path | Should -Be "$prefix/$max"
+            foreach ($bad in '-', '-a', 'a-', ('a' * 51)) {
+                { Resolve-ApimServiceIdentity "$prefix/$bad" } | Should -Throw -ExpectedMessage 'Invalid service ID.'
+            }
+        }
+    }
+
     It 'rejects malformed containers and ambiguous casing' {
         InModuleScope Inventory-APIm {
             { Get-InventoryLeaf @{properties=1} properties.path } | Should -Throw -ExpectedMessage 'Invalid object.'

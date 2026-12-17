@@ -89,3 +89,7 @@ Plan-Approval.Tests.ps1 exercises private non-replacing plan output, WhatIf, mal
 ## M2-7 final offline verification
 
 The complex synthetic graph and plan tests compare aggregate JSON, canonical plan digests and blocked status between module calls and independent packaged processes with no CLI. Recomputed inventory digests do not bypass route/type/parent validation. Tests exercise explicit exclusions, malformed packaged input, privacy of diagnostics, dangling pending siblings, linked plan/approval inputs and non-replacing publication. Debian 13, PowerShell 7.6.9, Pester 6.3.0: 333/333 synthetic tests, 2,839/2,839 measured commands (100%) in 17 modules; 9/9 native catalog checks; PSScriptAnalyzer 1.25.0 zero findings on 37 files. Final suite and standalone VerifyPackage passed with network isolation and telemetry opt-out. Coverage counts measured commands, not every branch, platform or possible Azure side effect. Native Windows and live Azure remain unverified. M2-8 Copilot review is the next required gate.
+
+## M2-8 Copilot review follow-up
+
+Added one-character and boundary-length APIM service name tests in `Boundaries.Tests.ps1` after the Copilot review finding on `Resolve-ApimServiceIdentity`. Ubuntu 24.04 x86-64, PowerShell 7.6.11, Pester 6.3.0: 334/334 synthetic tests, 2,839/2,839 measured commands (100%) in 17 modules; 9/9 native catalog checks; PSScriptAnalyzer 1.25.0 zero findings on 37 files; standalone build and `VerifyPackage` passed (`PACKAGE_VERIFIED`) with telemetry opt-out. Native Windows and live Azure remain unverified.

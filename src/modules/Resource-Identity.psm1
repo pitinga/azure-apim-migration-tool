@@ -7,7 +7,7 @@ function Resolve-ApimServiceIdentity {
         Validates a public ARM APIM service ID and returns its canonical path and subscription.
     #>
     param([string] $ResourceId)
-    $pattern = '\A/subscriptions/(?<sub>[0-9a-f-]{36})/resourceGroups/(?<group>[a-z0-9_.()-]{1,90})/providers/Microsoft\.ApiManagement/service/(?<service>[a-z0-9][a-z0-9-]{0,48}[a-z0-9])/?\z'
+    $pattern = '\A/subscriptions/(?<sub>[0-9a-f-]{36})/resourceGroups/(?<group>[a-z0-9_.()-]{1,90})/providers/Microsoft\.ApiManagement/service/(?<service>[a-z0-9](?:[a-z0-9-]{0,48}[a-z0-9])?)/?\z'
     if ($ResourceId -cmatch '[^\x20-\x7e]' -or $ResourceId -notmatch $pattern -or
         $Matches.group.EndsWith('.')) { throw 'Invalid service ID.' }
     $sub = [guid]::ParseExact($Matches.sub,'D')
