@@ -2,7 +2,7 @@
 
 # Architecture overview — proposed implementation
 
-Product direction accepted; exact internal interfaces, module boundaries, CLI flags and packaging details below remain subject to implementation review. M1-5 provides the resource catalog. M1-6 adds [read-only configuration](../specifications/configuration-v1.md) and offline tests. M1-7 adds [GET-only transport](../specifications/inventory-transport-v1.md) with explicit subscription selection. The remaining runtime modules, launcher and inventory execution are pending.
+Product direction accepted; exact internal interfaces, module boundaries, CLI flags and packaging details below remain subject to implementation review. M1-5 provides the resource catalog. M1-6 adds [read-only configuration](../specifications/configuration-v1.md) and offline tests. M1-7 adds [GET-only transport](../specifications/inventory-transport-v1.md) with explicit subscription selection. M1-9 adds [service inventory projections](../specifications/inventory-projections-v1.md). Descendant discovery, full inventory output and the launcher remain pending.
 
 ## Distribution and source layout
 ```text
@@ -59,7 +59,7 @@ Proposed single CLI with explicit Inventory, Plan, Execute and Validate modes (e
 
 ## Two parallel local logging streams
 
-M1-8 implements the [local event contract](../specifications/diagnostics-v1.md) for both sinks. Producer integration remains pending.
+M1-8 implements the [local event contract](../specifications/diagnostics-v1.md) for both sinks. M1-9 integrates inventory start, collection and finish events.
 Emit one structured event from business logic, then independently project it into two sinks; parallel means two simultaneous outputs, not a requirement for threads. Neither sink writes secrets or raw payloads. Private operational log can retain authorized identifiers and detailed structured context; still redact credentials and suppress raw exceptions, headers, payloads, policies, named-value contents and command lines. Keep operational inventory and reports separate. Accepted formats: `migration-private.log` (human-readable text with fixed message templates and escaped/sanitized fields) and `migration-ai.jsonl` (UTF-8, one schema-validated JSON object per line, strict typed field allowlists). Both are rendered from the same typed event pipeline, never by parsing or redacting the private text log after the fact. Both remain outside Git, with restrictive permissions. No automatic transmission, telemetry, cloud sync or CI artifact upload. Never package logs.
 
 AI diagnostics use an explicit per-event allowlist of bounded typed fields: event/schema version, phase, approved operation category, resource category, run-local random alias, coarse result/error classification, retry count and optional coarse duration/count buckets only when useful and approved. No free-text errors, unknown fields, raw request/response, URLs, IPs, domains, real names, tenant/subscription/ARM IDs, emails, users, timestamps, paths, file names from the environment, credential material, policy text or configuration values. Use fixed diagnostic codes and generic templates, never regex replacement alone. Unknown fields/events are dropped or the AI export is marked invalid and blocked; do not fall back to private content.

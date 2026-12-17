@@ -74,7 +74,7 @@ Describe 'M1 inventory configuration' {
         $options.maxretries = 2
         $first.Limits.MaxRetries | Should -Be 0
         { $first['Mode'] = 'Other' } | Should -Throw
-        foreach ($section in @('Limits','Schemas','Files','CollectionStates','Events','Errors')) {
+        foreach ($section in @('Limits','Schemas','Files','CollectionStates','Availability','Events','Errors')) {
             $map = $first[$section]
             $key = @($map.Keys)[0]
             { $map[$key] = 42 } | Should -Throw

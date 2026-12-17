@@ -89,6 +89,11 @@ function Get-ApimConfiguration {
             NotImplemented = 'NOT_IMPLEMENTED'
             Error = 'ERROR'
         }
+        Availability = ConvertTo-ReadOnlyMap @{
+            Present = 'PRESENT'
+            Missing = 'MISSING'
+            MemoryOnly = 'MEMORY_ONLY'
+        }
         Events = ConvertTo-ReadOnlyMap @{
             InventoryStarted = 'INVENTORY_STARTED'
             CollectionFinished = 'COLLECTION_FINISHED'
@@ -102,9 +107,15 @@ function Get-ApimConfiguration {
             UnexpectedRedirect = 'UNEXPECTED_REDIRECT'
             UnsafeRetryDelay = 'UNSAFE_RETRY_DELAY'
             MissingResource = 'MISSING_RESOURCE'
+            DeferredScope = 'DEFERRED_SCOPE'
             UnverifiedOperation = 'UNVERIFIED_OPERATION'
             AuthenticationFailed = 'AUTHENTICATION_FAILED'
             AccessDenied = 'ACCESS_DENIED'
+            IdentityMismatch = 'IDENTITY_MISMATCH'
+            DuplicateIdentity = 'DUPLICATE_IDENTITY'
+            MissingField = 'MISSING_FIELD'
+            InvalidField = 'INVALID_FIELD'
+            ConflictingField = 'CONFLICTING_FIELD'
             InvalidResponse = 'INVALID_RESPONSE'
             InvalidContinuation = 'INVALID_CONTINUATION'
             PageLimitExceeded = 'PAGE_LIMIT_EXCEEDED'

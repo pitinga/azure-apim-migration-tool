@@ -37,7 +37,7 @@ The PowerShell 7.6 LTS line is the runtime target. The [Microsoft ARM versions i
 | MemoryOnlyFields | Illustrative known sensitive/unstructured fields excluded from persistent metadata and logs; not exhaustive and not permission to retrieve secrets |
 | DependencyCandidates | Candidate target categories for future relationship resolution, not actual dependency edges or automatic scope expansion |
 
-The catalog is never a serializer. A later projection must allow only explicitly validated scalar leaf fields and supported reference values; it must never persist arbitrary objects, raw payloads, secret values, policy bodies or unknown fields. RequiredFields may include in-memory policy content needed to derive references; this requirement never authorizes persistence. Even private metadata can contain confidential information. AI logging uses a separate typed allowlist, never these metadata fields. No catalog function builds a request URL or accepts arbitrary external URLs.
+The catalog is never a serializer. The [M1-9 projection](inventory-projections-v1.md) must allow only explicitly validated scalar leaf fields and supported reference values; it must never persist arbitrary objects, raw payloads, secret values, policy bodies or unknown fields. RequiredFields may include in-memory policy content needed to derive references; this requirement never authorizes persistence. Even private metadata can contain confidential information. AI logging uses a separate typed allowlist, never these metadata fields. No catalog function builds a request URL or accepts arbitrary external URLs.
 
 ### Scope and traversal
 

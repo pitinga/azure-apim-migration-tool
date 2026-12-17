@@ -1,20 +1,7 @@
 #Requires -Version 7.6
 Set-StrictMode -Version Latest
-foreach ($dependency in 'Configuration','Resource-Catalog','Azure-Authentication') {
+foreach ($dependency in 'Configuration','Resource-Catalog','Azure-Authentication','Resource-Identity') {
     Import-Module "$PSScriptRoot/$dependency.psm1" -Scope Local -ErrorAction Stop
-}
-
-function Resolve-ServiceIdentity {
-    param([string] $ResourceId)
-    $pattern = '\A/subscriptions/(?<sub>[0-9a-f-]{36})/resourceGroups/(?<group>[a-z0-9_.()-]{1,90})/providers/Microsoft\.ApiManagement/service/(?<service>[a-z0-9][a-z0-9-]{0,48}[a-z0-9])/?\z'
-    if ($ResourceId -cmatch '[^\x20-\x7e]' -or $ResourceId -notmatch $pattern -or
-        $Matches.group.EndsWith('.')) { throw 'Invalid service ID.' }
-    $sub = [guid]::ParseExact($Matches.sub,'D')
-    if ($sub -eq [guid]::Empty) { throw 'Invalid subscription.' }
-    return @{
-        Subscription = $sub
-        Path = "/subscriptions/$sub/resourceGroups/$($Matches.group)/providers/Microsoft.ApiManagement/service/$($Matches.service)"
-    }
 }
 
 function Resolve-OperationPath {
@@ -25,8 +12,7 @@ function Resolve-OperationPath {
     foreach ($slot in $slots) {
         $name = $slot.Groups[1].Value
         $value = $Identifiers[$name]
-        if ($value -isnot [string] -or $value -cnotmatch '\A[A-Za-z0-9_~@.-]+(?:;rev=[0-9]+)?\z' -or
-            $value -in '.', '..' -or ($value.Contains(';') -and $name -ne 'apiId')) {
+        if (-not (Test-ApimResourceSegment -Value $value -AllowRevision:($name -eq 'apiId'))) {
             throw 'Invalid segment.'
         }
         $path = $path.Replace($slot.Value, [uri]::EscapeDataString($value))
@@ -162,8 +148,8 @@ function Invoke-ApimInventoryRead {
     $result = [pscustomobject]@{ Status = $states.Error; Code = $codes.InvalidInput; HttpStatus = $null; Pages = 0 }
     $client = $token = $null
     try {
-        $source = Resolve-ServiceIdentity $SourceResourceId
-        $target = Resolve-ServiceIdentity $TargetResourceId
+        $source = Resolve-ApimServiceIdentity $SourceResourceId
+        $target = Resolve-ApimServiceIdentity $TargetResourceId
         if ($source.Path -eq $target.Path -or $Role -notin 'Source','Target' -or
             $Operation -notin 'Discovery','Detail') { return $result }
         $selected, $peer = if ($Role -eq 'Source') { $source, $target } else { $target, $source }

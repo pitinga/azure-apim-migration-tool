@@ -11,3 +11,5 @@ Armazene requisitos funcionais e não funcionais, contratos de API, formatos e c
 - [Inventory transport v1](inventory-transport-v1.md) — M1-7 GET-only reads and credential boundaries.
 
 - [Local diagnostic events v1](diagnostics-v1.md) — M1-8 producer contract, pseudonymization and local output safety.
+
+- [Service inventory projections v1](inventory-projections-v1.md) — M1-9 collection outcomes and private in-memory data.

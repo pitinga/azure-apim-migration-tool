@@ -32,3 +32,5 @@ PowerShell 7.6.9 and PSScriptAnalyzer 1.25.0 intermittently threw an internal ex
 M1-7 uses Pester mocks for CLI and ARM, plus an in-memory HTTP handler. No Azure login or network is required. The tests exercise eligible catalog routes, credentials, pagination, failure classification and bounded retries. The full P0 release gate remains pending.
 
 M1-8 uses synthetic events and isolated test directories. Run the logging suite with Pester 6.3.0 using a private temporary volume outside Git. The Linux run covers Unix permission checks. Windows ACL behavior is unverified.
+
+M1-9 adds Inventory-APIm.Tests.ps1. The tests use synthetic ARM pages, mocked credentials and private temporary log directories. They require no Azure login. See the [projection contract](../docs/specifications/inventory-projections-v1.md).

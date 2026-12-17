@@ -1,6 +1,6 @@
 ---
 goal: "Design a read-only dual-instance APIM inventory"
-version: "1.8"
+version: "1.9"
 date_created: "2026-12-15"
 last_updated: "2026-12-16"
 owner: "contributor"
@@ -34,7 +34,7 @@ tags: [inventory, security, m1]
 | M1-6 | Implement shared Configuration.psm1 | [Completed](../specifications/configuration-v1.md). 10 configuration tests passed and analyzer clean | 2026-12-16 |
 | M1-7 | Validate inputs; explicit subscription authentication and GET-only ARM transport | [Completed offline](../specifications/inventory-transport-v1.md) | 2026-12-16 |
 | M1-8 | Typed event pipeline, private logs and minimized AI diagnostics | [Completed offline](../specifications/diagnostics-v1.md) | 2026-12-16 |
-| M1-9 | Implement paginated inventory projections and collection outcomes | Pending |  |
+| M1-9 | Implement paginated inventory projections and collection outcomes | [Completed offline](../specifications/inventory-projections-v1.md) | 2026-12-16 |
 | M1-10 | Child resource enumeration, relationship discovery and safe in-memory XML parsing | Pending |  |
 | M1-11 | Detect capabilities and record gaps | Pending |  |
 | M1-12 | Generate private schema-versioned output | Pending |  |
@@ -63,7 +63,7 @@ GOAL-001: every catalog entry has a result, including unimplemented, unsupported
 ### Input and transport
 Proposed CLI: Azure-APIm-Migration-Tool.ps1 -Mode Inventory -SourceResourceId <ARM-ID> -TargetResourceId <ARM-ID> -OutputDirectory <private-path>. Validate resource IDs as APIM service IDs, reject query/fragment/path ambiguity and canonical equality. Azure public cloud and same-tenant cross-subscription are initial design targets; other clouds and cross-tenant require separate validation. Obtain an ARM access token using Azure CLI for the explicit subscription; capture only in process, do not change default account or log command output. Use in-process HTTPS with authorization header; disable automatic redirects; validate pagination URL scheme, host, port, service/scope and allowed API version before attaching credentials. Treat continuation URLs as opaque after validation, detect loops, bound pages and retries, honor Retry-After with a cap for 429 and transient 5xx; distinguish 401, 403, 404 and invalid response. Never infer unsupported from HTTP status alone.
 
-### Discovery catalog (contract implemented; inventory execution pending)
+### Discovery catalog (service projections implemented, descendant discovery pending)
 | Scope | Collections or metadata |
 |---|---|
 | Service | SKU, location, gateway and workspace presence, provisioning state; feature/limit assessment from documented tier matrix |
@@ -95,7 +95,7 @@ Two private JSON files, source.json and target.json. Each envelope has schemaVer
 - FILE-003: tests/ — independent synthetic fixtures and tests.
 - FILE-004: docs/specifications/ — versioned inventory and endpoint catalog specification before implementation.
 
-## 6. Testing (inventory tests NOT RUN; catalog verification passed)
+## 6. Testing (synthetic service inventory tests passed, full gate pending)
 - TEST-001: same normalized ID, malformed ID, wrong provider, different subscriptions and unknown tenant.
 - TEST-002: empty collection, multiple pages, loop, invalid continuation host/scope, redirect, 429 retry and retry exhaustion; ensure transport never sends non-GET.
 - TEST-003: 401/403/404, malformed JSON, failed detail, partial page; never report empty or complete incorrectly.
@@ -128,4 +128,4 @@ Two private JSON files, source.json and target.json. Each envelope has schemaVer
 - [Pester](https://pester.dev/)
 - [Independent reference research](apiops-reference-research.md)
 
-Single-file modular distribution and dual local diagnostics direction accepted. Catalog, central configuration, GET-only transport and dual diagnostic modules implemented. M1-9 through M1-14 remain pending. No live Azure access in this iteration.
+Single-file modular distribution and dual local diagnostics direction accepted. Catalog, central configuration, GET-only transport, dual diagnostic modules and service projections implemented. M1-10 through M1-14 remain pending. No live Azure access in this iteration.
