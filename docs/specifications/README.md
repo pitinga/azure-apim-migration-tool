@@ -17,3 +17,5 @@ Armazene requisitos funcionais e não funcionais, contratos de API, formatos e c
 - [Child discovery and relationship resolution v1](inventory-relationships-v1.md) — M1-10 scope, revision checks and policy boundaries.
 
 - [Capability evidence and gaps v1](capabilities-v1.md) — M1-11 tier support, read observations and published limit scenarios.
+
+- [Private inventory files v1](inventory-output-v1.md) — M1-12 schema, integrity checks and partial output handling.

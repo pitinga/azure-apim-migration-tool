@@ -1,55 +1,7 @@
 #Requires -Version 7.6
 Set-StrictMode -Version Latest
-foreach ($dependency in 'Configuration','Resource-Catalog','Anonymization') {
+foreach ($dependency in 'Configuration','Resource-Catalog','Anonymization','Private-Storage') {
     Import-Module "$PSScriptRoot/$dependency.psm1" -Scope Local -ErrorAction Stop
-}
-
-function Assert-PrivateAccess {
-    param([IO.FileSystemInfo] $Item)
-    if (-not $IsWindows) {
-        if (([int]$Item.UnixFileMode -band 63) -ne 0) { throw 'Private permissions required.' }
-        return
-    }
-    $sid = [Security.Principal.SecurityIdentifier]
-    $user = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-    $acl = [IO.FileSystemAclExtensions]::GetAccessControl($Item)
-    if ($acl.GetOwner($sid).Value -ne $user) { throw 'Unexpected owner.' }
-    foreach ($rule in $acl.GetAccessRules($true,$true,$sid)) {
-        if ($rule.AccessControlType -eq 'Allow' -and
-            $rule.IdentityReference.Value -notin $user,'S-1-5-18','S-1-5-32-544') {
-            throw 'Private permissions required.'
-        }
-    }
-}
-
-function Assert-LogDirectory {
-    param([string] $Directory)
-    if (-not [IO.Path]::IsPathFullyQualified($Directory) -or $Directory -match '(^|[\\/])\.{1,2}([\\/]|$)' -or
-        ($IsWindows -and $Directory -notmatch '^[A-Za-z]:[\\/][^:]*$')) { throw 'Invalid directory.' }
-    $root = [IO.DirectoryInfo]::new($Directory)
-    if (-not $root.Exists -or $null -eq $root.Parent) { throw 'Missing private directory.' }
-    for ($item = $root; $null -ne $item; $item = $item.Parent) {
-        if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $item.Name -eq '.git' -or
-            $item.GetFileSystemInfos('.git').Length -gt 0) { throw 'Unsafe directory.' }
-    }
-    Assert-PrivateAccess $root
-}
-
-function Open-LogWriter {
-    param([string] $Path)
-    $options = [IO.FileStreamOptions]::new()
-    $options.Mode = [IO.FileMode]::CreateNew
-    $options.Access = [IO.FileAccess]::Write
-    $options.Share = [IO.FileShare]::None
-    if (-not $IsWindows) { $options.UnixCreateMode = [IO.UnixFileMode]'UserRead,UserWrite' }
-    $stream = [IO.FileStream]::new($Path,$options)
-    try {
-        Assert-PrivateAccess ([IO.FileInfo]::new($Path))
-        return [IO.StreamWriter]::new($stream,[Text.UTF8Encoding]::new($false,$true))
-    } catch {
-        $stream.Dispose()
-        throw 'Log unavailable.'
-    }
 }
 
 function Format-PrivateEvent {
@@ -83,9 +35,9 @@ function Write-ApimDiagnosticLog {
         $settings = Get-ApimConfiguration -Overrides $Overrides
         $failure = $settings.Errors.OutputFailed
         try {
-            Assert-LogDirectory $Directory
+            Assert-ApimPrivateDirectory $Directory
             $path = [IO.Path]::Combine($Directory,$settings.Files.AiLog)
-            $pending = $path + '.pending'
+            $pending = $path + $settings.Files.PendingSuffix
             if ([IO.File]::Exists($path) -or [IO.Directory]::Exists($path)) { throw 'Occupied.' }
             $context = @{
                 Settings = $settings
@@ -93,8 +45,8 @@ function Write-ApimDiagnosticLog {
                 Map = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
                 Used = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
             }
-            $privateWriter = Open-LogWriter ([IO.Path]::Combine($Directory,$settings.Files.PrivateLog))
-            $aiWriter = Open-LogWriter $pending
+            $privateWriter = Open-ApimPrivateWriter ([IO.Path]::Combine($Directory,$settings.Files.PrivateLog))
+            $aiWriter = Open-ApimPrivateWriter $pending
             $started = $finished = $false
         } catch { throw $failure }
     }

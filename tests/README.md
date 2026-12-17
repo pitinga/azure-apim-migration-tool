@@ -38,3 +38,5 @@ M1-9 adds Inventory-APIm.Tests.ps1. The tests use synthetic ARM pages, mocked cr
 M1-10 adds Relationships.Tests.ps1 and terminal pagination coverage. Synthetic dual inventory cases exercise all 46 eligible types. See the [relationship contract](../docs/specifications/inventory-relationships-v1.md) for limits.
 
 M1-11 adds Capabilities.Tests.ps1 and paired inventory assertions. After intermittent analyzer initialization exceptions, a full per-file default scan completed with DOTNET_PROCESSOR_COUNT=1 in the analyzer process. No rules were disabled.
+
+M1-12 adds Inventory-Output.Tests.ps1 with isolated synthetic files. Coverage includes schema rejection, interrupted publication, conflicting writers, mixed runs, checksum changes and owner-only Unix access. Integration suites check confidential inventory content separately from the stricter log boundary. See the [file contract](../docs/specifications/inventory-output-v1.md).

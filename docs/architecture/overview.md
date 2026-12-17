@@ -2,7 +2,7 @@
 
 # Architecture overview — proposed implementation
 
-Product direction accepted; exact internal interfaces, module boundaries, CLI flags and packaging details below remain subject to implementation review. M1-5 provides the resource catalog. M1-6 adds [read-only configuration](../specifications/configuration-v1.md) and offline tests. M1-7 adds [GET-only transport](../specifications/inventory-transport-v1.md) with explicit subscription selection. M1-9 adds [service inventory projections](../specifications/inventory-projections-v1.md). M1-10 adds [child discovery and private relationship graphs](../specifications/inventory-relationships-v1.md). M1-11 adds [offline capability assessment](../specifications/capabilities-v1.md). Full inventory output and the launcher remain pending.
+Product direction accepted; exact internal interfaces, module boundaries, CLI flags and packaging details below remain subject to implementation review. M1-5 provides the resource catalog. M1-6 adds [read-only configuration](../specifications/configuration-v1.md) and offline tests. M1-7 adds [GET-only transport](../specifications/inventory-transport-v1.md) with explicit subscription selection. M1-9 adds [service inventory projections](../specifications/inventory-projections-v1.md). M1-10 adds [child discovery and private relationship graphs](../specifications/inventory-relationships-v1.md). M1-11 adds [offline capability assessment](../specifications/capabilities-v1.md). M1-12 adds [private versioned output](../specifications/inventory-output-v1.md). The launcher remains pending.
 
 ## Distribution and source layout
 ```text

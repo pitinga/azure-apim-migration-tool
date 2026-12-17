@@ -1,6 +1,6 @@
 ---
 goal: "Design a read-only dual-instance APIM inventory"
-version: "1.11"
+version: "1.12"
 date_created: "2026-12-15"
 last_updated: "2026-12-17"
 owner: "contributor"
@@ -37,7 +37,7 @@ tags: [inventory, security, m1]
 | M1-9 | Implement paginated inventory projections and collection outcomes | [Completed offline](../specifications/inventory-projections-v1.md) | 2026-12-16 |
 | M1-10 | Child resource enumeration, relationship discovery and safe in-memory XML parsing | [Completed offline](../specifications/inventory-relationships-v1.md) | 2026-12-17 |
 | M1-11 | Detect capabilities and record gaps | [Completed offline](../specifications/capabilities-v1.md) | 2026-12-17 |
-| M1-12 | Generate private schema-versioned output | Pending |  |
+| M1-12 | Generate private schema-versioned output | [Completed offline](../specifications/inventory-output-v1.md) | 2026-12-17 |
 | M1-13 | Run synthetic tests and security review; document exact versions and coverage | Pending |  |
 | M1-14 | Build and validate single-file package with synthetic inputs and safe extraction; final release gate M5 | Pending |  |
 
@@ -128,4 +128,4 @@ Two private JSON files, source.json and target.json. Each envelope has schemaVer
 - [Pester](https://pester.dev/)
 - [Independent reference research](apiops-reference-research.md)
 
-Single-file modular distribution and dual local diagnostics direction accepted. Catalog, central configuration, GET-only transport, dual diagnostic modules, service projections, relationship discovery and offline capability assessment implemented. M1-12 through M1-14 remain pending. No live Azure access in this iteration.
+Single-file modular distribution and dual local diagnostics direction accepted. Catalog, central configuration, GET-only transport, dual diagnostic modules, service projections, relationship discovery, offline capability assessment and private inventory output implemented. M1-13 through M1-14 remain pending. No live Azure access in this iteration.

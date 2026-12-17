@@ -178,7 +178,7 @@ Describe 'Dual local diagnostics' {
     }
 
     It 'does not publish when the private writer fails' {
-        Mock -ModuleName Logging Open-LogWriter { throw 'SyntheticCanary' }
+        Mock -ModuleName Logging Open-ApimPrivateWriter { throw 'SyntheticCanary' }
         { $start,$end | Write-ApimDiagnosticLog -Directory $dir } | Should -Throw -ExpectedMessage 'OUTPUT_FAILED'
         Test-Path -LiteralPath $ai | Should -BeFalse
     }

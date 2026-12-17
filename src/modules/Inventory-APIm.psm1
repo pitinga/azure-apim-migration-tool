@@ -1,6 +1,6 @@
 #Requires -Version 7.6
 Set-StrictMode -Version Latest
-foreach ($dependency in 'Configuration','Resource-Catalog','Arm-Client','Resource-Identity','Logging','Relationships','Capabilities') {
+foreach ($dependency in 'Configuration','Resource-Catalog','Arm-Client','Resource-Identity','Logging','Relationships','Capabilities','Inventory-Fields','Inventory-Output') {
     Import-Module "$PSScriptRoot/$dependency.psm1" -Scope Local -ErrorAction Stop
 }
 
@@ -40,53 +40,6 @@ function Test-ResourceIdentity {
     } elseif (-not $ServiceId.EndsWith("/$name",[StringComparison]::OrdinalIgnoreCase)) { return $false }
     return [string]::Equals($id,$expected,[StringComparison]::OrdinalIgnoreCase) -and
         [string]::Equals($type,"Microsoft.ApiManagement/service$typeSuffix",[StringComparison]::OrdinalIgnoreCase)
-}
-
-function Test-InventoryScalar {
-    param([string] $Path, $Value, [string] $ServiceId)
-    if ($Path -in 'isCurrent','isOnline','properties.secret','properties.subscriptionRequired','properties.approvalRequired','properties.isCurrent') {
-        return $Value -is [bool]
-    }
-    if ($Path -in 'sku.capacity','properties.subscriptionsLimit') {
-        return ($Value -is [int] -or $Value -is [long]) -and $Value -ge 0
-    }
-    if ($Value -isnot [string]) { return $false }
-    if ($Path -eq 'properties.value') { return -not [string]::IsNullOrWhiteSpace($Value) }
-    if ($Value.Length -gt 4096 -or $Value -match '[\p{Cc}\p{Cf}]' -or
-        ([string]::IsNullOrWhiteSpace($Value) -and -not ($Path -eq 'properties.path' -and $Value.Length -eq 0))) { return $false }
-    if ($Path -in 'apiRevision','properties.apiRevision') { return $Value -cmatch '\A[0-9]+\z' }
-    if ($Path -eq 'properties.keyVault.secretIdentifier') {
-        return $Value -match '\Ahttps://[a-z0-9-]+\.vault\.azure\.net/secrets/[a-z0-9-]+(/[a-z0-9-]+)?\z'
-    }
-    if ($Path -in 'properties.keyVault.identityClientId','properties.tenantId','properties.objectId') {
-        return $Value -match '\A[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\z'
-    }
-    $route = switch ($Path) {
-        'properties.apiId' { 'apis' }
-        'properties.productId' { 'products' }
-        'properties.groupId' { 'groups' }
-        'properties.operationId' { 'operations' }
-        'properties.ownerId' { 'users' }
-        'properties.apiVersionSetId' { 'apiVersionSets' }
-        'properties.loggerId' { 'loggers' }
-        'properties.scope' { 'apis|products' }
-    }
-    if ($route) {
-        $relative = $Value
-        if ($Value.StartsWith("$ServiceId/",[StringComparison]::OrdinalIgnoreCase)) {
-            $relative = $Value.Substring($ServiceId.Length)
-        }
-        if ($Path -eq 'properties.scope' -and $relative -eq '/apis') { return $true }
-        $parts = $relative.Split('/')
-        if ($parts[0] -ne '') { return $false }
-        if ($route -eq 'operations') {
-            return $parts.Count -eq 5 -and $parts[1] -eq 'apis' -and $parts[3] -eq 'operations' -and
-                (Test-ApimResourceSegment -Value $parts[2] -AllowRevision) -and (Test-ApimResourceSegment $parts[4])
-        }
-        return $parts.Count -eq 3 -and $parts[1] -match "\A($route)\z" -and
-            (Test-ApimResourceSegment -Value $parts[2] -AllowRevision:($parts[1] -eq 'apis'))
-    }
-    return $true
 }
 
 function ConvertTo-InventoryResource {
@@ -403,7 +356,7 @@ function Read-InventoryType {
 function Invoke-ApimInventory {
     <#
     .SYNOPSIS
-        Runs both service inventories and writes the two private diagnostic streams.
+        Runs both service inventories and publishes the private inventory pair and diagnostics.
     .DESCRIPTION
         Directory must be private and outside Git. Data receives private in-memory
         collections only after logging succeeds. Deferred types prevent overall success.
@@ -423,6 +376,7 @@ function Invoke-ApimInventory {
         $target = Resolve-ApimServiceIdentity $TargetResourceId
         if ($source.Path -eq $target.Path) { throw 'Identical services.' }
     } catch { throw $config.Errors.InvalidInput }
+    Assert-ApimInventoryDestination -Directory $Directory
     $request = @{SourceResourceId=$source.Path;TargetResourceId=$target.Path;Overrides=$Overrides}
     $catalog = Get-ApimResourceCatalog
     $entries = @{}
@@ -487,12 +441,20 @@ function Invoke-ApimInventory {
         }
         $inventory.Comparison = $assessment.Comparison
         if ($assessment.Comparison.HasGaps) { $inventory.Status = $config.CollectionStates.Partial }
+        try {
+            Write-ApimInventoryPair -Inventory $inventory -Directory $Directory -SourceId $source.Path -TargetId $target.Path
+        } catch {
+            $inventory.Status = $config.CollectionStates.Error
+            @{Event=$config.Events.InventoryFinished; Status=$inventory.Status; Code=$config.Errors.OutputFailed}
+            return
+        }
         $finish = @{Event=$config.Events.InventoryFinished; Status=$inventory.Status}
         if ($unresolved) {
             $finish.Code = $config.Errors.UnresolvedReference
         }
         $finish
     } | Write-ApimDiagnosticLog -Directory $Directory -Overrides $Overrides
+    if ($inventory.Status -eq $config.CollectionStates.Error) { throw $config.Errors.OutputFailed }
     $Data.Value = $inventory
     return $inventory.Status
 }

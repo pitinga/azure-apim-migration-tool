@@ -5,6 +5,10 @@
 *.log
 migration-ai.jsonl
 migration-ai.jsonl.pending
+source.json
+target.json
+source.json.pending
+target.json.pending
 .DS_Store
 Thumbs.db
 *.tmp

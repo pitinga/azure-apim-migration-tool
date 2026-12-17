@@ -228,7 +228,10 @@ Describe 'Service inventory projections' {
         $pair.Source.Resources.Count | Should -Be 46
         Should -Invoke Invoke-ApimInventoryRead -ModuleName Inventory-APIm -Times 44 -Exactly
         ($pair | ConvertTo-Json -Depth 12) | Should -Not -Match 'SyntheticCanary'
-        foreach ($file in Get-ChildItem -LiteralPath $dir) {
+        foreach ($file in Get-ChildItem -LiteralPath $dir -Filter '*.json') {
+            [IO.File]::ReadAllText($file.FullName) | Should -Not -Match 'SyntheticCanary|MissingCanary'
+        }
+        foreach ($file in Get-ChildItem -LiteralPath $dir | Where-Object { $_.Extension -in '.log','.jsonl' }) {
             [IO.File]::ReadAllText($file.FullName) | Should -Not -Match 'SyntheticCanary|source-demo|target-demo|StandardV2'
         }
         (Get-Content -LiteralPath (Join-Path $dir 'migration-ai.jsonl')).Count | Should -Be 154

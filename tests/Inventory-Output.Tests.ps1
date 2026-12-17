@@ -1,0 +1,206 @@
+#Requires -Version 7.6
+#Requires -Modules @{ ModuleName = 'Pester'; RequiredVersion = '6.3.0' }
+BeforeAll {
+    Import-Module "$PSScriptRoot/../src/modules/Inventory-Output.psm1" -Force -ErrorAction Stop
+    Import-Module "$PSScriptRoot/../src/modules/Inventory-APIm.psm1" -Force -ErrorAction Stop
+    function Get-TestDirectory {
+        $path = [IO.Directory]::CreateDirectory((Join-Path $TestDrive ([guid]::NewGuid().ToString()))).FullName
+        if (-not $IsWindows) { [IO.File]::SetUnixFileMode($path,[IO.UnixFileMode]448) }
+        return $path
+    }
+}
+Describe 'Private inventory output' {
+    BeforeEach {
+        $script:dir = Get-TestDirectory
+        $script:left = Join-Path $dir 'source.json'
+        $script:right = Join-Path $dir 'target.json'
+        $script:pair = 'stale'
+        $script:sourceId = '/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/demo/providers/Microsoft.ApiManagement/service/source-demo'
+        $script:targetId = $sourceId.Replace('source-demo','target-demo')
+        $script:run = @{SourceResourceId=$sourceId;TargetResourceId=$targetId;Directory=$dir;Data=[ref]$script:pair}
+        Mock -ModuleName Inventory-APIm Invoke-ApimInventoryRead {
+            $Data.Value = @()
+            if ($ResourceType -eq 'Service') {
+                $base = if ($Role -eq 'Source') { $SourceResourceId } else { $TargetResourceId }
+                $Data.Value = @(@{id=$base;name=$base.Split('/')[-1];type='Microsoft.ApiManagement/service';sku=@{name='Developer'};identity='SyntheticCanary'})
+            }
+            @{Status='COMPLETE';Pages=1;Code=$null}
+        }
+    }
+
+    It 'publishes both role-bound envelopes with shared integrity and explicit gaps' {
+        Invoke-ApimInventory @run | Should -Be PARTIAL
+        Test-ApimInventoryPair -Directory $dir | Should -BeTrue
+        $a = Get-Content -LiteralPath $left -Raw | ConvertFrom-Json -AsHashtable
+        $b = Get-Content -LiteralPath $right -Raw | ConvertFrom-Json -AsHashtable
+        $a.schemaVersion | Should -Be 1
+        $a.serviceIdentity | Should -BeExactly $sourceId
+        $b.serviceIdentity | Should -BeExactly $targetId
+        $a.role | Should -BeExactly Source
+        $b.role | Should -BeExactly Target
+        $a.runId | Should -BeExactly $b.runId
+        $a.pairSha256 | Should -Match '^[a-f0-9]{64}$'
+        $a.pairSha256 | Should -BeExactly $b.pairSha256
+        $a.status | Should -Be PARTIAL
+        $a.collections.psbase.Count | Should -Be 76
+        $a.collections.WorkspaceApi.State | Should -Be NOT_IMPLEMENTED
+        $a.resources.Contains('WorkspaceApi') | Should -BeFalse
+        $b.comparison.HasGaps | Should -BeTrue
+        foreach ($path in $left,$right) {
+            [IO.File]::ReadAllBytes($path)[0] | Should -Be 123
+            [IO.File]::ReadAllText($path) | Should -Not -Match 'SyntheticCanary'
+            if (-not $IsWindows) { [int][IO.File]::GetUnixFileMode($path) | Should -Be 384 }
+        }
+        (Get-ChildItem -LiteralPath $dir -Force).Count | Should -Be 4
+    }
+
+    It 'rejects an occupied <_> before any GET or new output' -ForEach 'source.json','target.json','source.json.pending','target.json.pending' {
+        $file = Join-Path $dir $_
+        [IO.File]::WriteAllText($file,'retain')
+        { Invoke-ApimInventory @run } | Should -Throw -ExpectedMessage 'OUTPUT_FAILED'
+        Should -Invoke Invoke-ApimInventoryRead -ModuleName Inventory-APIm -Times 0 -Exactly
+        [IO.File]::ReadAllText($file) | Should -BeExactly 'retain'
+        $pair | Should -BeNullOrEmpty
+        (Get-ChildItem -LiteralPath $dir -Force).Count | Should -Be 1
+    }
+
+    It 'rejects paths outside the trusted boundary before discovery' {
+        [IO.File]::WriteAllText((Join-Path $dir '.git'),'gitdir: demo')
+        foreach ($path in $dir,'.',"$dir/../unknown") {
+            $run.Directory = $path
+            { Invoke-ApimInventory @run } | Should -Throw -ExpectedMessage 'OUTPUT_FAILED'
+        }
+        Should -Invoke Invoke-ApimInventoryRead -ModuleName Inventory-APIm -Times 0 -Exactly
+    }
+
+    It 'rejects linked names and directories and broad Unix access' -Skip:$IsWindows {
+        $alias = "$dir-link"
+        [void][IO.Directory]::CreateSymbolicLink($alias,$dir)
+        $run.Directory = $alias
+        { Invoke-ApimInventory @run } | Should -Throw -ExpectedMessage 'OUTPUT_FAILED'
+        $run.Directory = $dir
+        [IO.File]::SetUnixFileMode($dir,[IO.UnixFileMode]493)
+        { Invoke-ApimInventory @run } | Should -Throw -ExpectedMessage 'OUTPUT_FAILED'
+        [IO.File]::SetUnixFileMode($dir,[IO.UnixFileMode]448)
+        [void][IO.File]::CreateSymbolicLink($right,(Join-Path $dir 'missing'))
+        { Invoke-ApimInventory @run } | Should -Throw -ExpectedMessage 'OUTPUT_FAILED'
+        Should -Invoke Invoke-ApimInventoryRead -ModuleName Inventory-APIm -Times 0 -Exactly
+    }
+
+    It 'rejects a modified body, invalid UTF-8, a pending file and swapped roles' {
+        Invoke-ApimInventory @run | Should -Be PARTIAL
+        $a = [IO.File]::ReadAllText($left)
+        $b = [IO.File]::ReadAllText($right)
+        [IO.File]::WriteAllText($left,$a.Replace('source-demo','foreign-demo'))
+        Test-ApimInventoryPair $dir | Should -BeFalse
+        [IO.File]::WriteAllBytes($left,[byte[]]@(255,254))
+        Test-ApimInventoryPair $dir | Should -BeFalse
+        [IO.File]::WriteAllText($left,$b)
+        [IO.File]::WriteAllText($right,$a)
+        Test-ApimInventoryPair $dir | Should -BeFalse
+        [IO.File]::WriteAllText($left,$a)
+        [IO.File]::WriteAllText($right,$b)
+        Test-ApimInventoryPair $dir | Should -BeTrue
+        [IO.File]::WriteAllText("$right.pending",'interrupted')
+        Test-ApimInventoryPair $dir | Should -BeFalse
+    }
+
+    It 'rejects cross-run pairing of individually valid envelopes' {
+        Invoke-ApimInventory @run | Should -Be PARTIAL
+        $run.Directory = Get-TestDirectory
+        Invoke-ApimInventory @run | Should -Be PARTIAL
+        Test-ApimInventoryPair $run.Directory | Should -BeTrue
+        [IO.File]::WriteAllBytes($left,[IO.File]::ReadAllBytes((Join-Path $run.Directory 'source.json')))
+        Test-ApimInventoryPair $dir | Should -BeFalse
+    }
+
+    It 'rejects file permissions weakened after publication' -Skip:$IsWindows {
+        Invoke-ApimInventory @run | Should -Be PARTIAL
+        [IO.File]::SetUnixFileMode($right,[IO.UnixFileMode]420)
+        Test-ApimInventoryPair $dir | Should -BeFalse
+    }
+
+    It 'fails closed after the first move and retains evidence' {
+        Mock -ModuleName Inventory-Output Publish-InventoryFile {
+            if ($Path.EndsWith('target.json')) { throw 'SyntheticCanary' }
+            [IO.File]::Move($Pending,$Path,$false)
+        }
+        { Invoke-ApimInventory @run } | Should -Throw -ExpectedMessage 'OUTPUT_FAILED'
+        $pair | Should -BeNullOrEmpty
+        Test-Path -LiteralPath $left | Should -BeTrue
+        Test-Path -LiteralPath $right | Should -BeFalse
+        Test-Path -LiteralPath "$right.pending" | Should -BeTrue
+        Test-ApimInventoryPair $dir | Should -BeFalse
+        $log = [IO.File]::ReadAllText((Join-Path $dir 'migration-ai.jsonl'))
+        $log | Should -Match 'OUTPUT_FAILED'
+        $log | Should -Not -Match 'SyntheticCanary|source-demo|target-demo'
+        { Invoke-ApimInventory @run } | Should -Throw -ExpectedMessage 'OUTPUT_FAILED'
+        Test-Path -LiteralPath $left | Should -BeTrue
+    }
+
+    It 'never overwrites a competing writer after preflight' {
+        Mock -ModuleName Inventory-Output Publish-InventoryFile {
+            [IO.File]::WriteAllText($Path,'retain')
+            [IO.File]::Move($Pending,$Path,$false)
+        }
+        { Invoke-ApimInventory @run } | Should -Throw -ExpectedMessage 'OUTPUT_FAILED'
+        [IO.File]::ReadAllText($left) | Should -BeExactly 'retain'
+        Test-ApimInventoryPair $dir | Should -BeFalse
+    }
+
+    It 'blocks <_> before staging either file' -ForEach 'metadata','payload','count','identity','evidence','status','edge' {
+        Invoke-ApimInventory @run | Should -Be PARTIAL
+        $other = Get-TestDirectory
+        switch ($_) {
+            metadata { $pair.Target.Resources.Service[0].Metadata['properties.value'] = 'SyntheticCanary' }
+            payload { $pair.Source.Resources.Service[0].Metadata['sku.name'] = @{token='SyntheticCanary'} }
+            count { $pair.Target.Collections.Service.ItemCount = 0 }
+            identity { $pair.Target.Resources.Service[0].ArmId = $sourceId }
+            evidence { $pair.Source.Capabilities.Extra = 'SyntheticCanary' }
+            status { $pair.Status = 'COMPLETE' }
+            edge { $pair.Source.Relationships = @(@{secret='SyntheticCanary'}) }
+        }
+        { Write-ApimInventoryPair -Inventory $pair -Directory $other -SourceId $sourceId -TargetId $targetId } | Should -Throw -ExpectedMessage 'OUTPUT_FAILED'
+        (Get-ChildItem -LiteralPath $other -Force).Count | Should -Be 0
+    }
+
+    It 'detects a changed first file while the second is being published' {
+        Mock -ModuleName Inventory-Output Publish-InventoryFile {
+            [IO.File]::Move($Pending,$Path,$false)
+            if ($Path.EndsWith('target.json')) {
+                [IO.File]::AppendAllText((Join-Path ([IO.Path]::GetDirectoryName($Path)) 'source.json'),' ')
+            }
+        }
+        { Invoke-ApimInventory @run } | Should -Throw -ExpectedMessage 'OUTPUT_FAILED'
+        $pair | Should -BeNullOrEmpty
+        Test-ApimInventoryPair $dir | Should -BeFalse
+    }
+
+    It 'does not accept a future schema even with a matching checksum' {
+        Invoke-ApimInventory @run | Should -Be PARTIAL
+        $bodies = @{}
+        foreach ($role in 'Source','Target') {
+            $file = Join-Path $dir ($role.ToLowerInvariant()+'.json')
+            $text = [IO.File]::ReadAllText($file).Replace('"schemaVersion":1','"schemaVersion":2')
+            $bodies[$role] = $text.Substring(0,$text.LastIndexOf(',"pairSha256"')) + '}'
+        }
+        $digest = InModuleScope Inventory-Output -Parameters @{Values=$bodies} { param($Values) Get-PairDigest $Values }
+        foreach ($role in 'Source','Target') {
+            $file = Join-Path $dir ($role.ToLowerInvariant()+'.json')
+            [IO.File]::WriteAllText($file,$bodies[$role].Substring(0,$bodies[$role].Length-1)+',"pairSha256":"'+$digest+'"}')
+        }
+        Test-ApimInventoryPair $dir | Should -BeFalse
+    }
+
+    It 'records failed service reads as gaps without carrying stale objects' {
+        Mock -ModuleName Inventory-APIm Invoke-ApimInventoryRead {
+            @{Status='DENIED';Code='ACCESS_DENIED';Pages=0}
+        }
+        Invoke-ApimInventory @run | Should -Be PARTIAL
+        Test-ApimInventoryPair $dir | Should -BeTrue
+        $body = Get-Content -LiteralPath $left -Raw | ConvertFrom-Json -AsHashtable
+        $body.resources.psbase.Count | Should -Be 0
+        $body.collections.Service.State | Should -Be DENIED
+        $body.capabilities.Sku | Should -Be UNKNOWN
+    }
+}

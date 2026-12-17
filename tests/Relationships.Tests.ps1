@@ -191,7 +191,10 @@ Describe 'Scoped dual inventory' {
             unsafe { $side.Collections.ServicePolicy.Code | Should -Be INVALID_POLICY }
         }
         ($pair | ConvertTo-Json -Depth 12) | Should -Not -Match 'SyntheticCanary|MissingCanary'
-        foreach ($file in Get-ChildItem -LiteralPath $dir) {
+        foreach ($file in Get-ChildItem -LiteralPath $dir -Filter '*.json') {
+            [IO.File]::ReadAllText($file.FullName) | Should -Not -Match 'SyntheticCanary|MissingCanary'
+        }
+        foreach ($file in Get-ChildItem -LiteralPath $dir | Where-Object { $_.Extension -in '.log','.jsonl' }) {
             [IO.File]::ReadAllText($file.FullName) | Should -Not -Match 'SyntheticCanary|MissingCanary|source-demo|target-demo'
         }
     }

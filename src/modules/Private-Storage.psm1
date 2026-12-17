@@ -1,0 +1,67 @@
+#Requires -Version 7.6
+Set-StrictMode -Version Latest
+
+function Assert-ApimPrivateAccess {
+    <#
+    .SYNOPSIS
+        Checks the existing private access boundary.
+    #>
+    param([IO.FileSystemInfo] $Item)
+    if (-not $Item.Exists -or ($Item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw 'Missing or linked output.'
+    }
+    if (-not $IsWindows) {
+        if (([int]$Item.UnixFileMode -band 63) -ne 0) { throw 'Private permissions required.' }
+        return
+    }
+    $sid = [Security.Principal.SecurityIdentifier]
+    $user = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    $acl = [IO.FileSystemAclExtensions]::GetAccessControl($Item)
+    if ($acl.GetOwner($sid).Value -ne $user) { throw 'Unexpected owner.' }
+    foreach ($rule in $acl.GetAccessRules($true,$true,$sid)) {
+        if ($rule.AccessControlType -eq 'Allow' -and
+            $rule.IdentityReference.Value -notin $user,'S-1-5-18','S-1-5-32-544') {
+            throw 'Private permissions required.'
+        }
+    }
+}
+
+function Assert-ApimPrivateDirectory {
+    <#
+    .SYNOPSIS
+        Rejects untrusted paths, repository ancestors and permissive directories.
+    #>
+    param([string] $Directory)
+    if (-not [IO.Path]::IsPathFullyQualified($Directory) -or $Directory -match '(^|[\\/])\.{1,2}([\\/]|$)' -or
+        ($IsWindows -and $Directory -notmatch '^[A-Za-z]:[\\/][^:]*$')) { throw 'Invalid directory.' }
+    $root = [IO.DirectoryInfo]::new($Directory)
+    if (-not $root.Exists -or $null -eq $root.Parent) { throw 'Missing private directory.' }
+    for ($item = $root; $null -ne $item; $item = $item.Parent) {
+        if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $item.Name -eq '.git' -or
+            $item.GetFileSystemInfos('.git').Length -gt 0) { throw 'Unsafe directory.' }
+    }
+    Assert-ApimPrivateAccess $root
+}
+
+function Open-ApimPrivateWriter {
+    <#
+    .SYNOPSIS
+        Creates a new exclusive UTF-8 file and verifies permissions before writing.
+    #>
+    param([string] $Path)
+    $options = [IO.FileStreamOptions]::new()
+    $options.Mode = [IO.FileMode]::CreateNew
+    $options.Access = [IO.FileAccess]::Write
+    $options.Share = [IO.FileShare]::None
+    if (-not $IsWindows) { $options.UnixCreateMode = [IO.UnixFileMode]'UserRead,UserWrite' }
+    $stream = [IO.FileStream]::new($Path,$options)
+    try {
+        Assert-ApimPrivateAccess ([IO.FileInfo]::new($Path))
+        return [IO.StreamWriter]::new($stream,[Text.UTF8Encoding]::new($false,$true))
+    } catch {
+        $stream.Dispose()
+        throw 'Private file unavailable.'
+    }
+}
+
+Export-ModuleMember -Function Assert-ApimPrivateAccess,Assert-ApimPrivateDirectory,Open-ApimPrivateWriter

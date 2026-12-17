@@ -17,3 +17,5 @@ M1-9 added [Inventory-APIm.psm1](modules/Inventory-APIm.psm1) and shared [Resour
 M1-10 integrates [Relationships.psm1](modules/Relationships.psm1) with the paired inventory. Keep its transient lookup hints in memory. See the [relationship contract](../docs/specifications/inventory-relationships-v1.md).
 
 M1-11 integrates [Capabilities.psm1](modules/Capabilities.psm1) with the paired inventory. See the [assessment contract](../docs/specifications/capabilities-v1.md) before interpreting private results.
+
+M1-12 adds [Inventory-Output.psm1](modules/Inventory-Output.psm1), [Inventory-Fields.psm1](modules/Inventory-Fields.psm1) and [Private-Storage.psm1](modules/Private-Storage.psm1). See the [private file contract](../docs/specifications/inventory-output-v1.md) before running the paired inventory or offline verifier.

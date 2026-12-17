@@ -74,6 +74,7 @@ function Get-ApimConfiguration {
             AiLog = 1
         }
         Files = ConvertTo-ReadOnlyMap @{
+            PendingSuffix = '.pending'
             Source = 'source.json'
             Target = 'target.json'
             PrivateLog = 'migration-private.log'
