@@ -315,3 +315,14 @@ License; remaining runtime/dependency compatibility and extended REST contracts;
   - `tests/Distribution.Tests.ps1`: verified against staged Git index after M3-3 edits.
 - No live Azure access or writes, permission changes, operational data transfer, signing, merge or release. Execution engine (`M3-5`) and approval (`M3-4`) remain unimplemented until M3-4/M3-5.
 - **Next step**: **M3-4** — implement distinct execution-approval contract (`execution-approval.json` / `APPROVE_EXECUTION_ADDITIVE_ONLY`) in `Plan-Approval.psm1` and live read-only (`GET`-only) preflight drift revalidation.
+
+## 2026-12-17 — M3-4 complete offline (`feature/m3-execution-poc`, Draft PR #2)
+
+- Base `09a16f9` on `feature/m3-execution-poc`. Implemented **M3-4** in `src/modules/Plan-Approval.psm1` via TDD (`tests/Plan-Approval.Tests.ps1`):
+  - Refactored approval parsing into shared `Read-ApprovalEnvelope`, keeping `Export-ApimReviewPlan` and `Test-ApimReviewApproval` (`APPROVE_REVIEW_ONLY`, `Executable = $false`) intact.
+  - Exported `Test-ApimExecutionApproval` requiring `execution-approval.json` with `decision = "APPROVE_EXECUTION_ADDITIVE_ONLY"`, exact `plan.json` SHA-256 match against reconstructed canonical plan, freshness window, zero unresolved issues/cycles, M3 POC slice eligibility, zero hard compatibility/projection blockers, and zero blocked identifiers — returning `Status = 'APPROVED_PREFLIGHT_REQUIRED'`, `Executable = $false` until preflight passes.
+  - Exported `Invoke-ApimExecutionPreflight` running live `GET`-only checks (`Invoke-ApimInventoryRead`) across Source and Target services and all planned items (including Discovery-only link edges `ProductApiLink`, `ProductGroupLink`, `GroupMember` via `Resolve-ExecutionIdentifiers`), classifying `NOT_OBSERVED` → `Create` and verified `ID_OCCUPIED` → `SkipExisting`, and failing closed (`PREFLIGHT_DRIFT` / `ACCESS_DENIED`) on any live drift or permission failure.
+- Verification on native Windows (PowerShell 7.7.1, Pester 6.3.0, PSScriptAnalyzer 1.25.0):
+  - `tests/Plan-Approval.Tests.ps1` + `tests/Security-Boundary.Tests.ps1`: **37/37 executed passed** (3 Linux-only permission tests skipped), **388/388 commands (100%)** in `src/modules/Plan-Approval.psm1`.
+  - `PSScriptAnalyzer 1.25.0` and `tests/Distribution.Tests.ps1` verified against staged Git index.
+- **Next step**: **M3-5** — streaming dual audit logs (`Anonymization.psm1` / `Logging.psm1`) and `Execute-Migration-APIm.psm1`.
