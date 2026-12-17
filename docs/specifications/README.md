@@ -15,3 +15,5 @@ Armazene requisitos funcionais e não funcionais, contratos de API, formatos e c
 - [Service inventory projections v1](inventory-projections-v1.md) — M1-9 collection outcomes and private in-memory data.
 
 - [Child discovery and relationship resolution v1](inventory-relationships-v1.md) — M1-10 scope, revision checks and policy boundaries.
+
+- [Capability evidence and gaps v1](capabilities-v1.md) — M1-11 tier support, read observations and published limit scenarios.

@@ -1,6 +1,6 @@
 ---
 goal: "Design a read-only dual-instance APIM inventory"
-version: "1.10"
+version: "1.11"
 date_created: "2026-12-15"
 last_updated: "2026-12-17"
 owner: "contributor"
@@ -36,7 +36,7 @@ tags: [inventory, security, m1]
 | M1-8 | Typed event pipeline, private logs and minimized AI diagnostics | [Completed offline](../specifications/diagnostics-v1.md) | 2026-12-16 |
 | M1-9 | Implement paginated inventory projections and collection outcomes | [Completed offline](../specifications/inventory-projections-v1.md) | 2026-12-16 |
 | M1-10 | Child resource enumeration, relationship discovery and safe in-memory XML parsing | [Completed offline](../specifications/inventory-relationships-v1.md) | 2026-12-17 |
-| M1-11 | Detect capabilities and record gaps | Pending |  |
+| M1-11 | Detect capabilities and record gaps | [Completed offline](../specifications/capabilities-v1.md) | 2026-12-17 |
 | M1-12 | Generate private schema-versioned output | Pending |  |
 | M1-13 | Run synthetic tests and security review; document exact versions and coverage | Pending |  |
 | M1-14 | Build and validate single-file package with synthetic inputs and safe extraction; final release gate M5 | Pending |  |
@@ -50,7 +50,7 @@ tags: [inventory, security, m1]
 | M1-5.4 | Identify hierarchy and candidate relationships | Parent and reference types recorded; actual resolution M1-10 |
 | M1-5.5 | Map pagination and response shapes | Singleton and paged contracts recorded |
 | M1-5.6 | Classify fields | Private leaf candidates, required fields and memory-only exclusions; projection validation M1-9 |
-| M1-5.7 | Map SKU feature evidence | Documented partitions; actual capability testing M1-11 |
+| M1-5.7 | Map SKU feature evidence | Documented partitions and M1-11 synthetic assessment. Live testing pending |
 | M1-5.8 | Implement Resource-Catalog.psm1 | Implemented |
 | M1-5.9 | Create and execute unit tests | 9/9 native tests; 20/20 Pester tests; 0 analyzer findings; 18/18 targeted mutations detected |
 | M1-5.10 | Document coverage and limitations | Updated; unverified workspace gateway link explicit |
@@ -128,4 +128,4 @@ Two private JSON files, source.json and target.json. Each envelope has schemaVer
 - [Pester](https://pester.dev/)
 - [Independent reference research](apiops-reference-research.md)
 
-Single-file modular distribution and dual local diagnostics direction accepted. Catalog, central configuration, GET-only transport, dual diagnostic modules, service projections and relationship discovery implemented. M1-11 through M1-14 remain pending. No live Azure access in this iteration.
+Single-file modular distribution and dual local diagnostics direction accepted. Catalog, central configuration, GET-only transport, dual diagnostic modules, service projections, relationship discovery and offline capability assessment implemented. M1-12 through M1-14 remain pending. No live Azure access in this iteration.

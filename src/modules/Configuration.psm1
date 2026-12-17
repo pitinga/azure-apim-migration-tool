@@ -94,6 +94,19 @@ function Get-ApimConfiguration {
             Missing = 'MISSING'
             MemoryOnly = 'MEMORY_ONLY'
         }
+        CapabilityIssues = ConvertTo-ReadOnlyMap @{
+            UnknownSku = 'UNKNOWN_SKU'
+            Incomplete = 'INCOMPLETE_COLLECTION'
+            Unmapped = 'NO_FEATURE_EVIDENCE'
+            Conflict = 'EVIDENCE_CONFLICT'
+            Relationships = 'RELATIONSHIPS_INCOMPLETE'
+            TargetUnsupported = 'TARGET_FEATURE_UNSUPPORTED'
+            TargetUnknown = 'TARGET_FEATURE_UNKNOWN'
+            WorkspaceCoverage = 'WORKSPACE_COVERAGE_UNKNOWN'
+            LimitUnknown = 'LIMIT_UNKNOWN'
+            LimitReached = 'PUBLISHED_LIMIT_REACHED'
+            LimitExceeded = 'PUBLISHED_LIMIT_EXCEEDED'
+        }
         Events = ConvertTo-ReadOnlyMap @{
             InventoryStarted = 'INVENTORY_STARTED'
             CollectionFinished = 'COLLECTION_FINISHED'

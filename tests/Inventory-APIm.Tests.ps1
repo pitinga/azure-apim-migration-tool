@@ -191,6 +191,15 @@ Describe 'Service inventory projections' {
         $resources | Should -BeNullOrEmpty
     }
 
+    It 'blocks the reserved managed gateway before any gateway detail read' {
+        $parameters.ResourceType = 'Gateway'
+        $item.id = "$source/gateways/managed"
+        $item.name = 'managed'
+        $item.type = 'Microsoft.ApiManagement/service/gateways'
+        (Invoke-ApimInventoryCollection @parameters).Code | Should -Be IDENTITY_MISMATCH
+        Should -Invoke Invoke-ApimInventoryRead -ModuleName Inventory-APIm -Times 1 -Exactly
+    }
+
     It 'projects both roles and produces only typed log records' {
         Mock -ModuleName Inventory-APIm Invoke-ApimInventoryRead {
             $id = if ($Role -eq 'Source') { $SourceResourceId } else { $TargetResourceId }
@@ -207,6 +216,13 @@ Describe 'Service inventory projections' {
         Invoke-ApimInventory -SourceResourceId $source -TargetResourceId $target -Directory $dir -Data ([ref]$pair) | Should -Be PARTIAL
         $pair.Source.Resources.Service[0].Metadata['sku.name'] | Should -Be Developer
         $pair.Target.Resources.Service[0].Metadata['sku.name'] | Should -Be StandardV2
+        $pair.Source.Capabilities.Sku | Should -Be Developer
+        $pair.Target.Capabilities.Sku | Should -Be StandardV2
+        $pair.Target.Capabilities.Collections.WorkspaceApi.ReadState | Should -Be NOT_IMPLEMENTED
+        $pair.Target.Capabilities.Collections.WorkspaceApi.Presence | Should -Be UNKNOWN
+        $pair.Target.Issues.Code | Should -Contain INCOMPLETE_COLLECTION
+        $pair.Comparison.HasGaps | Should -BeTrue
+        $pair.Comparison.WriteSupport | Should -Be UNKNOWN
         $pair.Source.Collections.Count | Should -Be 76
         $pair.Target.Collections.WorkspaceApi.State | Should -Be NOT_IMPLEMENTED
         $pair.Source.Resources.Count | Should -Be 46

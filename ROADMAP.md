@@ -8,7 +8,7 @@ Selective, dependency-aware migration between Azure API Management instances acr
 | Milestone | Scope | Status |
 |---|---|---|
 | M0 | Public-safe governance, requirements and independent reference research | Governance documented; initial reference study recorded |
-| M1 | Read-only modular inventory, capability detection, relationships and dual local diagnostics | M1-1 through M1-5 complete. [M1-5.11](docs/plans/architecture-apiops-cli-v1.md) rejected CLI 1.0.5. [M1-6](docs/specifications/configuration-v1.md) complete. [M1-7](docs/specifications/inventory-transport-v1.md) complete offline. [M1-8](docs/specifications/diagnostics-v1.md) complete offline. [M1-9](docs/specifications/inventory-projections-v1.md) complete offline. [M1-10](docs/specifications/inventory-relationships-v1.md) complete offline. Next M1-11 |
+| M1 | Read-only modular inventory, capability detection, relationships and dual local diagnostics | M1-1 through M1-5 complete. [M1-5.11](docs/plans/architecture-apiops-cli-v1.md) rejected CLI 1.0.5. [M1-6](docs/specifications/configuration-v1.md) complete. [M1-7](docs/specifications/inventory-transport-v1.md) complete offline. [M1-8](docs/specifications/diagnostics-v1.md) complete offline. [M1-9](docs/specifications/inventory-projections-v1.md) complete offline. [M1-10](docs/specifications/inventory-relationships-v1.md) complete offline. [M1-11](docs/specifications/capabilities-v1.md) complete offline. Next M1-12 |
 | M2 | Selection, recursive dependencies, compatibility and approved plan | Planned |
 | M3 | Controlled generic Developer Classic to Standard v2 proof of concept | Planned |
 | M4 | Selective, idempotent migration engine | Planned |

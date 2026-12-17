@@ -51,6 +51,30 @@ function Get-ApimResourceCatalog {
             "apiRevision"
         ]
     },
+    "TierEvidence": {
+        "Version": 1,
+        "Reviewed": "2026-12-17",
+        "LimitsSource": "https://learn.microsoft.com/en-us/azure/api-management/service-limits",
+        "SkuFamilies": {
+            "Consumption": "Consumption",
+            "Developer": "Developer",
+            "Basic": "Basic",
+            "BasicV2": "Basic",
+            "Standard": "Standard",
+            "StandardV2": "Standard",
+            "Premium": "Premium",
+            "PremiumV2": "Premium"
+        },
+        "PublishedLimits": {
+            "Operation": {"Consumption":3000,"Developer":3000,"Basic":10000,"Standard":50000,"Premium":75000},
+            "NamedValue": {"Consumption":5000,"Developer":5000,"Basic":5000,"Standard":10000,"Premium":18000},
+            "Logger": {"Consumption":100,"Developer":100,"Basic":100,"Standard":200,"Premium":400},
+            "Product": {"Consumption":100,"Developer":100,"Basic":200,"Standard":500,"Premium":2000},
+            "Subscription": {"Consumption":null,"Developer":10000,"Basic":15000,"Standard":25000,"Premium":75000},
+            "User": {"Consumption":null,"Developer":20000,"Basic":20000,"Standard":50000,"Premium":75000},
+            "Gateway": {"Developer":5,"Premium":100}
+        }
+    },
     "Features": {
         "Source": "https://learn.microsoft.com/en-us/azure/api-management/api-management-features",
         "GatewaySource": "https://learn.microsoft.com/en-us/azure/api-management/api-management-gateways-overview",

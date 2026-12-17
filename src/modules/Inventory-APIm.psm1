@@ -1,6 +1,6 @@
 #Requires -Version 7.6
 Set-StrictMode -Version Latest
-foreach ($dependency in 'Configuration','Resource-Catalog','Arm-Client','Resource-Identity','Logging','Relationships') {
+foreach ($dependency in 'Configuration','Resource-Catalog','Arm-Client','Resource-Identity','Logging','Relationships','Capabilities') {
     Import-Module "$PSScriptRoot/$dependency.psm1" -Scope Local -ErrorAction Stop
 }
 
@@ -28,6 +28,8 @@ function Test-ResourceIdentity {
     $type = Get-InventoryLeaf $Record 'type'
     if ($id -isnot [string] -or $type -isnot [string] -or
         -not (Test-ApimResourceSegment -Value $name -AllowRevision:($Entry.ResourceType -eq 'Api'))) { return $false }
+    # Reserved managed gateway identity is never a self-hosted gateway.
+    if ($Entry.ResourceType -eq 'Gateway' -and $name -eq 'managed') { return $false }
     $suffix = $Entry.Discovery.Path
     $typeSuffix = $suffix -replace '/\{\w+\}', ''
     foreach ($slot in $Bindings.Keys) { $suffix = $suffix.Replace("{$slot}",$Bindings[$slot]) }
@@ -478,6 +480,13 @@ function Invoke-ApimInventory {
                 $eventRecord
             }
         }
+        $assessment = Get-ApimCapabilityAssessment -Source $inventory.Source -Target $inventory.Target
+        foreach ($role in 'Source','Target') {
+            $inventory[$role].Capabilities = $assessment[$role].Capabilities
+            $inventory[$role].Issues = $assessment[$role].Issues
+        }
+        $inventory.Comparison = $assessment.Comparison
+        if ($assessment.Comparison.HasGaps) { $inventory.Status = $config.CollectionStates.Partial }
         $finish = @{Event=$config.Events.InventoryFinished; Status=$inventory.Status}
         if ($unresolved) {
             $finish.Code = $config.Errors.UnresolvedReference

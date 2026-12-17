@@ -32,7 +32,7 @@ Identity must match the selected service, catalog route, name and ARM type. An e
 
 Metadata and References are flat maps keyed by catalog leaf path. Only validated scalar fields are copied. Optional absent or null values are MISSING. PRESENT includes false, zero and an empty root API path. Required policy bodies and service schema documents are checked in memory and marked MEMORY_ONLY. No document content is returned. Schema presence does not establish semantic validity. Supported references are local routes or matching scoped ARM IDs. Unrecognized formats can conservatively produce a gap.
 
-Private metadata can contain sensitive user-authored strings. Field selection cannot detect arbitrary secrets embedded in legitimate names or other allowed fields. Neither diagnostics nor public evidence may include metadata. M1-10 implements bounded policy parsing, descendant discovery and relationship resolution. Special gateway handling and capabilities need further assessment. The private inventory file format and publication are M1-12.
+Private metadata can contain sensitive user-authored strings. Field selection cannot detect arbitrary secrets embedded in legitimate names or other allowed fields. Neither diagnostics nor public evidence may include metadata. M1-10 implements bounded policy parsing, descendant discovery and relationship resolution. [M1-11](capabilities-v1.md) separates managed and self-hosted gateway evidence and compares tier baselines. The private inventory file format and publication are M1-12.
 
 ## Evidence
 

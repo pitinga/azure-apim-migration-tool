@@ -20,6 +20,7 @@ The PowerShell 7.6 LTS line is the runtime target. The [Microsoft ARM versions i
 | Pagination | Collection item, continuation, and reported count field names |
 | IdentityFields | Minimum identity fields for each IdentityKind |
 | UnknownFieldDisposition | Exclude by default |
+| TierEvidence | Versioned review date, SKU families, published service limit baselines and source for [M1-11](capabilities-v1.md) |
 | Features | Documented feature-level supported/unsupported SKU partitions and source URLs; unknown SKU stays unknown |
 | Resources | Ordered entries defined below |
 
