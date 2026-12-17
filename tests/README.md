@@ -34,3 +34,5 @@ M1-7 uses Pester mocks for CLI and ARM, plus an in-memory HTTP handler. No Azure
 M1-8 uses synthetic events and isolated test directories. Run the logging suite with Pester 6.3.0 using a private temporary volume outside Git. The Linux run covers Unix permission checks. Windows ACL behavior is unverified.
 
 M1-9 adds Inventory-APIm.Tests.ps1. The tests use synthetic ARM pages, mocked credentials and private temporary log directories. They require no Azure login. See the [projection contract](../docs/specifications/inventory-projections-v1.md).
+
+M1-10 adds Relationships.Tests.ps1 and terminal pagination coverage. Synthetic dual inventory cases exercise all 46 eligible types. See the [relationship contract](../docs/specifications/inventory-relationships-v1.md) for limits.

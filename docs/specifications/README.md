@@ -13,3 +13,5 @@ Armazene requisitos funcionais e não funcionais, contratos de API, formatos e c
 - [Local diagnostic events v1](diagnostics-v1.md) — M1-8 producer contract, pseudonymization and local output safety.
 
 - [Service inventory projections v1](inventory-projections-v1.md) — M1-9 collection outcomes and private in-memory data.
+
+- [Child discovery and relationship resolution v1](inventory-relationships-v1.md) — M1-10 scope, revision checks and policy boundaries.

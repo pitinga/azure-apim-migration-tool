@@ -142,7 +142,7 @@ Describe 'Service inventory projections' {
         @{Resource='User';Route='users';Props=@{state='active';email='SyntheticCanary'}}
         @{Resource='Certificate';Route='certificates';Props=@{password='SyntheticCanary';data='SyntheticCanary'}}
         @{Resource='ServicePolicy';Route='policies';Props=@{format='xml';value='<policy>SyntheticCanary</policy>'}}
-        @{Resource='PolicyFragment';Route='policyFragments';Props=@{value='SyntheticCanary'}}
+        @{Resource='PolicyFragment';Route='policyFragments';Props=@{value='<fragment>SyntheticCanary</fragment>'}}
         @{Resource='ServiceSchema';Route='schemas';Props=@{schemaType='json';document=@{value='SyntheticCanary'}}}
     ) {
         $parameters.ResourceType = $Resource
@@ -209,7 +209,7 @@ Describe 'Service inventory projections' {
         $pair.Target.Resources.Service[0].Metadata['sku.name'] | Should -Be StandardV2
         $pair.Source.Collections.Count | Should -Be 76
         $pair.Target.Collections.WorkspaceApi.State | Should -Be NOT_IMPLEMENTED
-        $pair.Source.Resources.Count | Should -Be 22
+        $pair.Source.Resources.Count | Should -Be 46
         Should -Invoke Invoke-ApimInventoryRead -ModuleName Inventory-APIm -Times 44 -Exactly
         ($pair | ConvertTo-Json -Depth 12) | Should -Not -Match 'SyntheticCanary'
         foreach ($file in Get-ChildItem -LiteralPath $dir) {

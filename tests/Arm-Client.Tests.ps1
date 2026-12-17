@@ -40,6 +40,15 @@ Describe 'Inventory transport' {
         }
     }
 
+    It 'accepts an empty terminal nextLink without a second GET' {
+        Mock -ModuleName Arm-Client Invoke-ArmPage { @{Status=200;Body='{"value":[{"id":"demo"}],"nextLink":""}'} }
+        $result = Invoke-ApimInventoryRead @args7
+        $result.Status | Should -Be COMPLETE
+        $result.Pages | Should -Be 1
+        $items.Count | Should -Be 1
+        Should -Invoke Invoke-ArmPage -ModuleName Arm-Client -Exactly -Times 1
+    }
+
     It 'reads empty pages as complete' {
         (Invoke-ApimInventoryRead @args7).Status | Should -Be COMPLETE
         $items.Count | Should -Be 0

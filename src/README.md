@@ -13,3 +13,5 @@ M1-7 added [Arm-Client.psm1](modules/Arm-Client.psm1) and [Azure-Authentication.
 M1-8 added [Logging.psm1](modules/Logging.psm1) and [Anonymization.psm1](modules/Anonymization.psm1). See the [event contract](../docs/specifications/diagnostics-v1.md) for required fields and private directory preconditions.
 
 M1-9 added [Inventory-APIm.psm1](modules/Inventory-APIm.psm1) and shared [Resource-Identity.psm1](modules/Resource-Identity.psm1). See the [projection contract](../docs/specifications/inventory-projections-v1.md) for scope and private data handling.
+
+M1-10 integrates [Relationships.psm1](modules/Relationships.psm1) with the paired inventory. Keep its transient lookup hints in memory. See the [relationship contract](../docs/specifications/inventory-relationships-v1.md).

@@ -24,7 +24,7 @@ The initial scope is Service and 21 immediate service collections. Discovery use
 | State, Code | Collection state and optional shared reason |
 | Completeness | True only on COMPLETE |
 
-An empty collection requires successful traversal. A failed page or detail, repeated ARM ID, mismatched scope or resource identity, malformed field, conflicting list/detail values or missing required data blocks the entire collection. No partial resource array is released. Successful independent collections remain available. Failed discovery retains its transport state. Deferred scopes report NOT_IMPLEMENTED with DEFERRED_SCOPE. Unknown contracts use UNVERIFIED_OPERATION. The aggregate currently remains PARTIAL because 54 of 76 types are deferred or unverified per side. Never infer SKU incompatibility from these outcomes.
+An empty collection requires successful traversal. A failed page or detail, repeated ARM ID, mismatched scope or resource identity, malformed field, conflicting list/detail values or missing required data blocks the entire collection. No partial resource array is released. Successful independent collections remain available. Failed discovery retains its transport state. Deferred scopes report NOT_IMPLEMENTED with DEFERRED_SCOPE. Unknown contracts use UNVERIFIED_OPERATION. M1-9 initially deferred 54 types. [M1-10](inventory-relationships-v1.md) adds 24 child types in paired runs. The remaining 30 keep the aggregate PARTIAL. Never infer SKU incompatibility from these outcomes.
 
 ## Data boundary
 
@@ -32,7 +32,7 @@ Identity must match the selected service, catalog route, name and ARM type. An e
 
 Metadata and References are flat maps keyed by catalog leaf path. Only validated scalar fields are copied. Optional absent or null values are MISSING. PRESENT includes false, zero and an empty root API path. Required policy bodies and service schema documents are checked in memory and marked MEMORY_ONLY. No document content is returned. Schema presence does not establish semantic validity. Supported references are local routes or matching scoped ARM IDs. Unrecognized formats can conservatively produce a gap.
 
-Private metadata can contain sensitive user-authored strings. Field selection cannot detect arbitrary secrets embedded in legitimate names or other allowed fields. Neither diagnostics nor public evidence may include metadata. Policy parsing, descendant discovery and relationship resolution are M1-10. Special gateway handling and capabilities need further assessment. The private inventory file format and publication are M1-12.
+Private metadata can contain sensitive user-authored strings. Field selection cannot detect arbitrary secrets embedded in legitimate names or other allowed fields. Neither diagnostics nor public evidence may include metadata. M1-10 implements bounded policy parsing, descendant discovery and relationship resolution. Special gateway handling and capabilities need further assessment. The private inventory file format and publication are M1-12.
 
 ## Evidence
 

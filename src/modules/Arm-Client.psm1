@@ -102,7 +102,8 @@ function ConvertFrom-ArmPage {
             }
         }
         $next = $record[$Pagination.Continuation]
-        if ($null -ne $next -and ($next -isnot [string] -or -not $next)) { throw 'Invalid continuation.' }
+        if ($next -is [string] -and $next.Length -eq 0) { $next = $null }
+        if ($null -ne $next -and $next -isnot [string]) { throw 'Invalid continuation.' }
         if ($Shape -eq 'Singleton') {
             if ($next -or $record.psbase.Count -eq 0 -or $record[$Pagination.Items] -is [array]) {
                 throw 'Unexpected singleton.'

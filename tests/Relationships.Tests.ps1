@@ -1,0 +1,198 @@
+#Requires -Version 7.6
+#Requires -Modules @{ ModuleName = 'Pester'; RequiredVersion = '6.3.0' }
+BeforeAll {
+    Import-Module "$PSScriptRoot/../src/modules/Relationships.psm1" -Force -ErrorAction Stop
+}
+Describe 'Private policy analysis' {
+    It 'extracts typed dependencies without retaining policy content' {
+        $xml = '<policies><inbound><include-fragment fragment-id="common"/><set-backend-service backend-id="orders"/><authentication-certificate certificate-id="client"/><set-header name="demo"><value>{{Key}} SyntheticCanary</value></set-header></inbound></policies>'
+        $refs = @(Get-ApimPolicyReference -Xml $xml)
+        $refs.Target | Should -Be @('PolicyFragment','Backend','Certificate','NamedValue')
+        ($refs | ConvertTo-Json) | Should -Not -Match 'SyntheticCanary|inbound'
+    }
+
+    It 'blocks <_> without echoing XML' -ForEach 'doctype','external','broken','deep','large','namespace','fragmentId' {
+        $xml = switch ($_) {
+            doctype { '<!DOCTYPE policies [<!ENTITY t "SyntheticCanary">]><policies>&t;</policies>' }
+            external { '<!DOCTYPE policies SYSTEM "https://example.invalid/SyntheticCanary"><policies/>' }
+            broken { '<policies>SyntheticCanary' }
+            deep { '<policies>'+('<a>' * 65) + ('</a>' * 65)+'</policies>' }
+            large { '<policies>'+('a' * 2097152)+'</policies>' }
+            fragmentId { '<policies><include-fragment/></policies>' }
+            namespace { '<policies xmlns="urn:synthetic"/>' }
+        }
+        { Get-ApimPolicyReference -Xml $xml } | Should -Throw -ExpectedMessage 'Invalid policy XML.'
+    }
+
+    It 'never executes expressions or returns the expression text' {
+        $xml = '<fragment><set-backend-service backend-id="@(SyntheticCanary)"/><!-- {{Ignored}} --></fragment>'
+        $refs = @(Get-ApimPolicyReference -Xml $xml)
+        $refs[0].Target | Should -Be Backend
+        $refs[0].Key | Should -BeNullOrEmpty
+        ($refs | ConvertTo-Json) | Should -Not -Match 'SyntheticCanary|Ignored'
+    }
+
+    It 'keeps malformed placeholders visible as gaps alongside a valid one' {
+        $hints = @(Get-ApimPolicyReference -Xml '<fragment>{{Key}} {{Unclosed</fragment>')
+        $hints.Target | Should -Contain 'NamedValue'
+        $hints.Lookup | Should -Contain 'Dynamic'
+    }
+
+    It 'marks duplicate Named Value display names ambiguous without picking a winner' {
+        $resources = @{NamedValue=@(
+            @{LocalId='first';ArmId='/namedValues/first';Metadata=@{'properties.displayName'='Same'};ParentId=$null;References=@{}}
+            @{LocalId='second';ArmId='/namedValues/second';Metadata=@{'properties.displayName'='Same'};ParentId=$null;References=@{}}
+        )}
+        $hint = @{Target='NamedValue';Lookup='Display';Key='Same';From='/policies/policy';Evidence='Policy'}
+        $edge = Resolve-ApimRelationship -Resources $resources -Entries @{NamedValue=@{IdentityKind='ArmResource'}} -Hints @($hint) -ServiceId '/service'
+        $edge.Resolution | Should -BeExactly AMBIGUOUS
+        $edge.To | Should -BeNullOrEmpty
+    }
+
+    It 'finds nested named values without retaining credential headers' {
+        $refs = @(Get-ApimBackendReference -Properties @{credentials=@{header=@{demo=@('SyntheticCanary {{Key}}')}}})
+        $refs.Count | Should -Be 1
+        $refs[0].Key | Should -BeExactly 'Key'
+        ($refs | ConvertTo-Json) | Should -Not -Match 'SyntheticCanary'
+    }
+}
+
+Describe 'Scoped dual inventory' {
+    BeforeAll {
+        Import-Module "$PSScriptRoot/../src/modules/Inventory-APIm.psm1" -Force
+        Import-Module "$PSScriptRoot/../src/modules/Resource-Catalog.psm1" -Force
+        $script:types = @{}
+        foreach ($entry in (Get-ApimResourceCatalog).Resources) { $script:types[$entry.ResourceType] = $entry }
+        $script:sourceId = '/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/demo/providers/Microsoft.ApiManagement/service/source-demo'
+        $script:targetId = $sourceId.Replace('source-demo','target-demo')
+    }
+    BeforeEach {
+        $script:case = 'normal'
+        $script:dir = [IO.Directory]::CreateDirectory((Join-Path $TestDrive ([guid]::NewGuid().ToString()))).FullName
+        if (-not $IsWindows) { [IO.File]::SetUnixFileMode($dir,[IO.UnixFileMode]448) }
+        $script:pair = $null
+        $script:run = @{SourceResourceId=$sourceId;TargetResourceId=$targetId;Directory=$dir;Data=[ref]$script:pair}
+        Mock -ModuleName Inventory-APIm Invoke-ApimInventoryRead {
+            $baseId = if ($Role -eq 'Source') { $SourceResourceId } else { $TargetResourceId }
+            $ok = @{Status='COMPLETE';Code=$null;Pages=1}
+            $spec = $script:types[$ResourceType]
+            if ($ResourceType -eq 'ApiRevision') {
+                $Data.Value = @(foreach ($number in 1,2) {
+                    @{apiId="$baseId/apis/demo;rev=$number";apiRevision="$number";isCurrent=($number -eq 2);isOnline=$false;description='SyntheticCanary'}
+                })
+                if ($script:case -eq 'foreignRevision') { $Data.Value[0].apiId = "$baseId/apis/other;rev=1" }
+                return $ok
+            }
+            if ($ResourceType -eq 'Operation' -and $Identifiers.apiId -eq 'demo;rev=1' -and $script:case -eq 'denyOld') {
+                return @{Status='DENIED';Code='ACCESS_DENIED';Pages=0}
+            }
+            if ($ResourceType -eq 'Product' -and $script:case -eq 'denyParent') {
+                return @{Status='DENIED';Code='ACCESS_DENIED';Pages=0}
+            }
+            $route = $spec.Discovery.Path
+            if ($spec.IdentityKind -eq 'RelatedResource') { $route = $script:types[$spec.RelatedResourceType].Discovery.Path }
+            $typeSuffix = $route -replace '/\{\w+\}',''
+            foreach ($key in $Identifiers.Keys) { $route = $route.Replace("{$key}",$Identifiers[$key]) }
+            $name = if ($route.EndsWith('/policies')) { 'policy' } else { 'demo' }
+            $props = @{}
+            switch ($ResourceType) {
+                Service { $name=$baseId.Split('/')[-1] }
+                Api {
+                    $props.path='demo'
+                    $props.apiRevision='2'
+                    if ($Identifiers.apiId) {
+                        $name = $Identifiers.apiId
+                        if ($name -match ';rev=(\d+)$') { $props.apiRevision = $Matches[1] }
+                    }
+                }
+                Operation { $props.method='GET'; $props.urlTemplate='/demo' }
+                Product { $props.subscriptionRequired=$false }
+                NamedValue { $props.displayName='Key'; $props.value='SyntheticCanary' }
+                Backend { $props.credentials=@{header=@{demo=@('SyntheticCanary {{Key}}')}} }
+                Subscription { $props.scope='/products/demo'; $props.state='active'; $props.ownerId='/users/demo' }
+                ServiceSchema { $props.document=@{value='SyntheticCanary'} }
+                ApiSchema { $props.document=@{value='SyntheticCanary'} }
+                PolicyFragment { $props.value='<fragment/>' }
+                ServicePolicy {
+                    $props.value='<policies><inbound><include-fragment fragment-id="demo"/><set-backend-service backend-id="demo"/><authentication-certificate certificate-id="demo"/><log-to-eventhub logger-id="demo">{{Key}} SyntheticCanary</log-to-eventhub></inbound></policies>'
+                    if ($script:case -eq 'dynamic') { $props.value='<policies><set-backend-service backend-id="@(SyntheticCanary)"/>{{MissingCanary}}</policies>' }
+                    if ($script:case -eq 'unsafe') { $props.value='<!DOCTYPE policies><policies/>' }
+                }
+            }
+            if ($route.EndsWith('/policies') -and -not $props.value) { $props.value='<policies/>' }
+            foreach ($field in $spec.ReferenceFields.psbase.Keys) {
+                $relative = $script:types[$spec.ReferenceFields[$field]].Discovery.Path.Replace('{apiId}','demo')
+                $props[$field.Split('.')[-1]] = "$baseId$relative/demo"
+            }
+            if ($ResourceType -eq 'ApiRelease') { $props.apiId = "$baseId/apis/demo;rev=2" }
+            $id = if ($route) { "$baseId$route/$name" } else { $baseId }
+            if ($ResourceType -eq 'OperationPolicy' -and $script:case -eq 'wrongScope') { $id=$id.Replace('/operations/demo/','/operations/other/') }
+            $Data.Value = @(@{id=$id;name=$name;type="Microsoft.ApiManagement/service$typeSuffix";properties=$props;sku=@{name='Developer'}})
+            return $ok
+        }
+    }
+
+    It 'reads every eligible type and separates the two services and revisions' {
+        Invoke-ApimInventory @run | Should -Be PARTIAL
+        foreach ($side in $pair.Source,$pair.Target) {
+            $bad = @($side.Collections.psbase.Values | Where-Object { $_.State -notin 'COMPLETE','NOT_IMPLEMENTED' })
+            ($bad | ForEach-Object { "$($_.Type) $($_.Code)" }) | Should -BeNullOrEmpty
+            $side.Resources.Count | Should -Be 46
+            $side.Resources.Operation.Count | Should -Be 2
+            $side.Resources.ApiRevision[0].Metadata.isOnline | Should -BeFalse
+            $side.Resources.OperationPolicy[1].ParentId | Should -Match '/apis/demo;rev=1/operations/demo$'
+            $side.Resources.OperationPolicy[0].ParentId | Should -Match '/apis/demo/operations/demo$'
+            $side.RelationshipState | Should -Be COMPLETE
+            foreach ($kind in 'ProductApi','ProductGroup','ProductTag','ApiTag','OperationTag') {
+                $merged = @($side.Relationships | Where-Object { $_.Kind -eq $kind -and $_.LinkIds.Count })
+                $merged.Count | Should -Be 1
+                $merged[0].Provenance | Should -Contain 'View'
+            }
+            foreach ($kind in 'Backend','NamedValue','PolicyFragment','Certificate','Logger','GroupMember','properties.ownerId','properties.scope') {
+                $side.Relationships.Kind | Should -Contain $kind
+            }
+        }
+        ($pair.Source | ConvertTo-Json -Depth 12) | Should -Not -Match 'target-demo|SyntheticCanary'
+        ($pair.Target | ConvertTo-Json -Depth 12) | Should -Not -Match 'source-demo|SyntheticCanary'
+        Should -Invoke Invoke-ApimInventoryRead -ModuleName Inventory-APIm -Times 2 -Exactly -ParameterFilter {
+            $ResourceType -eq 'OperationPolicy' -and $Operation -eq 'Detail' -and
+            $Identifiers.apiId -ceq 'demo;rev=1' -and $Identifiers.operationId -ceq 'demo' -and $Identifiers.Count -eq 2
+        }
+        Should -Invoke Invoke-ApimInventoryRead -ModuleName Inventory-APIm -Times 2 -Exactly -ParameterFilter {
+            $ResourceType -eq 'Api' -and $Operation -eq 'Detail' -and $Identifiers.apiId -ceq 'demo;rev=2'
+        }
+        Should -Invoke Invoke-ApimInventoryRead -ModuleName Inventory-APIm -Times 0 -Exactly -ParameterFilter {
+            $ResourceType -eq 'GatewayApi' -or $ResourceType -like 'Workspace?*'
+        }
+    }
+
+    It 'contains <_> and never emits unsafe content' -ForEach 'denyParent','denyOld','foreignRevision','wrongScope','dynamic','unsafe' {
+        $script:case = $_
+        Invoke-ApimInventory @run | Should -Be PARTIAL
+        $side = $pair.Source
+        $side.RelationshipState | Should -Be PARTIAL
+        switch ($script:case) {
+            denyParent {
+                $side.Collections.ProductApi.Code | Should -Be PARENT_INCOMPLETE
+                Should -Invoke Invoke-ApimInventoryRead -ModuleName Inventory-APIm -Times 0 -Exactly -ParameterFilter { $ResourceType -eq 'ProductApi' }
+            }
+            denyOld {
+                $side.Collections.Operation.Code | Should -Be ACCESS_DENIED
+                $side.Resources.Contains('Operation') | Should -BeFalse
+                $side.Collections.OperationPolicy.Code | Should -Be PARENT_INCOMPLETE
+            }
+            foreignRevision { $side.Collections.ApiRevision.Code | Should -Be IDENTITY_MISMATCH }
+            wrongScope { $side.Collections.OperationPolicy.Code | Should -Be IDENTITY_MISMATCH }
+            dynamic {
+                $side.RelationshipState | Should -Be PARTIAL
+                $side.Relationships.Resolution | Should -Contain DYNAMIC
+                $side.Relationships.Resolution | Should -Contain MISSING
+            }
+            unsafe { $side.Collections.ServicePolicy.Code | Should -Be INVALID_POLICY }
+        }
+        ($pair | ConvertTo-Json -Depth 12) | Should -Not -Match 'SyntheticCanary|MissingCanary'
+        foreach ($file in Get-ChildItem -LiteralPath $dir) {
+            [IO.File]::ReadAllText($file.FullName) | Should -Not -Match 'SyntheticCanary|MissingCanary|source-demo|target-demo'
+        }
+    }
+}
