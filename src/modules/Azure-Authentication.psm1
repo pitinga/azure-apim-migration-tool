@@ -80,7 +80,40 @@ function Get-SubscriptionCredential {
     $tenant = [guid]::ParseExact($record.tenant,'D')
     if ($tenant -eq [guid]::Empty -or
         -not [string]::Equals($record.tenant,$tenant.ToString('D'),[StringComparison]::OrdinalIgnoreCase)) { throw 'Unknown tenant.' }
-    return @{ Tenant = $tenant; Token = $record.accessToken }
+    return @{ Tenant = $tenant; ExpiresOn = [long]$record.expires_on; Token = $record.accessToken }
+}
+
+function Get-CachedSubscriptionEntry {
+    param([guid] $Subscription, $Settings, [hashtable] $TokenCache)
+    $key = $Subscription.ToString('D')
+    $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+    if ($null -ne $TokenCache -and $TokenCache.ContainsKey($key) -and $null -ne $TokenCache[$key]) {
+        $entry = $TokenCache[$key]
+        if ($entry.ExpiresOn -gt ($now + 120)) { return $entry }
+        $entry.Token.Dispose()
+        $TokenCache[$key] = $null
+    }
+    $cred = Get-SubscriptionCredential $Subscription $Settings
+    $sec = [Net.NetworkCredential]::new('', $cred.Token).SecurePassword
+    $entry = @{ Tenant = $cred.Tenant; ExpiresOn = $cred.ExpiresOn; Token = $sec }
+    if ($null -ne $TokenCache) { $TokenCache[$key] = $entry }
+    return $entry
+}
+
+function Clear-ApimTokenCache {
+    <#
+    .SYNOPSIS
+        Disposes and clears all cached subscription SecureStrings from a run-scoped cache.
+    #>
+    [CmdletBinding()]
+    param([AllowNull()][hashtable] $TokenCache)
+    if ($null -eq $TokenCache) { return }
+    foreach ($entry in @($TokenCache.psbase.Values)) {
+        if ($null -ne $entry -and $entry.ContainsKey('Token') -and $null -ne $entry['Token']) {
+            $entry['Token'].Dispose()
+        }
+    }
+    $TokenCache.Clear()
 }
 
 function Get-ApimReadToken {
@@ -95,19 +128,21 @@ function Get-ApimReadToken {
     param(
         [Parameter(Mandatory)][guid] $Subscription,
         [Parameter(Mandatory)][guid] $PeerSubscription,
+        [hashtable] $TokenCache = $null,
         [object] $Overrides = @{}
     )
     $settings = Get-ApimConfiguration -Overrides $Overrides
     try {
         if ($Subscription -eq [guid]::Empty -or $PeerSubscription -eq [guid]::Empty) { throw 'Missing subscription.' }
-        $selected = Get-SubscriptionCredential $Subscription $settings
+        $selected = Get-CachedSubscriptionEntry -Subscription $Subscription -Settings $settings -TokenCache $TokenCache
         if ($PeerSubscription -ne $Subscription) {
-            $peer = Get-SubscriptionCredential $PeerSubscription $settings
+            $peer = Get-CachedSubscriptionEntry -Subscription $PeerSubscription -Settings $settings -TokenCache $TokenCache
             if ($peer.Tenant -ne $selected.Tenant) { throw 'Tenant mismatch.' }
         }
-        return [Net.NetworkCredential]::new('', $selected.Token).SecurePassword
+        if ($null -ne $TokenCache) { return $selected.Token.Copy() }
+        return $selected.Token
     } catch {
         throw $settings.Errors.AuthenticationFailed
     }
 }
-Export-ModuleMember -Function Get-ApimReadToken
+Export-ModuleMember -Function Get-ApimReadToken,Clear-ApimTokenCache

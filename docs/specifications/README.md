@@ -19,3 +19,5 @@ Armazene requisitos funcionais e não funcionais, contratos de API, formatos e c
 - [Capability evidence and gaps v1](capabilities-v1.md) — M1-11 tier support, read observations and published limit scenarios.
 
 - [Private inventory files v1](inventory-output-v1.md) — M1-12 schema, integrity checks and partial output handling.
+
+- [Execution P0 gate & write contracts v1](execution-p0-gate-v1.md) — M3-1 create-only ARM REST contracts (`2024-05-01`), allowlisted secret-read actions, P0 transport guard and execution approval contract.

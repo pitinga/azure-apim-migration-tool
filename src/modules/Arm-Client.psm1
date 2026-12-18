@@ -39,29 +39,81 @@ function Test-PageAddress {
     return $names.Contains('api-version')
 }
 
-function Invoke-ArmPage {
-    param($Client, [uri] $Address, [securestring] $Token)
+function Invoke-ArmGuardedHttp {
+    param(
+        $Client,
+        [string] $Method,
+        [uri] $Address,
+        [securestring] $Token,
+        [hashtable] $Headers = @{},
+        [string] $Body = $null,
+        [switch] $RequireIfNoneMatch
+    )
     if (-not $Address.IsAbsoluteUri -or $Address.UserInfo -or $Address.Fragment -or
         -not [string]::Equals($Address.GetLeftPart([UriPartial]::Authority),(Get-ApimConfiguration).ArmEndpoint,[StringComparison]::Ordinal)) {
         throw 'Invalid ARM origin.'
     }
-    $request = [Net.Http.HttpRequestMessage]::new([Net.Http.HttpMethod]::Get, $Address)
+    $httpMethod = switch -CaseSensitive ($Method) {
+        'GET'  { [Net.Http.HttpMethod]::Get }
+        'POST' { [Net.Http.HttpMethod]::Post }
+        'PUT'  { [Net.Http.HttpMethod]::Put }
+        default { throw 'P0 guard blocked verb.' }
+    }
+    if ($Method -cin 'PUT','POST') {
+        if ($Address.AbsolutePath -cnotmatch '\A/subscriptions/[0-9a-fA-F-]{36}/resourceGroups/[^/]+/providers/Microsoft\.ApiManagement/service/[^/]+/.+' -or
+            $Address.Query -cnotmatch '(?:^\?|&)api-version=2024-05-01(?:&|\z)') {
+            throw 'P0 guard blocked path.'
+        }
+    }
+    $catalog = Get-ApimResourceCatalog
+    if ($Method -ceq 'POST') {
+        foreach ($forbidden in $catalog.ForbiddenActions) {
+            if ($Address.AbsolutePath -match "(?i)/$forbidden(?:/|\z)") { throw 'P0 guard blocked action.' }
+        }
+        $allowedPost = $false
+        foreach ($secret in $catalog.SecretReadContracts) {
+            $suffix = '/' + $secret.Path.Split('/')[-1]
+            if ($Address.AbsolutePath.EndsWith($suffix, [StringComparison]::OrdinalIgnoreCase)) { $allowedPost = $true }
+        }
+        if (-not $allowedPost) { throw 'P0 guard blocked action.' }
+    }
+    $hasIfNoneMatch = $false
+    foreach ($entry in $Headers.psbase.GetEnumerator()) {
+        if ($entry.Key -ine 'If-None-Match' -or $entry.Value -cne '*') { throw 'P0 guard blocked header.' }
+        $hasIfNoneMatch = $true
+    }
+    if ($RequireIfNoneMatch -and -not $hasIfNoneMatch) { throw 'P0 guard missing precondition.' }
+    if ($Method -ceq 'POST' -and -not [string]::IsNullOrEmpty($Body)) { throw 'P0 guard blocked body.' }
+    $request = [Net.Http.HttpRequestMessage]::new($httpMethod, $Address)
     $response = $null
     try {
         $request.Headers.Authorization = [Net.Http.Headers.AuthenticationHeaderValue]::new(
             'Bearer', [Net.NetworkCredential]::new('', $Token).Password)
+        if ($hasIfNoneMatch) { [void]$request.Headers.TryAddWithoutValidation('If-None-Match', '*') }
+        if ($Method -ceq 'PUT' -and $null -ne $Body) {
+            $request.Content = [Net.Http.StringContent]::new($Body, [Text.UTF8Encoding]::new($false), 'application/json')
+        }
         $response = $Client.SendAsync($request).GetAwaiter().GetResult()
         $page = @{ Status = [int]$response.StatusCode }
-        if ($page.Status -eq 200) {
+        if ($page.Status -in 200,201,202) {
             $page.Body = $response.Content.ReadAsStringAsync().GetAwaiter().GetResult()
-        } elseif ($response.Headers.Contains('Retry-After')) {
-            $page.Delay = $response.Headers.RetryAfter
+        }
+        if ($response.Headers.Contains('Retry-After')) { $page.Delay = $response.Headers.RetryAfter }
+        if ($response.Headers.Contains('Azure-AsyncOperation')) {
+            $page.AsyncOperation = ($response.Headers.GetValues('Azure-AsyncOperation') | Select-Object -First 1)
+        } elseif ($null -ne $response.Headers.Location) {
+            $page.AsyncOperation = $response.Headers.Location.AbsoluteUri
         }
         return $page
     } finally {
         if ($null -ne $response) { $response.Dispose() }
         $request.Dispose()
     }
+}
+
+function Invoke-ArmPage {
+    param($Client, [uri] $Address, [securestring] $Token)
+    return Invoke-ArmGuardedHttp -Client $Client -Method 'GET' -Address $Address -Token $Token
 }
 
 function Get-ArmPage {
@@ -152,6 +204,7 @@ function Invoke-ApimInventoryRead {
         [Parameter(Mandatory)][ref] $Data,
         [string] $Operation = 'Discovery',
         [hashtable] $Identifiers = @{},
+        [hashtable] $TokenCache = $null,
         [object] $Overrides = @{}
     )
     $Data.Value = $null
@@ -193,7 +246,7 @@ function Invoke-ApimInventoryRead {
             }
             if ($null -eq $token) {
                 $result.Code = $codes.AuthenticationFailed
-                $token = Get-ApimReadToken -Subscription $selected.Subscription -PeerSubscription $peer.Subscription -Overrides $Overrides
+                $token = Get-ApimReadToken -Subscription $selected.Subscription -PeerSubscription $peer.Subscription -TokenCache $TokenCache -Overrides $Overrides
             }
             $result.Code = $codes.TransportFailed
             $page = Get-ArmPage -Client $client -Address $address -Token $token -Settings $settings
@@ -226,4 +279,259 @@ function Invoke-ApimInventoryRead {
     }
 }
 
-Export-ModuleMember -Function Invoke-ApimInventoryRead
+function Test-ApprovedPlanItem {
+    param([hashtable] $PlanItem, [string] $ResourceType, [string] $ExpectedTargetArmId, $Settings)
+    return ($PlanItem['Approved'] -eq $true -and
+        $PlanItem['PreflightVerified'] -eq $true -and
+        $PlanItem['Decision'] -ceq $Settings.Execution.ApprovalDecision -and
+        $PlanItem['Action'] -ceq 'Create' -and
+        $PlanItem['ResourceType'] -ceq $ResourceType -and
+        [string]::Equals([string]$PlanItem['TargetArmId'], $ExpectedTargetArmId, [StringComparison]::OrdinalIgnoreCase))
+}
+
+function Build-GuardedWriteQuery {
+    param([hashtable] $AllowedQuery)
+    $parts = [Collections.Generic.List[string]]::new()
+    if ($AllowedQuery.ContainsKey('notify')) { $parts.Add('notify=' + $AllowedQuery['notify']) }
+    $parts.Add('api-version=' + $AllowedQuery['api-version'])
+    return ($parts -join '&')
+}
+
+function Invoke-ApimSecretRead {
+    <#
+    .SYNOPSIS
+        Executes an allowlisted read-only APIM secret retrieval POST action in memory.
+    .DESCRIPTION
+        Permits only cataloged listSecrets and listValue actions in Execute or Validate mode.
+        Populates Data in memory only on HTTP 200; never logs or returns secret values in summary.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string] $SourceResourceId,
+        [Parameter(Mandatory)][string] $TargetResourceId,
+        [Parameter(Mandatory)][string] $Role,
+        [Parameter(Mandatory)][string] $ActionId,
+        [Parameter(Mandatory)][string] $Mode,
+        [Parameter(Mandatory)][hashtable] $Identifiers,
+        [Parameter(Mandatory)][ref] $Data,
+        [hashtable] $TokenCache = $null,
+        [object] $Overrides = @{}
+    )
+    $Data.Value = $null
+    $settings = Get-ApimConfiguration -Overrides $Overrides
+    $states = $settings.CollectionStates
+    $codes = $settings.Errors
+    $result = [pscustomobject]@{ Status = $settings.Execution.Blocked; Code = $codes.P0GuardBlocked; HttpStatus = $null }
+    $client = $token = $null
+    try {
+        $source = Resolve-ApimServiceIdentity $SourceResourceId
+        $target = Resolve-ApimServiceIdentity $TargetResourceId
+        if ($source.Path -eq $target.Path -or $Role -cnotmatch '\A(?:Source|Target)\z' -or $Mode -cnotmatch '\A(?:Execute|Validate)\z') { return $result }
+        $catalog = Get-ApimResourceCatalog
+        $actionName = $ActionId
+        $contract = $catalog.SecretReadContracts.Where({ [string]::Equals($_.ActionId,$actionName,[StringComparison]::Ordinal) }, 'First') | Select-Object -First 1
+        if ($null -eq $contract -or $contract.Method -cne 'POST' -or
+            ($contract.RoleModeMatrix[$Role] -cnotcontains $Mode)) { return $result }
+        $writeContract = $catalog.WriteContracts.Where({ [string]::Equals($_.ResourceType,$contract.ResourceType,[StringComparison]::Ordinal) }, 'First') | Select-Object -First 1
+        if ($null -ne $writeContract) {
+            foreach ($idVal in $Identifiers.psbase.Values) {
+                if ($writeContract.BlockedIdentifiers -contains $idVal) { return $result }
+            }
+        }
+        $path = Resolve-OperationPath $contract.Path $Identifiers
+        $selected, $peer = if ($Role -ceq 'Source') { $source, $target } else { $target, $source }
+        $address = [uri]($settings.ArmEndpoint + $selected.Path + $path + '?api-version=' + $contract.ApiVersion)
+        $result.Status = $states.Error
+        $result.Code = $codes.AuthenticationFailed
+        $token = Get-ApimReadToken -Subscription $selected.Subscription -PeerSubscription $peer.Subscription -TokenCache $TokenCache -Overrides $Overrides
+        $client = [Net.Http.HttpClient]::new((Get-ArmHandler))
+        $client.Timeout = [TimeSpan]::FromSeconds($settings.Limits.RequestTimeoutSeconds)
+        $result.Code = $codes.TransportFailed
+        $response = Invoke-ArmGuardedHttp -Client $client -Method 'POST' -Address $address -Token $token
+        $result.HttpStatus = $response.Status
+        if ($response.Status -ne 200) {
+            $result.Code = if ($response.Status -eq 401) { $result.Status = $states.Denied; $codes.AuthenticationFailed }
+                           elseif ($response.Status -eq 403) { $result.Status = $states.Denied; $codes.AccessDenied }
+                           elseif ($response.Status -eq 404) { $result.Status = $states.NotFound; $codes.MissingResource }
+                           elseif ($response.Status -ge 300 -and $response.Status -lt 400) { $codes.UnexpectedRedirect }
+                           else { $codes.HttpFailed }
+            return $result
+        }
+        $result.Code = $codes.InvalidResponse
+        $options = [Text.Json.JsonDocumentOptions]::new()
+        $options.AllowDuplicateProperties = $false
+        $doc = [Text.Json.JsonDocument]::Parse($response.Body, $options)
+        try {
+            if ($doc.RootElement.ValueKind -ne 'Object') { return $result }
+            $raw = ConvertFrom-Json -InputObject $response.Body -AsHashtable -DateKind String -ErrorAction Stop
+        } finally { $doc.Dispose() }
+        $filtered = @{}
+        foreach ($field in $contract.ResponseFields) {
+            if (-not $raw.ContainsKey($field) -or [string]::IsNullOrEmpty($raw[$field])) { return $result }
+            $filtered[$field] = $raw[$field]
+        }
+        $Data.Value = $filtered
+        $result.Status = $states.Complete
+        $result.Code = $null
+        return $result
+    } catch {
+        return $result
+    } finally {
+        if ($null -ne $client) { $client.Dispose() }
+        if ($null -ne $token) { $token.Dispose() }
+    }
+}
+
+function Invoke-ApimTargetCreate {
+    <#
+    .SYNOPSIS
+        Executes one P0-guarded, strictly additive create-only PUT against the destination APIM.
+    .DESCRIPTION
+        Enforces catalog write contract, approved execution plan binding, forbidden-header
+        prohibition (never If-Match), If-None-Match wildcard precondition, payload allowlist,
+        GET-only LRO polling, and immediate fail-stop without overwrite or deletion.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string] $SourceResourceId,
+        [Parameter(Mandatory)][string] $TargetResourceId,
+        [Parameter(Mandatory)][string] $ResourceType,
+        [Parameter(Mandatory)][hashtable] $Identifiers,
+        [Parameter(Mandatory)][hashtable] $PlanItem,
+        [hashtable] $Properties = $null,
+        [hashtable] $Headers = @{},
+        [hashtable] $TokenCache = $null,
+        [object] $Overrides = @{}
+    )
+    $settings = Get-ApimConfiguration -Overrides $Overrides
+    $execStates = $settings.Execution.States
+    $codes = $settings.Errors
+    $result = [pscustomobject]@{ Status = $execStates.Blocked; Code = $codes.P0GuardBlocked; HttpStatus = $null }
+    $client = $token = $null
+    try {
+        $source = Resolve-ApimServiceIdentity $SourceResourceId
+        $target = Resolve-ApimServiceIdentity $TargetResourceId
+        if ($source.Path -eq $target.Path) { return $result }
+        $catalog = Get-ApimResourceCatalog
+        $requestedType = $ResourceType
+        $contract = $catalog.WriteContracts.Where({ [string]::Equals($_.ResourceType,$requestedType,[StringComparison]::Ordinal) }, 'First') | Select-Object -First 1
+        if ($null -eq $contract -or $contract.Method -cne 'PUT') { return $result }
+        foreach ($hdrKey in $Headers.psbase.Keys) {
+            if ($contract.ForbiddenHeaders -contains $hdrKey) { return $result }
+        }
+        foreach ($idVal in $Identifiers.psbase.Values) {
+            if ($contract.BlockedIdentifiers -contains $idVal) { return $result }
+        }
+        $path = Resolve-OperationPath $contract.Path $Identifiers
+        $expectedTargetArmId = $target.Path + $path
+        if (-not (Test-ApprovedPlanItem -PlanItem $PlanItem -ResourceType $contract.ResourceType -ExpectedTargetArmId $expectedTargetArmId -Settings $settings)) {
+            return $result
+        }
+        $bodyJson = $null
+        if ($contract.EmptyBodyRequired) {
+            if ($null -ne $Properties -and $Properties.psbase.Count -gt 0) { return $result }
+        } else {
+            if ($null -eq $Properties -or $Properties.psbase.Count -eq 0) { return $result }
+            foreach ($propKey in $Properties.psbase.Keys) {
+                if (($contract.ForbiddenProperties -contains $propKey) -or ($contract.AllowedProperties -cnotcontains $propKey)) {
+                    return $result
+                }
+            }
+            if ($contract.ResourceType -ceq 'Group' -and $Properties.ContainsKey('type') -and [string]$Properties['type'] -ieq 'system') {
+                return $result
+            }
+            if ($contract.ResourceType -ceq 'ApiPolicy' -and (-not $Properties.ContainsKey('format') -or ([string]$Properties['format'] -cnotin 'rawxml','xml'))) {
+                return $result
+            }
+            if ($contract.ResourceType -ceq 'Api' -and $Properties.ContainsKey('apiType') -and [string]$Properties['apiType'] -ine 'http') {
+                return $result
+            }
+            if ($contract.ResourceType -ceq 'Api' -and ($Identifiers['apiId'] -like '*;rev=*') -and $Properties.ContainsKey('isCurrent') -and ($Properties['isCurrent'] -eq $true)) {
+                return $result
+            }
+            if ($contract.ResourceType -ceq 'Subscription') {
+                if ($Properties.ContainsKey('scope') -and [string]$Properties['scope'] -cnotmatch '\A/(?:products|apis)/[A-Za-z0-9_.~@-]+\z') {
+                    return $result
+                }
+                if ($Properties.ContainsKey('ownerId') -and [string]$Properties['ownerId'] -cnotmatch '\A/users/[A-Za-z0-9_.~@-]+\z') {
+                    return $result
+                }
+            }
+            $bodyJson = ConvertTo-Json -InputObject @{ properties = $Properties } -Depth 16 -Compress -WarningAction Stop -ErrorAction Stop
+        }
+        $requestHeaders = @{}
+        $requireIfNoneMatch = ($contract.Precondition -ceq 'IfNoneMatchWildcard')
+        if ($requireIfNoneMatch) { $requestHeaders['If-None-Match'] = '*' }
+        $query = Build-GuardedWriteQuery -AllowedQuery $contract.AllowedQueryParameters
+        $address = [uri]($settings.ArmEndpoint + $expectedTargetArmId + '?' + $query)
+        $result.Status = $execStates.Failed
+        $result.Code = $codes.AuthenticationFailed
+        $token = Get-ApimReadToken -Subscription $target.Subscription -PeerSubscription $source.Subscription -TokenCache $TokenCache -Overrides $Overrides
+        $client = [Net.Http.HttpClient]::new((Get-ArmHandler))
+        $client.Timeout = [TimeSpan]::FromSeconds($settings.Limits.RequestTimeoutSeconds)
+        $result.Status = $execStates.Uncertain
+        $result.Code = $codes.UncertainWriteOutcome
+        $response = Invoke-ArmGuardedHttp -Client $client -Method 'PUT' -Address $address -Token $token -Headers $requestHeaders -Body $bodyJson -RequireIfNoneMatch:$requireIfNoneMatch
+        $result.HttpStatus = $response.Status
+        if ($response.Status -eq 201 -or ($response.Status -eq 200 -and -not $requireIfNoneMatch)) {
+            $result.Status = $execStates.Created
+            $result.Code = $null
+            return $result
+        }
+        if ($response.Status -eq 200 -and $requireIfNoneMatch) {
+            $result.Status = $execStates.Uncertain
+            $result.Code = $codes.OverwriteSuspected
+            return $result
+        }
+        if ($response.Status -eq 202 -and $contract.SupportsLro) {
+            $result.Status = $execStates.Uncertain
+            $result.Code = $codes.LroTimeout
+            if (-not $response.ContainsKey('AsyncOperation') -or [string]::IsNullOrWhiteSpace($response.AsyncOperation)) { return $result }
+            $pollUri = [uri]$response.AsyncOperation
+            if (-not $pollUri.IsAbsoluteUri -or -not [string]::Equals($pollUri.GetLeftPart([UriPartial]::Authority),$settings.ArmEndpoint,[StringComparison]::Ordinal)) {
+                return $result
+            }
+            $lastDelay = if ($response.ContainsKey('Delay')) { $response['Delay'] } else { $null }
+            for ($poll = 0; $poll -lt $settings.Execution.MaxLroPolls; $poll++) {
+                $waitSec = if ($null -ne $lastDelay -and $null -ne $lastDelay.Delta) {
+                    [Math]::Min([Math]::Max(1, [int][Math]::Ceiling($lastDelay.Delta.TotalSeconds)), 30)
+                } else { $settings.Execution.LroPollDelaySeconds }
+                Start-Sleep -Seconds $waitSec
+                $lro = Invoke-ArmGuardedHttp -Client $client -Method 'GET' -Address $pollUri -Token $token
+                $lastDelay = if ($lro.ContainsKey('Delay')) { $lro['Delay'] } else { $null }
+                $result.HttpStatus = $lro.Status
+                if ($lro.Status -in 200,201) {
+                    $lroBody = ConvertFrom-Json -InputObject $lro.Body -AsHashtable -DateKind String -ErrorAction Stop
+                    if ($lroBody.ContainsKey('status')) {
+                        $lroStatus = [string]$lroBody['status']
+                        if ($lroStatus -ieq 'Succeeded') { $result.Status = $execStates.Created; $result.Code = $null; return $result }
+                        if ($lroStatus -iin 'Failed','Canceled') { $result.Status = $execStates.Failed; $result.Code = $codes.LroFailed; return $result }
+                    } elseif ($lro.Status -eq 201 -or $lroBody.ContainsKey('id') -or $lroBody.ContainsKey('properties')) {
+                        $result.Status = $execStates.Created; $result.Code = $null; return $result
+                    }
+                } elseif ($lro.Status -ne 202) {
+                    $result.Status = $execStates.Uncertain
+                    $result.Code = $codes.UncertainWriteOutcome
+                    return $result
+                }
+            }
+            return $result
+        }
+        if ($response.Status -eq 412) { $result.Status = $execStates.Blocked; $result.Code = $codes.PreconditionFailed; return $result }
+        if ($response.Status -eq 409) { $result.Status = $execStates.Blocked; $result.Code = $codes.TargetConflict; return $result }
+        if ($response.Status -eq 401) { $result.Status = $execStates.Failed; $result.Code = $codes.AuthenticationFailed; return $result }
+        if ($response.Status -eq 403) { $result.Status = $execStates.Failed; $result.Code = $codes.AccessDenied; return $result }
+        if ($response.Status -ge 300 -and $response.Status -lt 400) { $result.Status = $execStates.Failed; $result.Code = $codes.UnexpectedRedirect; return $result }
+        if ($response.Status -ge 500) { $result.Status = $execStates.Uncertain; $result.Code = $codes.UncertainWriteOutcome; return $result }
+        $result.Status = $execStates.Failed
+        $result.Code = $codes.HttpFailed
+        return $result
+    } catch {
+        return $result
+    } finally {
+        if ($null -ne $client) { $client.Dispose() }
+        if ($null -ne $token) { $token.Dispose() }
+    }
+}
+
+Export-ModuleMember -Function Invoke-ApimInventoryRead,Invoke-ApimSecretRead,Invoke-ApimTargetCreate

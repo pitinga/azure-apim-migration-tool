@@ -23,6 +23,11 @@ function Get-WindowsOwnerId {
     return [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 }
 
+function Test-WindowsElevated {
+    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    return [Security.Principal.WindowsPrincipal]::new($identity).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
 function Get-WindowsAccessList {
     param([IO.FileSystemInfo] $Item)
     return [IO.FileSystemAclExtensions]::GetAccessControl($Item)
@@ -32,8 +37,9 @@ function Assert-WindowsPrivateAccess {
     param([IO.FileSystemInfo] $Item)
     $sid = [Security.Principal.SecurityIdentifier]
     $user = Get-WindowsOwnerId
+    $allowedOwners = if (Test-WindowsElevated) { @($user, 'S-1-5-32-544') } else { @($user) }
     $acl = Get-WindowsAccessList $Item
-    if ($acl.GetOwner($sid).Value -ne $user) { throw 'Unexpected owner.' }
+    if ($acl.GetOwner($sid).Value -notin $allowedOwners) { throw 'Unexpected owner.' }
     foreach ($rule in $acl.GetAccessRules($true,$true,$sid)) {
         if ($rule.AccessControlType -eq 'Allow' -and
             $rule.IdentityReference.Value -notin $user,'S-1-5-18','S-1-5-32-544') {

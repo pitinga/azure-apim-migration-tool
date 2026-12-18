@@ -39,6 +39,9 @@ function Test-ProjectionMatch {
         if ($Left.References.Contains($field)) {
             if ((Get-RelativeIdentity $Left.References[$field] $Pair.Source.serviceIdentity) -ne
                 (Get-RelativeIdentity $Right.References[$field] $Pair.Target.serviceIdentity)) { return $false }
+        } elseif ($Left.Type -eq 'Subscription' -and $field -eq 'properties.scope') {
+            if ((Get-RelativeIdentity $Left.Metadata[$field] $Pair.Source.serviceIdentity) -ne
+                (Get-RelativeIdentity $Right.Metadata[$field] $Pair.Target.serviceIdentity)) { return $false }
         } elseif ($Left.Metadata[$field] -cne $Right.Metadata[$field]) { return $false }
     }
     return $true

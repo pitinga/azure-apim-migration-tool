@@ -264,3 +264,160 @@ License; remaining runtime/dependency compatibility and extended REST contracts;
 - Triaged and fixed all four findings: allowed 1–50 character APIM service names in `src/modules/Resource-Identity.psm1` (`tests/Boundaries.Tests.ps1`), wrapped `AccessEvidenceTypes` and `AccessEdgeKinds` with `[Array]::AsReadOnly` in `src/modules/Configuration.psm1` (`tests/Configuration.Tests.ps1`), restricted `OutsideClosure` to physical descendants in `src/modules/Selection-Scope.psm1` (`tests/Scope-Review.Tests.ps1`), and reconciled M2-8 status across project documents and PR #1 description.
 - Ubuntu 24.04 x86-64, PowerShell 7.6.11, Pester 6.3.0: 334/334 synthetic tests, 2,839/2,839 measured commands (100%) in 17 modules; 9/9 native catalog checks; PSScriptAnalyzer 1.25.0 zero findings on 37 files; standalone build and `VerifyPackage` passed (`PACKAGE_VERIFIED`) with telemetry opt-out.
 - No live Azure access or writes, permission changes, operational data transfer, signing, merge or release; PR #1 remains draft. Native Windows, large inventories, provenance, live compatibility, effective access and the Lite-skipped files remain unverified beyond the offline test/lint gates. P0 ZERO AZURE DELETIONS remains mandatory. Next: authorize and plan M3 (controlled generic Developer Classic to Standard v2 POC).
+
+## 2026-12-17 — PR #1 merged and M3 planning handoff (`feature/m3-execution-poc`)
+
+- Merged PR #1 (`feature/m1-inventory-design` → `main`) via merge commit `dd6ea47` after completing M1-1 through M2-8 offline (baseline `37d0ff6` / `dd6ea47`: 334/334 synthetic Pester tests, 2,839/2,839 measured commands in 17 modules, 9/9 native catalog checks, 0 PSScriptAnalyzer findings on 37 files, standalone `VerifyPackage` passed).
+- Created and pushed branch `feature/m3-execution-poc` from `main` (`dd6ea47`).
+- Authored an initial draft of the [M3 execution POC and P0 zero-deletion gate plan](docs/plans/feature-execution-v1.md) (stages M3-1 through M3-8) and updated [docs/plans/README.md](docs/plans/README.md) and [ROADMAP.md](ROADMAP.md). Documentation-only iteration; no code or runtime behavior changed; offline test suite NOT RUN in this step.
+- **Limitation recorded for local continuation**: this draft was authored in a remote session where local-only development skills listed in [.agents/skills/README.md](.agents/skills/README.md) (`engineering-governance-skills`, `superpowers`, `microsoft-azure-skills`, `security-quality-skills`, `trailofbits`, `github-skills`) were not available.
+- No live Azure access or writes, permission changes, operational data transfer, signing or release. P0 ZERO AZURE DELETIONS remains mandatory and blocks any write mode until M3-1 through M3-3 pass.
+- **Next step (local session)**: checkout `feature/m3-execution-poc`, review and refine [docs/plans/feature-execution-v1.md](docs/plans/feature-execution-v1.md) using the local planning, governance, Azure and security skills, confirm approval, and then begin **M3-1** (official Azure APIM REST create-only contract and side-effect verification + `docs/specifications/execution-p0-gate-v1.md`).
+
+## 2026-12-17 — M3 plan approved & M3-1 complete offline (`feature/m3-execution-poc`)
+
+- Base `a112669` on `feature/m3-execution-poc`. Refined [docs/plans/feature-execution-v1.md](docs/plans/feature-execution-v1.md) (v1.1 → v1.2) using local skills (`engineering-governance-skills`, `superpowers:writing-plans`, `microsoft-azure-skills`, `security-quality-skills`), incorporating AST dispatch-boundary invariants, 6 mandatory Review Focus failure modes, trust boundaries, interfaces, and explicit non-destructive recovery policy. Plan approved by user.
+- Completed **M3-1** offline:
+  - Verified official Microsoft Learn Azure APIM REST API (`2024-05-01`) create-only and secret-read contracts for all 11 M3 resource types plus `listSecrets` and `listValue`. Documented the critical `If-Match` prohibition (APIM uses `If-Match` for overwrites; permanently forbidden in the P0 guard), `If-None-Match: *` create-only preconditions on entities, empty-body additive `PUT` for link edges, `notify=false` on `User`/`Subscription`, LRO `202` on `NamedValue`/`Api`, Key Vault Named Value and OpenAPI import prohibitions, and Product auto-generated side-effect preservation.
+  - Authored [docs/specifications/execution-p0-gate-v1.md](docs/specifications/execution-p0-gate-v1.md) and indexed it in [docs/specifications/README.md](docs/specifications/README.md).
+  - Extended `src/modules/Resource-Catalog.psm1` (`WriteContracts`, `SecretReadContracts`, `ForbiddenActions`) and `src/modules/Configuration.psm1` (`Files.ExecutionApproval`, `Schemas.ExecutionApproval`, read-only `Execution` section, execution/validation `Events` and P0 `Errors`) via TDD (`tests/Resource-Catalog.Tests.ps1`, `tests/Configuration.Tests.ps1`).
+- Verification on native Windows (PowerShell 7.7.1, Pester 6.3.0, PSScriptAnalyzer 1.25.0 installed in CurrentUser scope with explicit authorization):
+  - `tests/Test-ResourceCatalog.ps1`: 9/9 native catalog checks passed.
+  - `tests/Resource-Catalog.Tests.ps1` + `tests/Configuration.Tests.ps1`: 34/34 passed (4 new M3-1 tests verified RED → GREEN).
+  - `PSScriptAnalyzer 1.25.0`: 37 files scanned, 0 findings.
+  - `tests/Invoke-Coverage.ps1` on native Windows: 324 passed, 13 skipped (Linux-only Unix permission / `/bin/sh` cases; 99.34% of 2,871 commands in 17 modules); `tests/Distribution.Tests.ps1` re-verified after staging changes to Git index. Linux 100% no-skip coverage run remains required for full M3-7/PR gate.
+- No live Azure access or writes, permission changes, operational data transfer, signing, merge or release. P0 ZERO AZURE DELETIONS remains mandatory and blocks all write modes until M3-2 and M3-3 pass.
+- **Next step**: **M3-2** — implement the deny-by-default P0 pre-execution transport guard in `src/modules/Arm-Client.psm1` (preserving the single AST-pinned `SendAsync` dispatch site in `tests/Security-Boundary.Tests.ps1`).
+
+## 2026-12-17 — M3-2 complete offline (`feature/m3-execution-poc`)
+
+- Base `5f38480` on `feature/m3-execution-poc`. Implemented the deny-by-default P0 pre-execution transport guard in `src/modules/Arm-Client.psm1` via TDD:
+  - Added internal last-mile `Invoke-ArmGuardedHttp` holding the **sole** `[Net.Http.HttpRequestMessage]::new($httpMethod, $Address)` and `$Client.SendAsync($request)` dispatch site across all 17 modules (AST-pinned in `tests/Security-Boundary.Tests.ps1`), blocking `DELETE`/`PATCH`/`HEAD`/`OPTIONS`, `If-Match`, missing `If-None-Match: *` when required, forbidden action paths (`regeneratePrimaryKey`, `regenerateSecondaryKey`, etc.), and non-empty `POST` bodies.
+  - Exported `Invoke-ApimSecretRead` (allowlisted `SubscriptionListSecrets` and `NamedValueListValue` `POST` actions in `Execute`/`Validate` modes only, returning filtered secret fields only in memory via `[ref]$Data` and never in summary output).
+  - Exported `Invoke-ApimTargetCreate` (cataloged create-only `PUT` bound to an approved `APPROVE_EXECUTION_ADDITIVE_ONLY` plan item and exact `TargetArmId`, enforcing `If-None-Match: *` on entities, empty body on links, `notify=false` on `User`/`Subscription`, payload allowlist + forbidden-property checks, blocked identifiers and `/apis` scope rejection, `GET`-only LRO `202` polling on ARM authority, and immediate fail-stop without retry on `412`/`409`/`401`/`403`/`3xx`/`5xx`).
+- Verification on native Windows (PowerShell 7.7.1, Pester 6.3.0, PSScriptAnalyzer 1.25.0):
+  - `tests/Arm-Client.Tests.ps1` + `tests/Security-Boundary.Tests.ps1` + `tests/Boundaries.Tests.ps1`: **57/57 passed**, **455/455 commands (100%)** in `src/modules/Arm-Client.psm1`.
+  - `PSScriptAnalyzer 1.25.0`: 37 files scanned, 0 findings.
+  - `tests/Distribution.Tests.ps1`: verified against staged Git index after M3-2 edits.
+- No live Azure access or writes, permission changes, operational data transfer, signing, merge or release. Write modes remain **BLOCKED** until M3-3 passes.
+- **Next step**: **M3-3** — implement the synthetic adversarial P0 zero-deletion qualification gate (`tests/P0-ZeroDeletion.Tests.ps1`) with HTTP request recording and an in-memory APIM state model.
+
+## 2026-12-17 — M3-3 complete offline (`feature/m3-execution-poc`, Draft PR #2)
+
+- Base `aae1c18` on `feature/m3-execution-poc`. Pushed M3-1 (`5f38480`) and M3-2 (`aae1c18`) and opened Draft PR #2. Requested GitHub Copilot review (`6399972522`, `2026-12-17T20:50:09Z`), which did not run due to exhausted user review quota (gate remains pending).
+- Completed **M3-3** offline via TDD (`tests/P0-ZeroDeletion.Tests.ps1` + sharp-edge hardening in `src/modules/Arm-Client.psm1`):
+  - Built `P0RecorderState` + `P0StateRecordingHandler` in `tests/P0-ZeroDeletion.Tests.ps1` exercising: last-mile guard blocking of forbidden verbs (`DELETE`/`PATCH`/`HEAD`/`OPTIONS`/`TRACE`), header smuggling (`If-Match`, `X-HTTP-Method-Override`, `X-Method-Override`, non-wildcard `If-None-Match`), unlisted/key-regeneration `POST` actions, full 11-resource additive slice with pre-existing resource preservation and Product service-generated side-effect preservation (`administrators` group link + auto-generated subscription), OpenAPI reimport & `xml-link`/`rawxml-link` policy blocking, `system` group blocking, broad/source-scoped subscription blocking, approval bypass blocking, `412`/`409`/`504` fail-stop without retries, idempotent link rerun (`201`→`200`), synthetic secret-canary isolation and fail-closed log sink checks (`Write-ApimDiagnosticLog`), and static AST zero-bypass verification across all 17 modules.
+  - Hardened 5 sharp edges in `src/modules/Arm-Client.psm1` (strict `If-None-Match: *` header allowlist, strict `POST` path allowlist from `SecretReadContracts`, `Group` `type=system` rejection, `ApiPolicy` `rawxml`/`xml` format allowlist, and strict service-relative `Subscription` `scope` allowlist).
+- Verification on native Windows (PowerShell 7.7.1, Pester 6.3.0, PSScriptAnalyzer 1.25.0):
+  - `tests/P0-ZeroDeletion.Tests.ps1` + `tests/Arm-Client.Tests.ps1` + `tests/Security-Boundary.Tests.ps1` + `tests/Boundaries.Tests.ps1`: **63/63 passed**, **469/469 commands (100%)** in `src/modules/Arm-Client.psm1`.
+  - `tests/Test-ResourceCatalog.ps1`: **9/9** native catalog checks passed.
+  - `PSScriptAnalyzer 1.25.0`: **38 files scanned, 0 findings**.
+  - `tests/Distribution.Tests.ps1`: verified against staged Git index after M3-3 edits.
+- No live Azure access or writes, permission changes, operational data transfer, signing, merge or release. Execution engine (`M3-5`) and approval (`M3-4`) remain unimplemented until M3-4/M3-5.
+- **Next step**: **M3-4** — implement distinct execution-approval contract (`execution-approval.json` / `APPROVE_EXECUTION_ADDITIVE_ONLY`) in `Plan-Approval.psm1` and live read-only (`GET`-only) preflight drift revalidation.
+
+## 2026-12-17 — M3-4 complete offline (`feature/m3-execution-poc`, Draft PR #2)
+
+- Base `09a16f9` on `feature/m3-execution-poc`. Implemented **M3-4** in `src/modules/Plan-Approval.psm1` via TDD (`tests/Plan-Approval.Tests.ps1`):
+  - Refactored approval parsing into shared `Read-ApprovalEnvelope`, keeping `Export-ApimReviewPlan` and `Test-ApimReviewApproval` (`APPROVE_REVIEW_ONLY`, `Executable = $false`) intact.
+  - Exported `Test-ApimExecutionApproval` requiring `execution-approval.json` with `decision = "APPROVE_EXECUTION_ADDITIVE_ONLY"`, exact `plan.json` SHA-256 match against reconstructed canonical plan, freshness window, zero unresolved issues/cycles, M3 POC slice eligibility, zero hard compatibility/projection blockers, and zero blocked identifiers — returning `Status = 'APPROVED_PREFLIGHT_REQUIRED'`, `Executable = $false` until preflight passes.
+  - Exported `Invoke-ApimExecutionPreflight` running live `GET`-only checks (`Invoke-ApimInventoryRead`) across Source and Target services and all planned items (including Discovery-only link edges `ProductApiLink`, `ProductGroupLink`, `GroupMember` via `Resolve-ExecutionIdentifiers`), classifying `NOT_OBSERVED` → `Create` and verified `ID_OCCUPIED` → `SkipExisting`, and failing closed (`PREFLIGHT_DRIFT` / `ACCESS_DENIED`) on any live drift or permission failure.
+- Verification on native Windows (PowerShell 7.7.1, Pester 6.3.0, PSScriptAnalyzer 1.25.0):
+  - `tests/Plan-Approval.Tests.ps1` + `tests/Security-Boundary.Tests.ps1`: **37/37 executed passed** (3 Linux-only permission tests skipped), **388/388 commands (100%)** in `src/modules/Plan-Approval.psm1`.
+  - `PSScriptAnalyzer 1.25.0` and `tests/Distribution.Tests.ps1` verified against staged Git index.
+- **Next step**: **M3-5** — streaming dual audit logs (`Anonymization.psm1` / `Logging.psm1`) and `Execute-Migration-APIm.psm1`.
+
+## 2026-12-17 — M3-5 complete offline (`feature/m3-execution-poc`, Draft PR #2)
+
+- Base `c24954c` on `feature/m3-execution-poc`. Implemented **M3-5** offline (`Execute-Migration-APIm.psm1` + streaming `Logging.psm1` / `Anonymization.psm1` sessions):
+  - Extended `src/modules/Logging.psm1` and `src/modules/Anonymization.psm1` with `Open-ApimDiagnosticSession`, `Write-ApimDiagnosticRecord`, and `Close-ApimDiagnosticSession` (`-Phase 'Inventory'|'Execute'|'Validate'`, plus `-Abort` handle-safe abort path) preserving non-replacing atomic `.pending` publication and strict pseudonymized event allowlists.
+  - Created `src/modules/Execute-Migration-APIm.psm1` exporting `Invoke-ApimMigrationExecution`: re-verifies `Test-ApimExecutionApproval` and `Invoke-ApimExecutionPreflight`, opens required dual audit logging before any target call, orders items `1..11` with ordinal case-insensitive `TargetArmId` tie-breaking, skips verified `SkipExisting` items, blocks Key Vault Named Values, transfers secret Named Values (`listValue`) and Subscription `primaryKey`/`secondaryKey` (`listSecrets`) strictly in memory, remaps `scope`/`ownerId` service prefixes to target-relative paths, and fail-stops without deletions or rollback on any HTTP/LRO/audit failure.
+  - Registered `Execute-Migration-APIm` (18th module) in `scripts/Build-Distribution.ps1`, `tests/Security-Boundary.Tests.ps1`, and `tests/Distribution.Tests.ps1`.
+- Verification on native Windows (PowerShell 7.7.1, Pester 6.3.0, PSScriptAnalyzer 1.25.0):
+  - `tests/Logging.Tests.ps1` + `tests/Execute-Migration.Tests.ps1` + `tests/Security-Boundary.Tests.ps1` + `tests/Distribution.Tests.ps1`: **100% command coverage (406/406)** across `Anonymization.psm1`, `Logging.psm1`, and `Execute-Migration-APIm.psm1`, 0 PSScriptAnalyzer findings.
+- No live Azure access or writes, permission changes, operational data transfer, signing, merge or release. P0 ZERO AZURE DELETIONS remains mandatory.
+- **Next step**: **M3-6** — implement `Validate-Migration-APIm.psm1` (read-only post-migration comparison and secret-safe key verification).
+
+## 2026-12-17 — M3-6 complete offline (`feature/m3-execution-poc`, Draft PR #2)
+
+- Base `8e2e9a9` on `feature/m3-execution-poc`. Implemented **M3-6** offline (`Validate-Migration-APIm.psm1`):
+  - Created `src/modules/Validate-Migration-APIm.psm1` exporting `Invoke-ApimMigrationValidation`: compares all 11 selected M3 resource types between live `Source` and `Target` via `GET`-only `Invoke-ApimInventoryRead`, preserves and ignores extra APIM service-generated associations on `Product`s, skips secret fields in property diffs, compares Subscription `primaryKey` and `secondaryKey` strictly in memory via `[Security.Cryptography.CryptographicOperations]::FixedTimeEquals` and `Invoke-ApimSecretRead -Mode Validate` with immediate byte-array clearing (`[Array]::Clear`), emits boolean-only match/mismatch outcomes without leaking secret canaries, keeps runtime checks opt-in (`SKIPPED_NOT_REQUESTED` / `DEFERRED_REQUIRES_LIVE_GATEWAY`), and streams dual `Validate` audit logs with handle-safe `-Abort` handling.
+  - Registered `Validate-Migration-APIm` (19th module) in `scripts/Build-Distribution.ps1`, `tests/Security-Boundary.Tests.ps1`, and `tests/Distribution.Tests.ps1`.
+- Verification on native Windows (PowerShell 7.7.1, Pester 6.3.0, PSScriptAnalyzer 1.25.0):
+  - `tests/Validate-Migration.Tests.ps1` + `tests/Security-Boundary.Tests.ps1` + `tests/Distribution.Tests.ps1`: **100% command coverage (274/274)** in `Validate-Migration-APIm.psm1`, 0 PSScriptAnalyzer findings.
+- No live Azure access or writes, permission changes, operational data transfer, signing, merge or release. P0 ZERO AZURE DELETIONS remains mandatory.
+- **Next step**: **M3-7** — wire `-Mode Execute` and `-Mode Validate` into `src/Azure-APIm-Migration-Tool.ps1`, verify full offline suite, coverage, PSSA, standalone `VerifyPackage`, and update PR #2.
+
+## 2026-12-17 — M3-7 offline gates complete (`feature/m3-execution-poc`, Draft PR #2)
+
+- Base `b340e65` on `feature/m3-execution-poc`. Implemented **M3-7** offline:
+  - Wired `-Mode Execute` and `-Mode Validate` (with opt-in `[switch] $IncludeRuntimeCheck`) into `src/Azure-APIm-Migration-Tool.ps1`, enforcing required inputs (`InventoryDirectory`, `OutputDirectory`), `az` CLI presence check, compact JSON status output, and non-zero exit code on non-complete/non-match outcomes.
+  - Added standalone isolated package fail-closed negative tests for `Execute` and `Validate` modes in `tests/Distribution.Tests.ps1`, and added explicit `Logging.psm1` import in `tests/Execute-Migration.Tests.ps1` `BeforeAll` for test-order independence.
+  - Updated [docs/plans/feature-execution-v1.md](docs/plans/feature-execution-v1.md) and [ROADMAP.md](ROADMAP.md).
+- Full offline verification on native Windows (PowerShell 7.7.1, Pester 6.3.0, PSScriptAnalyzer 1.25.0):
+  - All 19 test files (`tests/*.Tests.ps1`): **358/358 executed passed**, 0 failed, 13 skipped (Linux-only `/bin/sh` stub and Unix file-mode cases).
+  - Code coverage across all 19 modules (`src/modules/*.psm1`): **3,901/3,920 commands executed (99.52%)**; all 17 cross-platform modules (including all M3 modules `Arm-Client`, `Configuration`, `Resource-Catalog`, `Plan-Approval`, `Anonymization`, `Logging`, `Execute-Migration-APIm`, `Validate-Migration-APIm`) achieved **100% (0 missed)**, with remaining 19 missed lines solely in Linux-skipped branches of `Azure-Authentication.psm1` (14) and `Private-Storage.psm1` (5).
+  - `tests/Test-ResourceCatalog.ps1`: **9/9** native catalog checks passed.
+  - `PSScriptAnalyzer 1.25.0`: **42 files scanned, 0 findings**.
+  - Standalone build (`scripts/Build-Distribution.ps1`) + `-Mode VerifyPackage`: **PACKAGE_VERIFIED** (exit 0).
+- No live Azure access or writes, permission changes, operational data transfer, signing, merge or release. P0 ZERO AZURE DELETIONS remains mandatory.
+- **Pending gates before M3-8 live POC**: (1) cross-model final code review (Claude Sonnet/Opus) requested by user, (2) GitHub Copilot PR #2 review once quota resets (prior request `6399972522` hit quota exhaustion), (3) Linux 100% no-skip coverage run, and (4) explicit operator authorization for dedicated non-production live M3-8 POC.
+
+## 2026-12-17 — Cross-model review triage & Batch 1 fixes (`A1`–`A6`, `M1`)
+
+- Conducted an independent full-repository read-only cross-model review (`M1`–`M3`) on `feature/m3-execution-poc` (`e92161c`), confirming zero deletion paths, zero `If-Match`/`PATCH`/`DELETE` bypasses, zero unallowlisted `POST` actions, and identifying high/medium/low contract & reliability gaps to remediate in three batches.
+- **Batch 1 remediations completed offline**:
+  - **A1**: Updated `Invoke-ApimTargetCreate` in `src/modules/Arm-Client.psm1` and added `OVERWRITE_SUSPECTED` in `src/modules/Configuration.psm1` so HTTP `200` on `IfNoneMatchWildcard` entity PUTs fails closed as `UNCERTAIN` (`OVERWRITE_SUSPECTED`), covered by adversarial `P0-ZeroDeletion.Tests.ps1` and `Arm-Client.Tests.ps1` cases.
+  - **A2**: Hardened `Test-ApimExecutionApproval` (`src/modules/Plan-Approval.psm1`) to reject `DEPENDENCY_CYCLE` / `WORKSPACE_COVERAGE_UNKNOWN` global blockers, Source `OutsideClosure` child gaps (such as unselected `ApiPolicy`), `INCONSISTENT`/`UNRESOLVED`/`MISSING_EDGE` associations, and non-HTTP `Api` types.
+  - **A3**: Allowed pre-existing built-in groups (`administrators`/`developers`/`guests`) with `ID_OCCUPIED` in `Test-ApimExecutionApproval` to resolve to `SkipExisting` in preflight while preserving strict creation blocking.
+  - **A4**: Exported `Get-ApimDerivedGroupMember` from `Plan-Approval.psm1` to derive canonical `<svc>/groups/<groupId>/users/<userId>` execution and validation items from `GroupMember` graph relationships across preflight and `Validate-Migration-APIm.psm1`.
+  - **A5**: Enforced live `Service` ARM ID, SKU name match, and projected Source metadata drift checks inside `Invoke-ApimExecutionPreflight`.
+  - **A6 & M1**: Swapped `Resource-Catalog.psm1` write ordering so `ApiPolicy` (`Order = 6`) executes before `Operation` (`Order = 7`), mapped `Api.properties.type` → `apiType` in `Execute-Migration-APIm.psm1` (blocking non-`http` APIs in both executor and guard), and compared `Api.properties.type` in `Validate-Migration-APIm.psm1`.
+- Verification on native Windows (`143/143` executed unit/boundary/approval/executor/validator tests passed, `3` Linux-only skipped, `9/9` `Test-ResourceCatalog.ps1`, `0` PSScriptAnalyzer findings across 12 Batch 1 files, standalone `Distribution.Tests.ps1` verified). Next: Batch 2 (`M2`–`M15`, `B1`, `B2`, `B6`) and Batch 3 (`M11`, `M13`, `.gitattributes`, E2E test).
+
+## 2026-12-17 — Batch 2 fixes (`M2`–`M15`, `B1`, `B2`, `B6`)
+
+- Base `c77100d` on `feature/m3-execution-poc`. Remediated medium/low reliability, security-boundary, and DRY findings offline:
+  - **M2 / M4 / M15**: Added `RESOURCE_WRITE_STARTED` pre-PUT audit record (`Configuration.psm1`, `Anonymization.psm1`, `Execute-Migration-APIm.psm1`), stopped-target ID propagation (`StoppedTargetId`), and explicit count verification preventing silent item drops outside `Order 1..11`.
+  - **M3 / M5 / M6 / M8**: Added per-item fail-closed `try`/`catch` handlers in preflight (`Plan-Approval.psm1`) and executor (`Execute-Migration-APIm.psm1`), strict `RoleModeMatrix` on secret reads (`Resource-Catalog.psm1`, `Arm-Client.psm1`), unforgeable `PreflightVerified` gating, strict `Subscription.ownerId` and `;rev=` `isCurrent` guards, and canonical `[uri]::EscapeDataString` path formatting across preflight and guard.
+  - **M7 / B1**: Hardened `Invoke-ArmGuardedHttp` ARM service path + `api-version=2024-05-01` validation, respected `Retry-After` headers safely under `Set-StrictMode`, accepted `Location` LRO 200/201 resource bodies, and mapped non-200/201/202 poll faults to `UNCERTAIN_WRITE_OUTCOME`.
+  - **M9 / M10 / M12 / M14 / B6**: Consolidated `Resolve-ApimExecutionIdentifier`, `Invoke-ApimLiveResourceCheck` (leaf/endpoint link matching), `Test-ApimRecordEquivalence` (key-sorted `-Depth 32` canonical JSON), and `Get-ApimDerivedGroupMember` in `Plan-Approval.psm1` for reuse by `Validate-Migration-APIm.psm1`; enforced equivalence on non-link `SkipExisting` targets and single-read inventory/plan snapshotting.
+  - **B2**: Expanded AST boundary checks in `tests/Security-Boundary.Tests.ps1` (`GetAsync`/`GetStringAsync`/`GetByteArrayAsync`/`GetStreamAsync` and `[IO.File]::Copy`).
+- Verification on native Windows (PowerShell 7.7.1, Pester 6.3.0, PSScriptAnalyzer 1.25.0): `233/233` executed tests passed across 12 Batch 2 test suites (`7` Linux-only skips), **1,906/1,906 commands (100%)** across all 8 modified M3 modules, `9/9` `Test-ResourceCatalog.ps1`, `0` PSScriptAnalyzer findings. Next: Batch 3 (`M11` run-scoped token cache, `M13` launcher/ACL hardening, `B4` `.gitattributes`, and offline E2E test).
+
+## 2026-12-17 — Batch 3 fixes (`M11`, `M13`, `B4`, E2E test & spec sync)
+
+- Base `191b99e` on `feature/m3-execution-poc`. Completed final offline hardening, integration bug fixes exposed by real end-to-end testing, and specification synchronization:
+  - **M11**: Added run-scoped `TokenCache` support (`SecureString` `.Copy()` reuse with 120s refresh margin and zero AST-sensitive `.Remove` calls) and `Clear-ApimTokenCache` in `src/modules/Azure-Authentication.psm1`, threaded `-TokenCache` across `Arm-Client.psm1`, `Plan-Approval.psm1`, `Execute-Migration-APIm.psm1`, and `Validate-Migration-APIm.psm1` with `finally` disposal, and verified cache hit/refresh/disposal in `tests/Azure-Authentication.Tests.ps1`.
+  - **M13 & B4**: Added repository `.gitattributes` (`* text=auto eol=lf`), added `Test-WindowsElevated` to `src/modules/Private-Storage.psm1` (registered in `scripts/Build-Distribution.ps1` bootstrap and covered in `tests/Boundaries.Tests.ps1`) so elevated Windows Administrators (`S-1-5-32-544`) are accepted alongside the current user SID, and hardened `src/Azure-APIm-Migration-Tool.ps1` to emit completed output before temp-dir cleanup and warn rather than discard `$status` on cleanup failure.
+  - **M2→M3 E2E integration & spec sync (`tests/M3-EndToEnd.Tests.ps1`)**: Added transport-only synthetic ARM state E2E tests covering real `Invoke-ApimInventory` → `Get-ApimSelectionReview` → `Export-ApimReviewPlan` → `execution-approval.json` → `Invoke-ApimMigrationExecution` → `Invoke-ApimMigrationValidation` → idempotent rerun (`Created = 0`, `0` PUTs, `0` deletions) and non-current `ApiRevision` blocking. Fixed two real M2→M3 integration blockers exposed by E2E execution: (1) allowed single current `ApiRevision` (`isCurrent = $true`) defaults in `OutsideClosure` while continuing to block unselected non-current revisions (`Plan-Approval.psm1`), and (2) normalized `Subscription` `properties.scope` by service prefix inside `Test-ProjectionMatch` (`Selection-Compatibility.psm1`). Updated [docs/specifications/execution-p0-gate-v1.md](docs/specifications/execution-p0-gate-v1.md).
+- Full offline verification on native Windows (PowerShell 7.7.1, Pester 6.3.0, PSScriptAnalyzer 1.25.0):
+  - All 20 test files (`tests/*.Tests.ps1`): **362/362 executed passed**, `0` failed, `13` skipped (Linux-only CLI stub & Unix file-mode cases).
+  - Code coverage across all 19 modules (`src/modules/*.psm1`): **4,125/4,144 commands executed (99.54%)**; all 17 cross-platform modules achieved **100% (`0` missed)**, with remaining `19` missed commands solely in Linux-skipped branches of `Azure-Authentication.psm1` (`14`) and `Private-Storage.psm1` (`5`).
+  - `tests/Test-ResourceCatalog.ps1`: **9/9** passed; `PSScriptAnalyzer 1.25.0`: **43 files scanned, 0 findings**; standalone `scripts/Build-Distribution.ps1` + `-Mode VerifyPackage`: **PACKAGE_VERIFIED** (exit 0).
+- No live Azure access or writes, permission changes, operational data transfer, signing, merge or release. P0 ZERO AZURE DELETIONS remains mandatory.
+- **Next gates before M3-8 live POC**: (1) Linux 100% no-skip Pester verification run, (2) GitHub Copilot PR #2 review once quota resets if desired, and (3) explicit operator authorization for a dedicated non-production live M3-8 POC (verifying live `If-None-Match: *` across all 8 entity endpoints, `type`/`apiType` mapping, link names, LRO headers, and elevated Windows ACLs).
+
+## 2026-12-18 — Post-diff-review hardening (`feature/m3-execution-poc`)
+
+- Base `60b4129` on `feature/m3-execution-poc`. Closed all 5 offline findings (2 Medium, 3 Low) from the cross-model diff review (`e92161c..60b4129`):
+  - **Medium #1 (Preflight & Executor fail-closed audit closure)**: Wrapped the `Service` discovery check inside `try`/`catch` in `Invoke-ApimExecutionPreflight` (`src/modules/Plan-Approval.psm1`) returning `BLOCKED` (`PREFLIGHT_DRIFT`), and added a `catch` block to the outer execution `try`/`finally` in `Invoke-ApimMigrationExecution` (`src/modules/Execute-Migration-APIm.psm1`) so unexpected preflight faults close dual audit logs cleanly via `Resolve-AuditStoppedResult`.
+  - **Medium #2 (Built-in group `GroupMember` guard)**: Added `["administrators", "developers", "guests"]` to `GroupMember.BlockedIdentifiers` in `src/modules/Resource-Catalog.psm1` and validated derived `GroupMember` items in `Test-ApimExecutionApproval` (`src/modules/Plan-Approval.psm1`), blocking new membership creations on built-in groups while keeping already-existing memberships eligible for `SkipExisting`.
+  - **Low #3 (`SkipExisting` secret equivalence boundary)**: Documented in [docs/specifications/execution-p0-gate-v1.md](docs/specifications/execution-p0-gate-v1.md) that `Test-ApimRecordEquivalence` skips secret `NamedValue.value` (not exposed on ARM `GET`; `NamedValueListValue` disallowed on `Target`) and `Subscription` keys (verified separately in `Validate`).
+  - **Low #4 (`Test-SourceMetadataDrift` canonicalization)**: Switched `Test-SourceMetadataDrift` (`src/modules/Plan-Approval.psm1`) to `ConvertTo-CanonicalEquivalenceValue` (`-Depth 32`, key-sorted canonical JSON) to prevent key-order false drift.
+  - **Low #5 (Uppercase subscription GUIDs)**: Updated `Invoke-ArmGuardedHttp` ARM service path regex (`[0-9a-fA-F-]{36}`) in `src/modules/Arm-Client.psm1`.
+  - **E2E link check**: Asserted absence of `If-None-Match` on link `PUT`s in `tests/M3-EndToEnd.Tests.ps1`, and added regression tests in `tests/Plan-Approval.Tests.ps1`, `tests/Execute-Migration.Tests.ps1`, and `tests/Arm-Client.Tests.ps1`.
+- Full offline verification on native Windows (PowerShell 7.7.1, Pester 6.3.0, PSScriptAnalyzer 1.25.0):
+  - All 20 test files (`tests/*.Tests.ps1`): **362/362 executed passed**, `0` failed, `13` skipped (Linux-only CLI stub & Unix file-mode cases).
+  - Code coverage across all 19 modules (`src/modules/*.psm1`): **4,134/4,153 commands executed (99.54%)**; all 17 cross-platform modules at **100% (`0` missed)**, remaining `19` missed solely in Linux-skipped branches.
+  - `tests/Test-ResourceCatalog.ps1`: **9/9** passed; `PSScriptAnalyzer 1.25.0`: **43 files scanned, 0 findings**; standalone `scripts/Build-Distribution.ps1` + `-Mode VerifyPackage`: **PACKAGE_VERIFIED** (exit 0).
+- No live Azure access or writes, permission changes, operational data transfer, signing, merge or release. P0 ZERO AZURE DELETIONS remains mandatory.
+- **Next step**: Linux no-skip Pester verification and explicit operator authorization for a dedicated non-production live M3-8 POC.
+
+## 2026-12-18 — Offline CI matrix workflow (`.github/workflows/ci.yml`)
+
+- Added [.github/workflows/ci.yml](.github/workflows/ci.yml) (`ubuntu-24.04` + `windows-latest`, `permissions: contents: read`, SHA-pinned `actions/checkout`, SHA-256 verified PowerShell `7.7.1`, pinned `Pester 6.3.0` and `PSScriptAnalyzer 1.25.0`) executing `Test-ResourceCatalog.ps1`, `PSScriptAnalyzer`, full 20-file Pester + 19-module coverage (`SkippedCount -eq 0` enforced on Linux), and standalone `Build-Distribution.ps1` + `-Mode VerifyPackage` using 100% synthetic/mocked data (Rule 0). Updated [ROADMAP.md](ROADMAP.md) M3 status.
+
+## 2026-12-18 — Interactive TUI selection added to M4 roadmap
+
+- Updated **M4** in [ROADMAP.md](ROADMAP.md) to include a zero-dependency cross-platform PowerShell TUI (`-Mode Select`) over the private inventory pair so operators can interactively select resources, inspect transitive dependencies and target conflicts, and generate `selection.json` safely without hand-editing JSON.

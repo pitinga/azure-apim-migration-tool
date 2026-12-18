@@ -1,15 +1,16 @@
 #Requires -Version 7.6
 <#
 .SYNOPSIS
-    Verifies the standalone package or runs a GET-only APIM inventory.
+    Verifies the standalone package or runs APIM inventory, offline planning, additive execution, and validation modes.
 #>
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][ValidateSet('Inventory','VerifyPackage','AnalyzeSelection','CreatePlan','VerifyApproval')][string] $Mode,
+    [Parameter(Mandatory)][ValidateSet('Inventory','VerifyPackage','AnalyzeSelection','CreatePlan','VerifyApproval','Execute','Validate')][string] $Mode,
     [string] $SourceResourceId,
     [string] $TargetResourceId,
     [string] $OutputDirectory,
-    [string] $InventoryDirectory
+    [string] $InventoryDirectory,
+    [switch] $IncludeRuntimeCheck
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -73,6 +74,7 @@ $created = [Collections.Generic.List[string]]::new()
 $folder = $null
 $failure = 'PACKAGE_FAILED'
 $incomplete = $false
+$completed = $false
 try {
     if (-not $manifest.Count) { throw 'Build required.' }
     if ($IsWindows) { Assert-PackageDirectory ([IO.DirectoryInfo]::new([IO.Path]::GetTempPath())) }
@@ -99,6 +101,26 @@ try {
             $status = & $approval.ExportedCommands['Test-ApimReviewApproval'] -Directory $InventoryDirectory
         }
         $incomplete = $true
+    } elseif ($Mode -eq 'Execute') {
+        $failure = 'EXECUTION_FAILED'
+        foreach ($value in $InventoryDirectory,$OutputDirectory) {
+            if ([string]::IsNullOrWhiteSpace($value)) { throw 'Missing input.' }
+        }
+        $null = Get-Command az -CommandType Application -ErrorAction Stop
+        $configuration = Import-Module -Name ([IO.Path]::Combine($folder.FullName,'Configuration.psm1')) -Scope Local -PassThru
+        $settings = & $configuration.ExportedCommands['Get-ApimConfiguration']
+        $executor = Import-Module -Name ([IO.Path]::Combine($folder.FullName,'Execute-Migration-APIm.psm1')) -Scope Local -PassThru -Force
+        $status = & $executor.ExportedCommands['Invoke-ApimMigrationExecution'] -InventoryDirectory $InventoryDirectory -LogDirectory $OutputDirectory
+        $incomplete = $status.Status -cne $settings.CollectionStates.Complete
+    } elseif ($Mode -eq 'Validate') {
+        $failure = 'VALIDATION_FAILED'
+        foreach ($value in $InventoryDirectory,$OutputDirectory) {
+            if ([string]::IsNullOrWhiteSpace($value)) { throw 'Missing input.' }
+        }
+        $null = Get-Command az -CommandType Application -ErrorAction Stop
+        $validator = Import-Module -Name ([IO.Path]::Combine($folder.FullName,'Validate-Migration-APIm.psm1')) -Scope Local -PassThru -Force
+        $status = & $validator.ExportedCommands['Invoke-ApimMigrationValidation'] -InventoryDirectory $InventoryDirectory -LogDirectory $OutputDirectory -IncludeRuntimeCheck:$IncludeRuntimeCheck
+        $incomplete = $status.Status -cne 'MATCH'
     } elseif ($Mode -eq 'VerifyPackage') {
         $status = 'PACKAGE_VERIFIED'
     } else {
@@ -113,9 +135,11 @@ try {
         $status = & $command -SourceResourceId $SourceResourceId -TargetResourceId $TargetResourceId -Directory $OutputDirectory -Data ([ref]$data)
         $incomplete = $status -cne $settings.CollectionStates.Complete
     }
-    if ($Mode -in 'AnalyzeSelection','CreatePlan','VerifyApproval') {
+    if ($Mode -in 'AnalyzeSelection','CreatePlan','VerifyApproval','Execute','Validate') {
         $status = ConvertTo-Json -InputObject $status -Depth 8 -Compress -WarningAction Stop -ErrorAction Stop
     }
+    $status
+    $completed = $true
 } catch { throw $failure }
 finally {
     if ($null -ne $folder) {
@@ -123,8 +147,9 @@ finally {
             Assert-PackageDirectory $folder
             foreach ($path in $created) { [IO.File]::Delete($path) }
             $folder.Delete($false)
-        } catch { throw 'PACKAGE_CLEANUP_FAILED' }
+        } catch {
+            if ($completed) { Write-Warning 'PACKAGE_CLEANUP_FAILED' } else { throw 'PACKAGE_CLEANUP_FAILED' }
+        }
     }
 }
-$status
 if ($incomplete) { exit 2 }
