@@ -413,3 +413,7 @@ License; remaining runtime/dependency compatibility and extended REST contracts;
   - `tests/Test-ResourceCatalog.ps1`: **9/9** passed; `PSScriptAnalyzer 1.25.0`: **43 files scanned, 0 findings**; standalone `scripts/Build-Distribution.ps1` + `-Mode VerifyPackage`: **PACKAGE_VERIFIED** (exit 0).
 - No live Azure access or writes, permission changes, operational data transfer, signing, merge or release. P0 ZERO AZURE DELETIONS remains mandatory.
 - **Next step**: Linux no-skip Pester verification and explicit operator authorization for a dedicated non-production live M3-8 POC.
+
+## 2026-12-18 — Offline CI matrix workflow (`.github/workflows/ci.yml`)
+
+- Added [.github/workflows/ci.yml](.github/workflows/ci.yml) (`ubuntu-24.04` + `windows-latest`, `permissions: contents: read`, SHA-pinned `actions/checkout`, SHA-256 verified PowerShell `7.7.1`, pinned `Pester 6.3.0` and `PSScriptAnalyzer 1.25.0`) executing `Test-ResourceCatalog.ps1`, `PSScriptAnalyzer`, full 20-file Pester + 19-module coverage (`SkippedCount -eq 0` enforced on Linux), and standalone `Build-Distribution.ps1` + `-Mode VerifyPackage` using 100% synthetic/mocked data (Rule 0). Updated [ROADMAP.md](ROADMAP.md) M3 status.
