@@ -417,3 +417,7 @@ License; remaining runtime/dependency compatibility and extended REST contracts;
 ## 2026-12-18 — Offline CI matrix workflow (`.github/workflows/ci.yml`)
 
 - Added [.github/workflows/ci.yml](.github/workflows/ci.yml) (`ubuntu-24.04` + `windows-latest`, `permissions: contents: read`, SHA-pinned `actions/checkout`, SHA-256 verified PowerShell `7.7.1`, pinned `Pester 6.3.0` and `PSScriptAnalyzer 1.25.0`) executing `Test-ResourceCatalog.ps1`, `PSScriptAnalyzer`, full 20-file Pester + 19-module coverage (`SkippedCount -eq 0` enforced on Linux), and standalone `Build-Distribution.ps1` + `-Mode VerifyPackage` using 100% synthetic/mocked data (Rule 0). Updated [ROADMAP.md](ROADMAP.md) M3 status.
+
+## 2026-12-18 — Interactive TUI selection added to M4 roadmap
+
+- Updated **M4** in [ROADMAP.md](ROADMAP.md) to include a zero-dependency cross-platform PowerShell TUI (`-Mode Select`) over the private inventory pair so operators can interactively select resources, inspect transitive dependencies and target conflicts, and generate `selection.json` safely without hand-editing JSON.
