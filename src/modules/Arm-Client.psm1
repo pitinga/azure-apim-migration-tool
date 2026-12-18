@@ -60,7 +60,7 @@ function Invoke-ArmGuardedHttp {
         default { throw 'P0 guard blocked verb.' }
     }
     if ($Method -cin 'PUT','POST') {
-        if ($Address.AbsolutePath -cnotmatch '\A/subscriptions/[0-9a-f-]{36}/resourceGroups/[^/]+/providers/Microsoft\.ApiManagement/service/[^/]+/.+' -or
+        if ($Address.AbsolutePath -cnotmatch '\A/subscriptions/[0-9a-fA-F-]{36}/resourceGroups/[^/]+/providers/Microsoft\.ApiManagement/service/[^/]+/.+' -or
             $Address.Query -cnotmatch '(?:^\?|&)api-version=2024-05-01(?:&|\z)') {
             throw 'P0 guard blocked path.'
         }

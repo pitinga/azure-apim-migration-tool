@@ -206,18 +206,21 @@ Describe 'Offline M1-M2-M3 end-to-end pipeline with transport-only fakes' {
 
             if ($req.Method.Method -ceq 'PUT' -and $role -ceq 'Target') {
                 if ($rel -match '^/groups/([^/]+)/users/([^/]+)$') {
+                    if ($null -ne $ifNoneMatch) { return ConvertTo-JsonHttpResponse -Status 400 -Body @{ error = @{ code = 'UnexpectedIfNoneMatchOnLink' } } }
                     $gid = $Matches[1]; $uid = $Matches[2]
                     if (-not $store.GroupMembers.ContainsKey($gid)) { $store.GroupMembers[$gid] = @() }
                     if ($store.GroupMembers[$gid] -cnotcontains $uid) { $store.GroupMembers[$gid] += $uid }
                     return ConvertTo-JsonHttpResponse -Status 201 -Body $store.Entities["/users/$uid"]
                 }
                 if ($rel -match '^/products/([^/]+)/groups/([^/]+)$') {
+                    if ($null -ne $ifNoneMatch) { return ConvertTo-JsonHttpResponse -Status 400 -Body @{ error = @{ code = 'UnexpectedIfNoneMatchOnLink' } } }
                     $prodId = $Matches[1]; $gid = $Matches[2]
                     if (-not $store.ProductGroups.ContainsKey($prodId)) { $store.ProductGroups[$prodId] = @() }
                     if ($store.ProductGroups[$prodId] -cnotcontains $gid) { $store.ProductGroups[$prodId] += $gid }
                     return ConvertTo-JsonHttpResponse -Status 201 -Body $store.Entities["/groups/$gid"]
                 }
                 if ($rel -match '^/products/([^/]+)/apis/([^/]+)$') {
+                    if ($null -ne $ifNoneMatch) { return ConvertTo-JsonHttpResponse -Status 400 -Body @{ error = @{ code = 'UnexpectedIfNoneMatchOnLink' } } }
                     $prodId = $Matches[1]; $aid = $Matches[2]
                     if (-not $store.ProductApis.ContainsKey($prodId)) { $store.ProductApis[$prodId] = @() }
                     if ($store.ProductApis[$prodId] -cnotcontains $aid) { $store.ProductApis[$prodId] += $aid }

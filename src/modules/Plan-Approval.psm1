@@ -308,7 +308,8 @@ function Test-ApimExecutionApproval {
                 if ($reason -in $hardBlockers) { throw 'Compatibility blocker.' }
             }
         }
-        foreach ($item in $review.Items) {
+        $execItems = @($review.Items) + @(Get-ApimDerivedGroupMember -Pair $pair -Review $review)
+        foreach ($item in $execItems) {
             if (-not $writeByType.ContainsKey($item.Type)) { throw 'Unsupported execution type.' }
             if ($item.Type -ceq 'Api') {
                 $srcApiSnap = $sourceIndex[$item.SourceId]
@@ -323,7 +324,6 @@ function Test-ApimExecutionApproval {
                 }
             }
         }
-        $execItems = @($review.Items) + @(Get-ApimDerivedGroupMember -Pair $pair -Review $review)
         if ($null -ne $Context) {
             $Context.Value = @{
                 Decision = $settings.Execution.ApprovalDecision
@@ -451,8 +451,8 @@ function Test-SourceMetadataDrift {
         if ($SnapshotItem.FieldAvailability[$field] -cne 'PRESENT') { continue }
         $prop = $field -replace '^properties\.',''
         if (-not $liveProps.ContainsKey($prop)) { return $true }
-        $expected = ConvertTo-Json -InputObject $SnapshotItem.Metadata[$field] -Compress -Depth 16
-        $actual = ConvertTo-Json -InputObject $liveProps[$prop] -Compress -Depth 16
+        $expected = ConvertTo-CanonicalEquivalenceValue -Value $SnapshotItem.Metadata[$field] -PropertyName $prop -ResourceType '' -SourceServiceId '' -TargetServiceId ''
+        $actual = ConvertTo-CanonicalEquivalenceValue -Value $liveProps[$prop] -PropertyName $prop -ResourceType '' -SourceServiceId '' -TargetServiceId ''
         if ($actual -cne $expected) { return $true }
     }
     return $false
@@ -479,27 +479,31 @@ function Invoke-ApimExecutionPreflight {
     $review = $Context['Review']
     $srcSvc = $review.SourceServiceId
     $tgtSvc = $review.TargetServiceId
-    foreach ($role in 'Source','Target') {
-        $svcData = $null
-        $svcRead = Invoke-ApimInventoryRead -SourceResourceId $srcSvc -TargetResourceId $tgtSvc -Role $role -ResourceType 'Service' -Operation 'Discovery' -Data ([ref]$svcData) -TokenCache $TokenCache -Overrides $Overrides
-        if ($svcRead.Status -cne $settings.CollectionStates.Complete -or @($svcData).Count -eq 0) {
-            $failCode = $codes.PreflightDrift
-            if ($svcRead.Code) { $failCode = $svcRead.Code }
-            return [pscustomobject]@{ Status = $settings.Execution.Blocked; Code = $failCode; Executable = $false; PreflightPassed = $false; CreateCount = 0; SkipCount = 0; PlanItems = @() }
-        }
-        $expectedSvcId = if ($role -ceq 'Source') { $srcSvc } else { $tgtSvc }
-        $liveSvc = @($svcData)[0]
-        if (-not [string]::Equals([string]$liveSvc['id'], $expectedSvcId, [StringComparison]::OrdinalIgnoreCase)) {
-            return [pscustomobject]@{ Status = $settings.Execution.Blocked; Code = $codes.PreflightDrift; Executable = $false; PreflightPassed = $false; CreateCount = 0; SkipCount = 0; PlanItems = @() }
-        }
-        if ($Context.ContainsKey('Pair') -and $null -ne $Context['Pair'][$role]) {
-            $expectedSku = [string]$Context['Pair'][$role].capabilities.Sku
-            if ($expectedSku -cne $settings.CollectionStates.Unknown -and $liveSvc.ContainsKey('sku') -and $null -ne $liveSvc['sku']) {
-                if (-not [string]::Equals([string]$liveSvc['sku']['name'], $expectedSku, [StringComparison]::OrdinalIgnoreCase)) {
-                    return [pscustomobject]@{ Status = $settings.Execution.Blocked; Code = $codes.PreflightDrift; Executable = $false; PreflightPassed = $false; CreateCount = 0; SkipCount = 0; PlanItems = @() }
+    try {
+        foreach ($role in 'Source','Target') {
+            $svcData = $null
+            $svcRead = Invoke-ApimInventoryRead -SourceResourceId $srcSvc -TargetResourceId $tgtSvc -Role $role -ResourceType 'Service' -Operation 'Discovery' -Data ([ref]$svcData) -TokenCache $TokenCache -Overrides $Overrides
+            if ($svcRead.Status -cne $settings.CollectionStates.Complete -or @($svcData).Count -eq 0) {
+                $failCode = $codes.PreflightDrift
+                if ($svcRead.Code) { $failCode = $svcRead.Code }
+                return [pscustomobject]@{ Status = $settings.Execution.Blocked; Code = $failCode; Executable = $false; PreflightPassed = $false; CreateCount = 0; SkipCount = 0; PlanItems = @() }
+            }
+            $expectedSvcId = if ($role -ceq 'Source') { $srcSvc } else { $tgtSvc }
+            $liveSvc = @($svcData)[0]
+            if (-not [string]::Equals([string]$liveSvc['id'], $expectedSvcId, [StringComparison]::OrdinalIgnoreCase)) {
+                return [pscustomobject]@{ Status = $settings.Execution.Blocked; Code = $codes.PreflightDrift; Executable = $false; PreflightPassed = $false; CreateCount = 0; SkipCount = 0; PlanItems = @() }
+            }
+            if ($Context.ContainsKey('Pair') -and $null -ne $Context['Pair'][$role]) {
+                $expectedSku = [string]$Context['Pair'][$role].capabilities.Sku
+                if ($expectedSku -cne $settings.CollectionStates.Unknown -and $liveSvc.ContainsKey('sku') -and $null -ne $liveSvc['sku']) {
+                    if (-not [string]::Equals([string]$liveSvc['sku']['name'], $expectedSku, [StringComparison]::OrdinalIgnoreCase)) {
+                        return [pscustomobject]@{ Status = $settings.Execution.Blocked; Code = $codes.PreflightDrift; Executable = $false; PreflightPassed = $false; CreateCount = 0; SkipCount = 0; PlanItems = @() }
+                    }
                 }
             }
         }
+    } catch {
+        return [pscustomobject]@{ Status = $settings.Execution.Blocked; Code = $codes.PreflightDrift; Executable = $false; PreflightPassed = $false; CreateCount = 0; SkipCount = 0; PlanItems = @() }
     }
     $catalog = Get-ApimResourceCatalog
     $entries = @{}

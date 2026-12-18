@@ -397,3 +397,19 @@ License; remaining runtime/dependency compatibility and extended REST contracts;
   - `tests/Test-ResourceCatalog.ps1`: **9/9** passed; `PSScriptAnalyzer 1.25.0`: **43 files scanned, 0 findings**; standalone `scripts/Build-Distribution.ps1` + `-Mode VerifyPackage`: **PACKAGE_VERIFIED** (exit 0).
 - No live Azure access or writes, permission changes, operational data transfer, signing, merge or release. P0 ZERO AZURE DELETIONS remains mandatory.
 - **Next gates before M3-8 live POC**: (1) Linux 100% no-skip Pester verification run, (2) GitHub Copilot PR #2 review once quota resets if desired, and (3) explicit operator authorization for a dedicated non-production live M3-8 POC (verifying live `If-None-Match: *` across all 8 entity endpoints, `type`/`apiType` mapping, link names, LRO headers, and elevated Windows ACLs).
+
+## 2026-12-18 — Post-diff-review hardening (`feature/m3-execution-poc`)
+
+- Base `60b4129` on `feature/m3-execution-poc`. Closed all 5 offline findings (2 Medium, 3 Low) from the cross-model diff review (`e92161c..60b4129`):
+  - **Medium #1 (Preflight & Executor fail-closed audit closure)**: Wrapped the `Service` discovery check inside `try`/`catch` in `Invoke-ApimExecutionPreflight` (`src/modules/Plan-Approval.psm1`) returning `BLOCKED` (`PREFLIGHT_DRIFT`), and added a `catch` block to the outer execution `try`/`finally` in `Invoke-ApimMigrationExecution` (`src/modules/Execute-Migration-APIm.psm1`) so unexpected preflight faults close dual audit logs cleanly via `Resolve-AuditStoppedResult`.
+  - **Medium #2 (Built-in group `GroupMember` guard)**: Added `["administrators", "developers", "guests"]` to `GroupMember.BlockedIdentifiers` in `src/modules/Resource-Catalog.psm1` and validated derived `GroupMember` items in `Test-ApimExecutionApproval` (`src/modules/Plan-Approval.psm1`), blocking new membership creations on built-in groups while keeping already-existing memberships eligible for `SkipExisting`.
+  - **Low #3 (`SkipExisting` secret equivalence boundary)**: Documented in [docs/specifications/execution-p0-gate-v1.md](docs/specifications/execution-p0-gate-v1.md) that `Test-ApimRecordEquivalence` skips secret `NamedValue.value` (not exposed on ARM `GET`; `NamedValueListValue` disallowed on `Target`) and `Subscription` keys (verified separately in `Validate`).
+  - **Low #4 (`Test-SourceMetadataDrift` canonicalization)**: Switched `Test-SourceMetadataDrift` (`src/modules/Plan-Approval.psm1`) to `ConvertTo-CanonicalEquivalenceValue` (`-Depth 32`, key-sorted canonical JSON) to prevent key-order false drift.
+  - **Low #5 (Uppercase subscription GUIDs)**: Updated `Invoke-ArmGuardedHttp` ARM service path regex (`[0-9a-fA-F-]{36}`) in `src/modules/Arm-Client.psm1`.
+  - **E2E link check**: Asserted absence of `If-None-Match` on link `PUT`s in `tests/M3-EndToEnd.Tests.ps1`, and added regression tests in `tests/Plan-Approval.Tests.ps1`, `tests/Execute-Migration.Tests.ps1`, and `tests/Arm-Client.Tests.ps1`.
+- Full offline verification on native Windows (PowerShell 7.7.1, Pester 6.3.0, PSScriptAnalyzer 1.25.0):
+  - All 20 test files (`tests/*.Tests.ps1`): **362/362 executed passed**, `0` failed, `13` skipped (Linux-only CLI stub & Unix file-mode cases).
+  - Code coverage across all 19 modules (`src/modules/*.psm1`): **4,134/4,153 commands executed (99.54%)**; all 17 cross-platform modules at **100% (`0` missed)**, remaining `19` missed solely in Linux-skipped branches.
+  - `tests/Test-ResourceCatalog.ps1`: **9/9** passed; `PSScriptAnalyzer 1.25.0`: **43 files scanned, 0 findings**; standalone `scripts/Build-Distribution.ps1` + `-Mode VerifyPackage`: **PACKAGE_VERIFIED** (exit 0).
+- No live Azure access or writes, permission changes, operational data transfer, signing, merge or release. P0 ZERO AZURE DELETIONS remains mandatory.
+- **Next step**: Linux no-skip Pester verification and explicit operator authorization for a dedicated non-production live M3-8 POC.

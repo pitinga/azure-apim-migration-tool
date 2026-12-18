@@ -380,6 +380,8 @@ Describe 'M3-2 P0 pre-execution transport guard' {
                 $missingVerUri = [uri]'https://management.azure.com/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/demo/providers/Microsoft.ApiManagement/service/target-demo/products/p1'
                 { Invoke-ArmGuardedHttp -Client $client -Method 'PUT' -Address $missingVerUri -Token $token } | Should -Throw -ExpectedMessage 'P0 guard blocked path.'
                 $handler.Calls | Should -Be 0
+                $upperUri = [uri]'https://management.azure.com/subscriptions/AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE/resourceGroups/demo/providers/Microsoft.ApiManagement/service/target-demo/products/p1?api-version=2024-05-01'
+                (Invoke-ArmGuardedHttp -Client $client -Method 'PUT' -Address $upperUri -Token $token -Headers @{ 'If-None-Match' = '*' } -Body '{}' -RequireIfNoneMatch).Status | Should -BeIn 200,201
             } finally {
                 $client.Dispose()
                 $token.Dispose()
@@ -487,6 +489,9 @@ Describe 'M3-2 P0 pre-execution transport guard' {
 
         $linkPlan = @{ Approved = $true; PreflightVerified = $true; Decision = 'APPROVE_EXECUTION_ADDITIVE_ONLY'; Action = 'Create'; ResourceType = 'GroupMember'; TargetArmId = "$targetId/groups/g1/users/u1" }
         (Invoke-ApimTargetCreate -SourceResourceId $sourceId -TargetResourceId $targetId -ResourceType GroupMember -Identifiers @{ groupId = 'g1'; userId = 'u1' } -PlanItem $linkPlan -Properties @{ unexpected = 'x' }).Code | Should -BeExactly 'P0_GUARD_BLOCKED'
+
+        $builtinGm = @{ Approved = $true; PreflightVerified = $true; Decision = 'APPROVE_EXECUTION_ADDITIVE_ONLY'; Action = 'Create'; ResourceType = 'GroupMember'; TargetArmId = "$targetId/groups/administrators/users/u1" }
+        (Invoke-ApimTargetCreate -SourceResourceId $sourceId -TargetResourceId $targetId -ResourceType GroupMember -Identifiers @{ groupId = 'administrators'; userId = 'u1' } -PlanItem $builtinGm).Code | Should -BeExactly 'P0_GUARD_BLOCKED'
 
         $apiNonHttp = @{ Approved = $true; PreflightVerified = $true; Decision = 'APPROVE_EXECUTION_ADDITIVE_ONLY'; Action = 'Create'; ResourceType = 'Api'; TargetArmId = "$targetId/apis/a1" }
         (Invoke-ApimTargetCreate -SourceResourceId $sourceId -TargetResourceId $targetId -ResourceType Api -Identifiers @{ apiId = 'a1' } -PlanItem $apiNonHttp -Properties @{ displayName = 'A1'; path = 'a1'; apiType = 'soap' }).Code | Should -BeExactly 'P0_GUARD_BLOCKED'

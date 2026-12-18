@@ -948,5 +948,36 @@ Describe 'M3-4 Execution approval and read-only preflight' {
         $null = Export-ApimReviewPlan -Directory $dAssoc
         Write-TestExecutionApproval -Directory $dAssoc -Digest (Get-TestPlanDigest $dAssoc)
         { Test-ApimExecutionApproval -Directory $dAssoc } | Should -Throw -ExpectedMessage 'APPROVAL_FAILED'
+
+        # Preflight catches unexpected exception during Service discovery check
+        Mock -ModuleName Plan-Approval Invoke-ApimInventoryRead { throw 'SyntheticServiceReadCrash' }
+        $pfSvcErr = Invoke-ApimExecutionPreflight -Context $ctxComplex
+        $pfSvcErr.Status | Should -BeExactly 'BLOCKED'
+        $pfSvcErr.Code | Should -BeExactly 'PREFLIGHT_DRIFT'
+
+        # Derived GroupMember targeting built-in group with NOT_OBSERVED in Target is blocked at approval
+        $dBuiltinGm = Get-PrivateTestDirectory
+        Mock -ModuleName Inventory-APIm Invoke-ApimInventoryRead {
+            $base = if ($Role -eq 'Source') { $SourceResourceId } else { $TargetResourceId }
+            $Data.Value = @()
+            if ($ResourceType -eq 'Service') {
+                $sku = if ($Role -eq 'Source') { 'Developer' } else { 'StandardV2' }
+                $Data.Value = @(@{ id = $base; name = $base.Split('/')[-1]; type = 'Microsoft.ApiManagement/service'; sku = @{ name = $sku } })
+            } elseif ($ResourceType -eq 'Group') {
+                $Data.Value = @(@{ id = "$base/groups/administrators"; name = 'administrators'; type = 'Microsoft.ApiManagement/service/groups'; properties = @{ displayName = 'Administrators'; type = 'system' } })
+            } elseif ($ResourceType -eq 'User') {
+                $Data.Value = @(@{ id = "$base/users/u1"; name = 'u1'; type = 'Microsoft.ApiManagement/service/users'; properties = @{ email = 'u1@example.invalid'; firstName = 'U'; lastName = 'One'; state = 'active' } })
+            } elseif ($ResourceType -eq 'GroupMember' -and $Role -eq 'Source' -and $Identifiers['groupId'] -eq 'administrators') {
+                $Data.Value = @(@{ id = "$base/users/u1"; name = 'u1'; type = 'Microsoft.ApiManagement/service/users' })
+            }
+            @{ Status = 'COMPLETE'; Pages = 1; Code = $null }
+        }
+        $pBgm = $null
+        $null = Invoke-ApimInventory -SourceResourceId $source -TargetResourceId $script:target -Directory $dBuiltinGm -Data ([ref]$pBgm)
+        $pdBgm = ([IO.File]::ReadAllText((Join-Path $dBuiltinGm 'source.json')) | ConvertFrom-Json).pairSha256
+        Write-PrivateTestFile -Path (Join-Path $dBuiltinGm $settings.Files.Selection) -Text (@{ pairSha256 = $pdBgm; include = @("$source/groups/administrators","$source/users/u1"); exclude = @() } | ConvertTo-Json)
+        $null = Export-ApimReviewPlan -Directory $dBuiltinGm
+        Write-TestExecutionApproval -Directory $dBuiltinGm -Digest (Get-TestPlanDigest $dBuiltinGm)
+        { Test-ApimExecutionApproval -Directory $dBuiltinGm } | Should -Throw -ExpectedMessage 'APPROVAL_FAILED'
     }
 }

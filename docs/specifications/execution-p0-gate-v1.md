@@ -100,7 +100,7 @@ Before constructing or dispatching any non-`GET` request, the guard MUST assert 
 - Before the first target write, `-Mode Execute` MUST:
   1. Re-verify `plan.json` against the current private inventory pair and `selection.json` within the local freshness window.
   2. Verify zero unresolved blockers for the selected M3 slice.
-  3. Run a live **read-only (`GET`-only) preflight** against source and target to confirm service identities, SKU compatibility, unchanged source items (projected metadata + derived `GroupMember` items from `GroupMember` graph relationships, while allowing single current `ApiRevision` defaults and `ID_OCCUPIED` built-in groups verified as `SkipExisting`), non-existence of target entities to be created, and property equivalence on non-link `SkipExisting` targets.
+  3. Run a live **read-only (`GET`-only) preflight** against source and target to confirm service identities, SKU compatibility, unchanged source items (projected metadata + derived `GroupMember` items from `GroupMember` graph relationships, while allowing single current `ApiRevision` defaults and `ID_OCCUPIED` built-in groups verified as `SkipExisting`), non-existence of target entities to be created, and property equivalence on non-link `SkipExisting` targets (`Test-ApimRecordEquivalence` intentionally skips secret `NamedValue.value` because ARM `GET` does not return secret values and `NamedValueListValue` is disallowed on `Target`; `Subscription` `primaryKey`/`secondaryKey` are verified separately during `Validate` via `KeysMismatched`).
   4. Verify both local log sinks (`migration-private.log` and `migration-ai.jsonl`) are writable, writing and flushing `RESOURCE_WRITE_STARTED` **before** dispatching each target write.
 
 ---

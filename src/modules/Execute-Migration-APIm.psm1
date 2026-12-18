@@ -208,6 +208,8 @@ function Invoke-ApimMigrationExecution {
                 return Resolve-AuditStoppedResult -Session $session -Status $execStates.Failed -Code $codes.HttpFailed -Created $created -Skipped $skipped -Remaining ($ordered.Count - $processed) -Events $events -FailStatus $execStates.Failed -AuditFailCode $codes.AuditLogFailed -StoppedTargetId $item.TargetArmId
             }
         }
+    } catch {
+        return Resolve-AuditStoppedResult -Session $session -Status $execStates.Failed -Code $codes.PreflightDrift -Created 0 -Skipped 0 -Remaining $total -Events $events -FailStatus $execStates.Failed -AuditFailCode $codes.AuditLogFailed
     } finally {
         Clear-ApimTokenCache -TokenCache $tokenCache
     }

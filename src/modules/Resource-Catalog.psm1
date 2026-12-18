@@ -1528,7 +1528,7 @@ function Get-ApimResourceCatalog {
             "EmptyBodyRequired": true,
             "AllowedProperties": [],
             "ForbiddenProperties": [],
-            "BlockedIdentifiers": [],
+            "BlockedIdentifiers": ["administrators", "developers", "guests"],
             "PreservesSideEffects": false,
             "Documentation": "group-user/create"
         },

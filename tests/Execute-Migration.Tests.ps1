@@ -319,5 +319,17 @@ Describe 'M3-5 Execute-Migration-APIm additive execution engine' {
         Mock -ModuleName Execute-Migration-APIm Open-ApimDiagnosticSession { throw 'AUDIT_LOG_FAILED' }
         $rFallbackCount = Invoke-ApimMigrationExecution -InventoryDirectory $invDir -LogDirectory (Get-TempExecDir)
         $rFallbackCount.Remaining | Should -Be 1
+
+        # Unexpected exception thrown by Invoke-ApimExecutionPreflight closes audit session safely
+        Mock -ModuleName Execute-Migration-APIm Open-ApimDiagnosticSession {
+            Logging\Open-ApimDiagnosticSession -Directory $Directory -Phase $Phase -Overrides $Overrides
+        }
+        Mock -ModuleName Execute-Migration-APIm Invoke-ApimExecutionPreflight { throw 'SyntheticPreflightBoom' }
+        $pfCrashLog = Get-TempExecDir
+        $rPfCrash = Invoke-ApimMigrationExecution -InventoryDirectory $invDir -LogDirectory $pfCrashLog
+        $rPfCrash.Status | Should -BeExactly 'FAILED'
+        $rPfCrash.Code | Should -BeExactly 'PREFLIGHT_DRIFT'
+        (Test-Path -LiteralPath (Join-Path $pfCrashLog 'migration-ai.jsonl')) | Should -BeTrue
+        (Test-Path -LiteralPath (Join-Path $pfCrashLog 'migration-ai.jsonl.pending')) | Should -BeFalse
     }
 }
