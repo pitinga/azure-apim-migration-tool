@@ -144,7 +144,7 @@ function Invoke-ApimMigrationExecution {
     $tokenCache = @{}
     try {
         if ($null -ne $OnProgress) { $OnProgress.Invoke('INFO', '[Execute] Running live preflight checks...') }
-        $preflight = Invoke-ApimExecutionPreflight -Context $context -TokenCache $tokenCache -Overrides $Overrides
+        $preflight = Invoke-ApimExecutionPreflight -Context $context -TokenCache $tokenCache -Overrides $Overrides -OnProgress $OnProgress
         $pfRecord = @{ Event = $events.PreflightFinished; Status = $preflight.Status }
         if ($preflight.Code) { $pfRecord.Code = $preflight.Code }
         if (-not (Invoke-SafeAuditRecord -Session $session -Record $pfRecord)) {

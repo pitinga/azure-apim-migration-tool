@@ -146,7 +146,7 @@ function Resolve-ServiceResourceId {
 
 function Resolve-DefaultInventoryDirectory {
     param([string] $ExplicitDirectory)
-    if (-not [string]::IsNullOrWhiteSpace($ExplicitDirectory)) { return $ExplicitDirectory }
+    if (-not [string]::IsNullOrWhiteSpace($ExplicitDirectory)) { return [IO.Path]::GetFullPath($ExplicitDirectory) }
     $pointer = [IO.Path]::Combine((Get-DefaultWorkRoot), 'latest.txt')
     if (-not [IO.File]::Exists($pointer)) { throw 'Missing inventory directory.' }
     $resolved = [IO.File]::ReadAllText($pointer).Trim()
@@ -339,7 +339,10 @@ try {
     }
     $status
     $completed = $true
-} catch { throw $failure }
+} catch {
+    if ($script:DebugMode) { Write-ConsoleLog -Level 'ERROR' -Message "Failure detail: $($_.Exception.Message)" }
+    throw $failure
+}
 finally {
     if ($null -ne $folder) {
         try {

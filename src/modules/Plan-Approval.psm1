@@ -443,16 +443,28 @@ function Test-ApimRecordEquivalence {
     return $true
 }
 
+function Get-NestedRecordValue {
+    param([hashtable] $Record, [string] $Path, [ref] $Found)
+    $Found.Value = $false
+    $current = $Record
+    foreach ($segment in $Path.Split('.')) {
+        if ($current -isnot [hashtable] -or -not $current.ContainsKey($segment)) { return $null }
+        $current = $current[$segment]
+    }
+    $Found.Value = $true
+    return $current
+}
+
 function Test-SourceMetadataDrift {
     param($LiveRecord, $SnapshotItem, $Entry)
-    $liveProps = if ($null -ne $LiveRecord -and $LiveRecord.ContainsKey('properties')) { $LiveRecord['properties'] } else { $null }
-    if ($null -eq $liveProps) { return $false }
+    if ($null -eq $LiveRecord -or -not $LiveRecord.ContainsKey('properties')) { return $false }
     foreach ($field in @($Entry.MetadataFields)) {
         if ($SnapshotItem.FieldAvailability[$field] -cne 'PRESENT') { continue }
-        $prop = $field -replace '^properties\.',''
-        if (-not $liveProps.ContainsKey($prop)) { return $true }
-        $expected = ConvertTo-CanonicalEquivalenceValue -Value $SnapshotItem.Metadata[$field] -PropertyName $prop -ResourceType '' -SourceServiceId '' -TargetServiceId ''
-        $actual = ConvertTo-CanonicalEquivalenceValue -Value $liveProps[$prop] -PropertyName $prop -ResourceType '' -SourceServiceId '' -TargetServiceId ''
+        $found = $false
+        $liveVal = Get-NestedRecordValue -Record $LiveRecord -Path $field -Found ([ref]$found)
+        if (-not $found) { return $true }
+        $expected = ConvertTo-CanonicalEquivalenceValue -Value $SnapshotItem.Metadata[$field] -PropertyName '' -ResourceType '' -SourceServiceId '' -TargetServiceId ''
+        $actual = ConvertTo-CanonicalEquivalenceValue -Value $liveVal -PropertyName '' -ResourceType '' -SourceServiceId '' -TargetServiceId ''
         if ($actual -cne $expected) { return $true }
     }
     return $false
@@ -467,7 +479,8 @@ function Invoke-ApimExecutionPreflight {
     param(
         [Parameter(Mandatory)][hashtable] $Context,
         [hashtable] $TokenCache = $null,
-        [object] $Overrides = @{}
+        [object] $Overrides = @{},
+        [scriptblock] $OnProgress = $null
     )
     $settings = Get-ApimConfiguration -Overrides $Overrides
     $codes = $settings.Errors
@@ -522,10 +535,12 @@ function Invoke-ApimExecutionPreflight {
             $ids = Resolve-ApimExecutionIdentifier -WriteContract $wc -Item $item -SourceIndex $Context['SourceIndex'] -SourceServiceId $srcSvc
             $srcLive = Invoke-ApimLiveResourceCheck -SourceId $srcSvc -TargetId $tgtSvc -Role 'Source' -Entry $entry -ExpectedArmId $item.SourceId -WriteIds $ids -TokenCache $TokenCache -Overrides $Overrides
             if (-not $srcLive.Exists) {
+                if ($null -ne $OnProgress) { $OnProgress.Invoke('DEBUG', "[Preflight] Drift on $($item.Type) reason=src-missing") }
                 return [pscustomobject]@{ Status = $settings.Execution.Blocked; Code = $codes.PreflightDrift; Executable = $false; PreflightPassed = $false; CreateCount = 0; SkipCount = 0; PlanItems = @() }
             }
             if (-not $wc.EmptyBodyRequired -and $Context.ContainsKey('SourceIndex') -and $Context['SourceIndex'].ContainsKey($item.SourceId)) {
                 if (Test-SourceMetadataDrift -LiveRecord $srcLive.Record -SnapshotItem $Context['SourceIndex'][$item.SourceId] -Entry $entry) {
+                    if ($null -ne $OnProgress) { $OnProgress.Invoke('DEBUG', "[Preflight] Drift on $($item.Type) reason=src-meta-drift") }
                     return [pscustomobject]@{ Status = $settings.Execution.Blocked; Code = $codes.PreflightDrift; Executable = $false; PreflightPassed = $false; CreateCount = 0; SkipCount = 0; PlanItems = @() }
                 }
             }
@@ -537,15 +552,19 @@ function Invoke-ApimExecutionPreflight {
             }
             if ($item.TargetEvidence -ceq 'NOT_OBSERVED') {
                 if ($tgtLive.Exists) {
+                    if ($null -ne $OnProgress) { $OnProgress.Invoke('DEBUG', "[Preflight] Drift on $($item.Type) reason=tgt-now-exists") }
                     return [pscustomobject]@{ Status = $settings.Execution.Blocked; Code = $codes.PreflightDrift; Executable = $false; PreflightPassed = $false; CreateCount = 0; SkipCount = 0; PlanItems = @() }
                 }
                 $action = 'Create'
                 $createCount++
             } else {
                 if (-not $tgtLive.Exists) {
+                    if ($null -ne $OnProgress) { $OnProgress.Invoke('DEBUG', "[Preflight] Drift on $($item.Type) reason=tgt-missing") }
                     return [pscustomobject]@{ Status = $settings.Execution.Blocked; Code = $codes.PreflightDrift; Executable = $false; PreflightPassed = $false; CreateCount = 0; SkipCount = 0; PlanItems = @() }
                 }
-                if (-not (Test-ApimRecordEquivalence -SourceRecord $srcLive.Record -TargetRecord $tgtLive.Record -Contract $wc -SourceServiceId $srcSvc -TargetServiceId $tgtSvc -IncludeApiType)) {
+                $isBuiltInAdminUser = ($item.Type -ceq 'User') -and ([string]$ids['userId'] -ceq '1')
+                if (-not $isBuiltInAdminUser -and -not (Test-ApimRecordEquivalence -SourceRecord $srcLive.Record -TargetRecord $tgtLive.Record -Contract $wc -SourceServiceId $srcSvc -TargetServiceId $tgtSvc -IncludeApiType)) {
+                    if ($null -ne $OnProgress) { $OnProgress.Invoke('DEBUG', "[Preflight] Drift on $($item.Type) reason=tgt-not-equiv") }
                     return [pscustomobject]@{ Status = $settings.Execution.Blocked; Code = $codes.PreflightDrift; Executable = $false; PreflightPassed = $false; CreateCount = 0; SkipCount = 0; PlanItems = @() }
                 }
                 $action = 'SkipExisting'
@@ -566,6 +585,7 @@ function Invoke-ApimExecutionPreflight {
                 SourceRecord = $srcLive.Record
             })
         } catch {
+            if ($null -ne $OnProgress) { $OnProgress.Invoke('DEBUG', "[Preflight] Drift on $($item.Type) reason=exception") }
             return [pscustomobject]@{ Status = $settings.Execution.Blocked; Code = $codes.PreflightDrift; Executable = $false; PreflightPassed = $false; CreateCount = 0; SkipCount = 0; PlanItems = @() }
         }
     }

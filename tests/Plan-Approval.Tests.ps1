@@ -1060,4 +1060,97 @@ Describe 'M3-4 Execution approval and read-only preflight' {
         (Test-ApimExecutionApproval -Directory $dAuto).ExecutionApproved | Should -BeTrue
         (Export-ApimExecutionApproval -Directory $dAuto).Created | Should -BeFalse
     }
+
+    It 'handles nested Api metadata in Test-SourceMetadataDrift and allows built-in User/1 SkipExisting while logging safe drift reasons' {
+        InModuleScope Plan-Approval {
+            $apiEntry = (Get-ApimResourceCatalog).Resources | Where-Object ResourceType -eq 'Api'
+            $snap = [pscustomobject]@{
+                FieldAvailability = @{
+                    'properties.displayName' = 'PRESENT'
+                    'properties.subscriptionKeyParameterNames.header' = 'PRESENT'
+                    'properties.subscriptionKeyParameterNames.query' = 'PRESENT'
+                }
+                Metadata = @{
+                    'properties.displayName' = 'Demo API'
+                    'properties.subscriptionKeyParameterNames.header' = 'Ocp-Apim-Subscription-Key'
+                    'properties.subscriptionKeyParameterNames.query' = 'subscription-key'
+                }
+            }
+            $live = @{
+                properties = @{
+                    displayName = 'Demo API'
+                    subscriptionKeyParameterNames = @{
+                        header = 'Ocp-Apim-Subscription-Key'
+                        query = 'subscription-key'
+                    }
+                }
+            }
+            (Test-SourceMetadataDrift -LiveRecord $live -SnapshotItem $snap -Entry $apiEntry) | Should -BeFalse
+            $live.properties.subscriptionKeyParameterNames.header = 'X-Custom-Key'
+            (Test-SourceMetadataDrift -LiveRecord $live -SnapshotItem $snap -Entry $apiEntry) | Should -BeTrue
+        }
+
+        $dUser = Get-PrivateTestDirectory
+        Mock -ModuleName Inventory-APIm Invoke-ApimInventoryRead {
+            $base = if ($Role -eq 'Source') { $SourceResourceId } else { $TargetResourceId }
+            $Data.Value = @()
+            if ($ResourceType -eq 'Service') {
+                $Data.Value = @(@{ id = $base; name = $base.Split('/')[-1]; type = 'Microsoft.ApiManagement/service'; sku = @{ name = 'StandardV2' } })
+            } elseif ($ResourceType -eq 'User') {
+                $users = @(
+                    @{ id = "$base/users/1"; name = '1'; type = 'Microsoft.ApiManagement/service/users'; properties = @{ email = "$Role@example.com"; firstName = $Role; lastName = 'Admin'; state = 'active' } },
+                    @{ id = "$base/users/u-custom"; name = 'u-custom'; type = 'Microsoft.ApiManagement/service/users'; properties = @{ email = "$Role-custom@example.com"; firstName = 'Demo'; lastName = 'User'; state = 'active' } }
+                )
+                if ($Operation -eq 'Detail') {
+                    $uid = $Identifiers['userId']
+                    $Data.Value = @($users | Where-Object { $_.name -eq $uid })
+                } else {
+                    $Data.Value = $users
+                }
+            }
+            @{ Status = 'COMPLETE'; Pages = 1; Code = $null }
+        }
+        $pair = $null
+        $null = Invoke-ApimInventory -SourceResourceId $source -TargetResourceId $script:target -Directory $dUser -Data ([ref]$pair)
+        $pairSha = (Get-Content -Raw -LiteralPath (Join-Path $dUser 'source.json') | ConvertFrom-Json).pairSha256
+
+        # 1. Built-in User/1 with different email on Target passes preflight as SkipExisting
+        Write-PrivateTestFile -Path (Join-Path $dUser $settings.Files.Selection) -Text (@{ pairSha256 = $pairSha; include = @("$source/users/1"); exclude = @() } | ConvertTo-Json)
+        $null = Export-ApimExecutionApproval -Directory $dUser
+        $ctx1 = $null
+        $null = Test-ApimExecutionApproval -Directory $dUser -Context ([ref]$ctx1)
+        Mock -ModuleName Plan-Approval Invoke-ApimInventoryRead {
+            $base = if ($Role -eq 'Source') { $SourceResourceId } else { $TargetResourceId }
+            if ($ResourceType -eq 'Service') {
+                $Data.Value = @(@{ id = $base; name = $base.Split('/')[-1]; type = 'Microsoft.ApiManagement/service'; sku = @{ name = 'StandardV2' } })
+            } elseif ($ResourceType -eq 'User') {
+                $Data.Value = @(@{ id = "$base/users/1"; name = '1'; type = 'Microsoft.ApiManagement/service/users'; properties = @{ email = "$Role@example.com"; firstName = $Role; lastName = 'Admin'; state = 'active' } })
+            }
+            @{ Status = 'COMPLETE'; Pages = 1; Code = $null }
+        }
+        $pf1 = Invoke-ApimExecutionPreflight -Context $ctx1
+        $pf1.Status | Should -BeExactly 'READY'
+        $pf1.SkipCount | Should -Be 1
+
+        # 2. Non-built-in ID_OCCUPIED User with different email blocks with PREFLIGHT_DRIFT and safe DEBUG reason
+        Remove-Item -LiteralPath (Join-Path $dUser $settings.Files.Plan),(Join-Path $dUser $settings.Files.ExecutionApproval) -Force
+        Write-PrivateTestFile -Path (Join-Path $dUser $settings.Files.Selection) -Text (@{ pairSha256 = $pairSha; include = @("$source/users/u-custom"); exclude = @() } | ConvertTo-Json)
+        $null = Export-ApimExecutionApproval -Directory $dUser
+        $ctx2 = $null
+        $null = Test-ApimExecutionApproval -Directory $dUser -Context ([ref]$ctx2)
+        Mock -ModuleName Plan-Approval Invoke-ApimInventoryRead {
+            $base = if ($Role -eq 'Source') { $SourceResourceId } else { $TargetResourceId }
+            if ($ResourceType -eq 'Service') {
+                $Data.Value = @(@{ id = $base; name = $base.Split('/')[-1]; type = 'Microsoft.ApiManagement/service'; sku = @{ name = 'StandardV2' } })
+            } elseif ($ResourceType -eq 'User') {
+                $Data.Value = @(@{ id = "$base/users/u-custom"; name = 'u-custom'; type = 'Microsoft.ApiManagement/service/users'; properties = @{ email = "$Role-custom@example.com"; firstName = 'Demo'; lastName = 'User'; state = 'active' } })
+            }
+            @{ Status = 'COMPLETE'; Pages = 1; Code = $null }
+        }
+        $pfLogs = [Collections.Generic.List[string]]::new()
+        $pf2 = Invoke-ApimExecutionPreflight -Context $ctx2 -OnProgress { param($l, $m) $pfLogs.Add("${l}:$m") }
+        $pf2.Status | Should -BeExactly 'BLOCKED'
+        $pf2.Code | Should -BeExactly 'PREFLIGHT_DRIFT'
+        ($pfLogs -join "`n") | Should -Match 'DEBUG:\[Preflight\] Drift on User reason=tgt-not-equiv'
+    }
 }

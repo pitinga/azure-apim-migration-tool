@@ -492,3 +492,13 @@ License; remaining runtime/dependency compatibility and extended REST contracts;
   - `src/Azure-APIm-Migration-Tool.ps1` (`Write-InventorySummary`): reported out-of-scope (`NOT_IMPLEMENTED`) collection counts and `DYNAMIC` policy expression counts as `WARN` lines in the summary.
   - Updated `tests/Capabilities.Tests.ps1`, `tests/Inventory-APIm.Tests.ps1`, `tests/Inventory-Output.Tests.ps1`, `tests/Plan-Approval.Tests.ps1`, and `tests/Selection.Tests.ps1`.
 - **Verification**: `Test-ResourceCatalog.ps1` (`9/9`), `PSScriptAnalyzer 1.25.0` (`0` findings), Pester `6.3.0` (`367/367` passed across all 20 files, `0` failed, `13` Linux-only skips, `99.52%` coverage).
+
+## 2026-12-21 — Nested preflight metadata drift, built-in `User/1` `SkipExisting`, and CLI relative-path/`-Debug` fixes
+
+- **Live M3-8 preflight & CLI fixes**:
+  - `src/modules/Plan-Approval.psm1` (`Get-NestedRecordValue`, `Test-SourceMetadataDrift`): walked nested `.` metadata paths (e.g. `properties.subscriptionKeyParameterNames.header`, `.query`) during live preflight source-drift checks.
+  - `src/modules/Plan-Approval.psm1` (`Invoke-ApimExecutionPreflight`): added `-OnProgress` secret-safe `[DEBUG]` drift-reason logging (`src-missing`, `src-meta-drift`, `tgt-now-exists`, `tgt-missing`, `tgt-not-equiv`, `exception`) and allowed `ID_OCCUPIED` built-in service-generated `User/1` (`$ids['userId'] -ceq '1'`) to resolve as `SkipExisting` when present on Target.
+  - `src/modules/Execute-Migration-APIm.psm1` (`Invoke-ApimMigrationExecution`): forwarded `-OnProgress` to `Invoke-ApimExecutionPreflight`.
+  - `src/Azure-APIm-Migration-Tool.ps1` (`Resolve-DefaultInventoryDirectory`, `catch`): normalized relative `-InventoryDirectory` paths with `[IO.Path]::GetFullPath` and logged `"Failure detail: $($_.Exception.Message)"` when `-Debug` is active.
+  - `tests/Plan-Approval.Tests.ps1`: added unit test covering nested `Api` metadata in `Test-SourceMetadataDrift`, built-in `User/1` `SkipExisting` on `ID_OCCUPIED`, and safe `[DEBUG]` drift-reason logging.
+- **Verification**: `Test-ResourceCatalog.ps1` (`9/9`), `PSScriptAnalyzer 1.25.0` (`0` findings), Pester `6.3.0` (`368/368` passed across all 20 files, `0` failed, `13` Linux-only skips, `99.30%` coverage).
