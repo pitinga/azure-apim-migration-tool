@@ -40,7 +40,9 @@ function Test-InventoryScalar {
         if ($Value.StartsWith("$ServiceId/",[StringComparison]::OrdinalIgnoreCase)) {
             $relative = $Value.Substring($ServiceId.Length)
         }
-        if ($Path -eq 'properties.scope' -and $relative -eq '/apis') { return $true }
+        if ($Path -eq 'properties.scope' -and (
+            $relative -in '/apis','/' -or
+            [string]::Equals($Value.TrimEnd('/'), $ServiceId.TrimEnd('/'), [StringComparison]::OrdinalIgnoreCase))) { return $true }
         $parts = $relative.Split('/')
         if ($parts[0] -ne '') { return $false }
         if ($route -eq 'operations') {

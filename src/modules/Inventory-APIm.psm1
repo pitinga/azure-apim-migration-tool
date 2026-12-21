@@ -67,14 +67,20 @@ function ConvertTo-InventoryResource {
     }
     foreach ($path in $fields) {
         $value = $null
+        $allowDetailOverride = ($Records.Count -gt 1) -and (
+            ($path -in $Entry.MemoryOnlyFields) -or
+            ($Entry.ResourceType -like '*Policy' -and $path -eq 'properties.format')
+        )
         foreach ($record in $Records) {
             $Failure.Value = $Settings.Errors.InvalidField
             $candidate = Get-InventoryLeaf $record $path
             if ($null -eq $candidate) { continue }
             if (-not (Test-InventoryScalar -Path $path -Value $candidate -ServiceId $ServiceId)) { return }
             if ($null -ne $value -and -not [object]::Equals($candidate,$value)) {
-                $Failure.Value = $Settings.Errors.ConflictingField
-                return
+                if (-not $allowDetailOverride) {
+                    $Failure.Value = $Settings.Errors.ConflictingField
+                    return
+                }
             }
             $value = $candidate
         }
@@ -226,8 +232,16 @@ function Read-InventoryScope {
                 $projected.Add($revision)
                 continue
             }
-            if (-not (Test-ResourceIdentity -Record $item -Entry $identityEntry -ServiceId $serviceId -Bindings $route)) { return $result }
-            if (-not $seen.Add($item['id'])) {
+            $canonicalId = $item['id']
+            if ($Entry.IdentityKind -eq 'RelatedResource') {
+                $matchedTop = Test-ResourceIdentity -Record $item -Entry $identityEntry -ServiceId $serviceId -Bindings @{}
+                $matchedParent = if (-not $matchedTop) { Test-ResourceIdentity -Record $item -Entry $Entry -ServiceId $serviceId -Bindings $route } else { $false }
+                if (-not ($matchedTop -or $matchedParent)) { return $result }
+                $canonicalId = "$serviceId$($identityEntry.Discovery.Path)/$($item['name'])"
+            } elseif (-not (Test-ResourceIdentity -Record $item -Entry $identityEntry -ServiceId $serviceId -Bindings $route)) {
+                return $result
+            }
+            if (-not $seen.Add($canonicalId)) {
                 $result.Code = $errors.DuplicateIdentity
                 return $result
             }
@@ -256,6 +270,7 @@ function Read-InventoryScope {
                 return $result
             }
             if ($Parent) { $resource.ParentId = $Parent.ArmId }
+            if ($Entry.IdentityKind -eq 'RelatedResource') { $resource.ArmId = $canonicalId }
             $projected.Add($resource)
         }
         $Data.Value = $projected.ToArray()
@@ -273,9 +288,12 @@ function Read-ApiRevision {
     $number = Get-InventoryLeaf $Record 'apiRevision'
     $current = Get-InventoryLeaf $Record 'isCurrent'
     $online = Get-InventoryLeaf $Record 'isOnline'
+    $expectedFullId = "$($Parent.ArmId);rev=$number"
+    $expectedRelId = "/apis/$($Parent.LocalId);rev=$number"
     if ($id -isnot [string] -or $number -isnot [string] -or $number -cnotmatch '\A[0-9]+\z' -or
         $current -isnot [bool] -or ($null -ne $online -and $online -isnot [bool]) -or
-        -not [string]::Equals($id,"$($Parent.ArmId);rev=$number",[StringComparison]::OrdinalIgnoreCase)) { return }
+        (-not [string]::Equals($id,$expectedFullId,[StringComparison]::OrdinalIgnoreCase) -and
+         -not [string]::Equals($id,$expectedRelId,[StringComparison]::OrdinalIgnoreCase))) { return }
     $version = $Parent.Metadata['properties.apiRevision']
     if ($version -and ($version -eq $number) -ne $current) { return }
     $local = "$($Parent.LocalId);rev=$number"
@@ -286,7 +304,7 @@ function Read-ApiRevision {
     if ($response.Status -ne $Context.Settings.CollectionStates.Complete) { $Failure.Value=$response.Code; return }
     if ($detail -isnot [array] -or $detail.Count -ne 1 -or
         -not (Test-ResourceIdentity -Record $detail[0] -Entry $Context.Entries.Api -ServiceId $service -Bindings @{}) -or
-        -not [string]::Equals($detail[0]['id'],$id,[StringComparison]::OrdinalIgnoreCase)) { return }
+        -not [string]::Equals($detail[0]['id'],$expectedFullId,[StringComparison]::OrdinalIgnoreCase)) { return }
     $revision = Get-InventoryLeaf $detail[0] 'properties.apiRevision'
     $flag = Get-InventoryLeaf $detail[0] 'properties.isCurrent'
     if ($revision -isnot [string] -or $revision -cne $number -or
@@ -297,7 +315,7 @@ function Read-ApiRevision {
     if ($null -ne $online) { $metadata.isOnline = $online; $fields.isOnline = $available.Present }
     $Failure.Value = $null
     return [pscustomobject]@{
-        Type='ApiRevision'; LocalId=$local; ArmId=$id; ParentId=$Parent.ArmId
+        Type='ApiRevision'; LocalId=$local; ArmId=$expectedFullId; ParentId=$Parent.ArmId
         Scope=$Context.Entries.ApiRevision.Scope; Metadata=$metadata; References=@{}; FieldAvailability=$fields
     }
 }
@@ -313,7 +331,9 @@ function Read-InventoryType {
     $Data.Value = $null
     if ($Entry.ContractStatus -ne 'Documented') { $result.Code=$errors.UnverifiedOperation; return $result }
     if ($Entry.AssessmentOnly) { return $result }
-    Write-Verbose "[$($Context.Read.Role)] Reading $($Entry.ResourceType)..."
+    if ($Context.ContainsKey('OnProgress') -and $null -ne $Context['OnProgress']) {
+        $Context['OnProgress'].Invoke('INFO', "[$($Context.Read.Role)] Listing $($Entry.ResourceType)...")
+    }
     if (-not $Entry.ParentType -or $Entry.ParentType -eq 'Service') {
         return Read-InventoryScope -Context $Context -Entry $Entry -Data $Data
     }
@@ -368,7 +388,8 @@ function Invoke-ApimInventory {
         [Parameter(Mandatory)][string] $TargetResourceId,
         [Parameter(Mandatory)][string] $Directory,
         [Parameter(Mandatory)][ref] $Data,
-        [object] $Overrides = @{}
+        [object] $Overrides = @{},
+        [scriptblock] $OnProgress = $null
     )
     $Data.Value = $null
     $config = Get-ApimConfiguration -Overrides $Overrides
@@ -388,6 +409,7 @@ function Invoke-ApimInventory {
     $ordered += @($catalog.Resources | Where-Object {
         $_.ParentType -and $_.ParentType -ne 'Service' -and $_.ResourceType -ne 'ApiRevision'
     })
+    $progressCallback = $OnProgress
     $inventory = [ordered]@{Status=$config.CollectionStates.Complete}
     & {
         $unresolved = $false
@@ -397,7 +419,7 @@ function Invoke-ApimInventory {
             $inventory[$role] = $side
             $read = $request.Clone()
             $read.Role = $role
-            $context = @{Read=$read;Settings=$config;Entries=$entries}
+            $context = @{Read=$read;Settings=$config;Entries=$entries;OnProgress=$progressCallback}
             $hints = [Collections.Generic.List[object]]::new()
             foreach ($entry in $ordered) {
                 $type = $entry.ResourceType
@@ -405,6 +427,15 @@ function Invoke-ApimInventory {
                 $context.Hints = [Collections.Generic.List[object]]::new()
                 $outcome = Read-InventoryType -Context $context -Entry $entry -Side $side -Data ([ref]$items)
                 $side.Collections[$type] = $outcome
+                if ($null -ne $progressCallback) {
+                    if ($outcome.State -ceq $config.CollectionStates.Complete) {
+                        $progressCallback.Invoke('OK', "[$role] $type ($($outcome.ItemCount) item(s))")
+                    } elseif ($outcome.State -cne $config.CollectionStates.NotImplemented) {
+                        $progressCallback.Invoke('WARN', "[$role] $type -> $($outcome.State): $($outcome.Code)")
+                    } elseif ($outcome.Code -cne $config.Errors.DeferredScope) {
+                        $progressCallback.Invoke('DEBUG', "[$role] $type -> $($outcome.State): $($outcome.Code)")
+                    }
+                }
                 if ($outcome.Completeness) {
                     $side.Resources[$type] = $items
                     $hints.AddRange($context.Hints)

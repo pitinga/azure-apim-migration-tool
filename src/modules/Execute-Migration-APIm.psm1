@@ -122,7 +122,8 @@ function Invoke-ApimMigrationExecution {
     param(
         [Parameter(Mandatory)][string] $InventoryDirectory,
         [Parameter(Mandatory)][string] $LogDirectory,
-        [object] $Overrides = @{}
+        [object] $Overrides = @{},
+        [scriptblock] $OnProgress = $null
     )
     $settings = Get-ApimConfiguration -Overrides $Overrides
     $execStates = $settings.Execution.States
@@ -142,6 +143,7 @@ function Invoke-ApimMigrationExecution {
 
     $tokenCache = @{}
     try {
+        if ($null -ne $OnProgress) { $OnProgress.Invoke('INFO', '[Execute] Running live preflight checks...') }
         $preflight = Invoke-ApimExecutionPreflight -Context $context -TokenCache $tokenCache -Overrides $Overrides
         $pfRecord = @{ Event = $events.PreflightFinished; Status = $preflight.Status }
         if ($preflight.Code) { $pfRecord.Code = $preflight.Code }
@@ -175,13 +177,14 @@ function Invoke-ApimMigrationExecution {
         foreach ($item in $ordered) {
             $payloadRes = $null
             try {
-                Write-Verbose "[Execute] $($item.Action) $($item.ResourceType) ($($processed + 1)/$($ordered.Count))..."
+                if ($null -ne $OnProgress) { $OnProgress.Invoke('INFO', "[Execute] $($item.Action) $($item.ResourceType) ($($processed + 1)/$($ordered.Count))...") }
                 if ($item.Action -ceq 'SkipExisting') {
                     $processed++
                     $skipped++
                     if (-not (Invoke-SafeAuditRecord -Session $session -Record @{ Event = $events.ResourceCreated; Role = 'Target'; ResourceType = $item.ResourceType; Identity = $item.TargetArmId; Status = $execStates.Skipped })) {
                         return Get-AuditAbortResult -Session $session -Status $execStates.Failed -Code $codes.AuditLogFailed -Created $created -Skipped $skipped -Remaining ($ordered.Count - $processed) -StoppedTargetId $item.TargetArmId
                     }
+                    if ($null -ne $OnProgress) { $OnProgress.Invoke('DEBUG', "[Execute] Skipped existing $($item.ResourceType)") }
                     continue
                 }
                 $wc = $writeByType[$item.ResourceType]
@@ -204,6 +207,7 @@ function Invoke-ApimMigrationExecution {
                 }
                 $created++
                 $processed++
+                if ($null -ne $OnProgress) { $OnProgress.Invoke('OK', "[Execute] Created $($item.ResourceType) ($processed/$($ordered.Count))") }
             } catch {
                 if ($null -ne $payloadRes) { $payloadRes.Properties = $null }
                 return Resolve-AuditStoppedResult -Session $session -Status $execStates.Failed -Code $codes.HttpFailed -Created $created -Skipped $skipped -Remaining ($ordered.Count - $processed) -Events $events -FailStatus $execStates.Failed -AuditFailCode $codes.AuditLogFailed -StoppedTargetId $item.TargetArmId

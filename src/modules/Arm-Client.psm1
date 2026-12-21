@@ -23,12 +23,16 @@ function Resolve-OperationPath {
 function Test-PageAddress {
     param([string] $Address, [string] $Base, [string] $Version)
     # Compare the raw path before URI normalization. Never rebuild an opaque query.
+    $normalized = $Address
+    if ($normalized.StartsWith('https://management.azure.com:443/', [StringComparison]::OrdinalIgnoreCase)) {
+        $normalized = 'https://management.azure.com/' + $normalized.Substring(33)
+    }
     $prefix = $Base + '?'
-    if (-not $Address.StartsWith($prefix, [StringComparison]::Ordinal) -or
-        $Address -cmatch '[^\x21-\x7E]|[#\\]|%(?![0-9a-fA-F]{2})') { return $false }
+    if (-not $normalized.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) -or
+        $normalized -cmatch '[^\x21-\x7E]|[#\\]|%(?![0-9a-fA-F]{2})') { return $false }
     $allowed = [string[]]@('api-version','$skip','$top','$skiptoken','skipToken','skip','top')
     $names = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-    foreach ($pair in $Address.Substring($prefix.Length).Split('&')) {
+    foreach ($pair in $normalized.Substring($prefix.Length).Split('&')) {
         $parts = $pair.Split('=',2)
         if ($parts.Length -ne 2 -or -not $parts[1]) { return $false }
         $key = [uri]::UnescapeDataString($parts[0])

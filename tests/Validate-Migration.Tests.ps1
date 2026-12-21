@@ -105,8 +105,13 @@ Describe 'M3-6 Validate-Migration-APIm read-only & secret-safe validation' {
     }
 
     It 'returns MATCH on full 11-resource parity, tolerates Product built-in links, checks both keys in memory, and leaks no secret canaries' {
-        $res = Invoke-ApimMigrationValidation -InventoryDirectory $invDir -LogDirectory $logDir
+        $valEvents = [Collections.Generic.List[string]]::new()
+        $res = Invoke-ApimMigrationValidation -InventoryDirectory $invDir -LogDirectory $logDir -OnProgress {
+            param($lvl, $msg)
+            $valEvents.Add("${lvl}:$msg")
+        }
         $res.Status | Should -BeExactly 'MATCH'
+        @($valEvents | Where-Object { $_ -like 'INFO:*' }).Count | Should -Be 11
         $res.Code | Should -BeNullOrEmpty
         $res.Checked | Should -Be 11
         $res.Matched | Should -Be 11

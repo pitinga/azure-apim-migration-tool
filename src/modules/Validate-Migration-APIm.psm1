@@ -68,7 +68,8 @@ function Invoke-ApimMigrationValidation {
         [Parameter(Mandatory)][string] $InventoryDirectory,
         [Parameter(Mandatory)][string] $LogDirectory,
         [switch] $IncludeRuntimeCheck,
-        [object] $Overrides = @{}
+        [object] $Overrides = @{},
+        [scriptblock] $OnProgress = $null
     )
     $settings = Get-ApimConfiguration -Overrides $Overrides
     $codes = $settings.Errors
@@ -113,7 +114,7 @@ function Invoke-ApimMigrationValidation {
         $items = @($review.Items) + @(Get-ApimDerivedGroupMember -Pair $pair -Review $review)
         foreach ($item in $items) {
             $checked++
-            Write-Verbose "[Validate] Checking $($item.Type) ($checked/$($items.Count))..."
+            if ($null -ne $OnProgress) { $OnProgress.Invoke('INFO', "[Validate] Checking $($item.Type) ($checked/$($items.Count))...") }
             if (-not $writeByType.ContainsKey($item.Type)) {
                 $incomplete = $true
                 if (-not $failCode) { $failCode = $codes.UnverifiedOperation }

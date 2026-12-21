@@ -433,3 +433,18 @@ License; remaining runtime/dependency compatibility and extended REST contracts;
 - Added secret-safe real-time `Write-Verbose` progress (streamed automatically when `-Debug` is passed, without interactive prompts) across `Azure-APIm-Migration-Tool.ps1`, `Inventory-APIm.psm1`, `Plan-Approval.psm1`, `Execute-Migration-APIm.psm1`, and `Validate-Migration-APIm.psm1` (`Write-Verbose` allowlisted in `tests/Security-Boundary.Tests.ps1`).
 - Added short operator parameters (`-SourceResourceGroup`, `-SourceName`, `-TargetResourceGroup`, `-TargetName`, optional `-SubscriptionId`/`-SourceSubscriptionId`/`-TargetSubscriptionId` defaulting to active `az account show`), moved default `APIm-Migration-Tool-Work` relative to `$PSScriptRoot` with automatic owner-only Windows/Linux ACLs, and added structured path/issue summaries when `-OutputDirectory` is omitted.
 - Full offline verification (`363/363` executed Pester passed, `0` failed, `13` Linux-only skips; `4,220/4,239` = `99.55%` coverage / `100%` cross-platform; `9/9` `Test-ResourceCatalog.ps1`; `0` PSScriptAnalyzer findings across 43 files).
+
+## 2026-12-21 — Live M3-8 REST contract fixes, `.runtime` work-dir extraction & colored timestamped console logging
+
+- **Live Azure APIM REST contract fixes (synthetic-tested offline)**:
+  - `src/modules/Arm-Client.psm1` (`Test-PageAddress`): normalized optional `:443` port and compared ARM base prefix case-insensitively on `nextLink` continuation URLs while keeping `:444` and all unsafe characters/query keys blocked.
+  - `src/modules/Inventory-APIm.psm1` (`Read-InventoryScope`): accepted both top-level and parent-scoped `id`/`type` on `RelatedResource` collections (`GroupMember`, `ProductApi`, `ProductGroup`), normalizing `ArmId` to canonical related ARM IDs.
+  - `src/modules/Inventory-APIm.psm1` (`Read-ApiRevision`): accepted service-relative `apiId` (`/apis/{apiId};rev={n}`) in addition to full ARM IDs.
+  - `src/modules/Inventory-APIm.psm1` (`ConvertTo-InventoryResource`): allowed `Detail` records to supersede `Discovery` stubs on Policy `MemoryOnlyFields` and `properties.format` without raising false `CONFLICTING_FIELD`, preserving `CONFLICTING_FIELD` on non-policy fields.
+  - `src/modules/Inventory-Fields.psm1` (`Test-InventoryScalar`): accepted service-root `properties.scope` (`/` and `$ServiceId`/`$ServiceId/`) for built-in `master` subscriptions (while `Export-ApimDefaultSelection` and `Arm-Client` continue blocking `'master'` and root scopes from M3 writes).
+- **UX & Logging improvements**:
+  - `src/Azure-APIm-Migration-Tool.ps1`: extracted verified modules under `APIm-Migration-Tool-Work\.runtime\apim-modules-<id>` (cleaned in `finally`), silenced `Import-Module -Verbose:$false -Debug:$false`, added timestamped ANSI color-coded `[INFO |OK   |WARN |ERROR|DEBUG]` console logging via `[Console]::Out.WriteLine`, wired `-OnProgress` callbacks into `Invoke-ApimInventory`, `Invoke-ApimMigrationExecution`, and `Invoke-ApimMigrationValidation`, and replaced the one-line JSON dump on default-path `-Mode Inventory` with a readable summary of Source/Target counts, incomplete collections, and artifact paths.
+- **Full offline verification** (PowerShell 7.7.1, Pester 6.3.0, PSScriptAnalyzer 1.25.0):
+  - All 20 test files (`tests/*.Tests.ps1`): **366/366 executed passed**, `0` failed, `13` skipped (Linux-only).
+  - Code coverage across all 19 modules (`src/modules/*.psm1`): **4,274/4,293 commands executed (`99.56%`)**; all 17 cross-platform modules at **100% (`0` missed)**, remaining `19` missed solely in Linux-skipped branches.
+  - `tests/Test-ResourceCatalog.ps1`: **9/9** passed; `PSScriptAnalyzer 1.25.0`: **0** findings across `src/`, `scripts/`, and `tests/`.

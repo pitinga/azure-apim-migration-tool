@@ -134,12 +134,31 @@ Describe 'M3-5 Execute-Migration-APIm additive execution engine' {
                 )
             }
         }
-        $res = Invoke-ApimMigrationExecution -InventoryDirectory $invDir -LogDirectory $logDir
+        $events = [Collections.Generic.List[string]]::new()
+        $res = Invoke-ApimMigrationExecution -InventoryDirectory $invDir -LogDirectory $logDir -OnProgress {
+            param($lvl, $msg)
+            $events.Add("${lvl}:$msg")
+        }
         $res.Status | Should -BeExactly 'COMPLETE'
+        @($events | Where-Object { $_ -like 'OK:*' }).Count | Should -Be 3
         $res.Created | Should -Be 3
         $script:dispatched[0].TargetArmId | Should -BeLike '*/products/prod-a'
         $script:dispatched[1].TargetArmId | Should -BeLike '*/products/prod-b'
         $script:dispatched[2].Properties.scope | Should -BeExactly '/products/prod-a'
+
+        Mock -ModuleName Execute-Migration-APIm Invoke-ApimExecutionPreflight {
+            @{ Status = 'READY'; Executable = $true; PreflightPassed = $true; Code = $null; CreateCount = 0; SkipCount = 1; PlanItems = @(
+                @{ Approved = $true; Decision = 'APPROVE_EXECUTION_ADDITIVE_ONLY'; Action = 'SkipExisting'; Order = 8; ResourceType = 'Product'; SourceArmId = "$($script:sourceId)/products/prod-a"; TargetArmId = "$($script:targetId)/products/prod-a"; Identifiers = @{ productId = 'prod-a' }; SourceRecord = @{ properties = @{ displayName = 'Prod A' } } }
+            ) }
+        }
+        $skipEvents = [Collections.Generic.List[string]]::new()
+        $skipRes = Invoke-ApimMigrationExecution -InventoryDirectory $invDir -LogDirectory (Get-TempExecDir) -OnProgress {
+            param($lvl, $msg)
+            $skipEvents.Add("${lvl}:$msg")
+        }
+        $skipRes.Status | Should -BeExactly 'COMPLETE'
+        $skipRes.Skipped | Should -Be 1
+        @($skipEvents | Where-Object { $_ -like 'DEBUG:*' }).Count | Should -Be 1
     }
 
     It 'blocks Key Vault named values and stops on secret-read failure without deleting earlier resources' {

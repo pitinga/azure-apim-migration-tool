@@ -23,9 +23,67 @@ param(
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
-if ($PSBoundParameters.ContainsKey('Debug') -or $DebugPreference -ne 'SilentlyContinue') {
-    $DebugPreference = 'Continue'
-    $VerbosePreference = 'Continue'
+$script:DebugMode = $PSBoundParameters.ContainsKey('Debug') -or $DebugPreference -ne 'SilentlyContinue'
+$DebugPreference = 'SilentlyContinue'
+$VerbosePreference = 'SilentlyContinue'
+$script:ConsoleLogEnabled = $script:DebugMode -or ($Mode -in 'Inventory','Execute','Validate' -and [string]::IsNullOrWhiteSpace($OutputDirectory))
+
+function Write-ConsoleLog {
+    param(
+        [ValidateSet('INFO','OK','WARN','ERROR','DEBUG')][string] $Level,
+        [string] $Message
+    )
+    if (-not $script:ConsoleLogEnabled) { return }
+    if ($Level -eq 'DEBUG' -and -not $script:DebugMode) { return }
+    $esc = [char]27
+    $color = switch ($Level) {
+        'INFO'  { "${esc}[36m" }
+        'OK'    { "${esc}[32m" }
+        'WARN'  { "${esc}[33m" }
+        'ERROR' { "${esc}[31m" }
+        'DEBUG' { "${esc}[90m" }
+    }
+    $reset = "${esc}[0m"
+    $ts = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss')
+    [Console]::Out.WriteLine("$ts $color[$($Level.PadRight(5))]$reset $Message")
+}
+
+$script:ProgressCallback = {
+    param([string] $Level, [string] $Message)
+    Write-ConsoleLog -Level $Level -Message $Message
+}
+
+function Write-InventorySummary {
+    param($Status, $Data, $Settings, [string] $WorkDir, [string] $SelectionPath)
+    if (-not $script:ConsoleLogEnabled -or $null -eq $Data) { return }
+    $level = if ($Status -ceq $Settings.CollectionStates.Complete) { 'OK' } else { 'WARN' }
+    Write-ConsoleLog -Level $level -Message "Inventory finished with status: $Status"
+    foreach ($side in 'Source','Target') {
+        $totalItems = 0
+        $parts = [Collections.Generic.List[string]]::new()
+        $bad = [Collections.Generic.List[string]]::new()
+        foreach ($kv in $Data[$side].Collections.GetEnumerator()) {
+            $c = $kv.Value
+            if ($c.State -ceq $Settings.CollectionStates.Complete) {
+                $totalItems += [int]$c.ItemCount
+                if ([int]$c.ItemCount -gt 0) { $parts.Add("$($kv.Key)=$($c.ItemCount)") }
+            } elseif ($c.Code -cne $Settings.Errors.DeferredScope) {
+                $bad.Add("$($kv.Key) ($($c.State): $($c.Code))")
+            }
+        }
+        $summaryLine = if ($parts.Count) { ($parts -join ', ') } else { 'none' }
+        Write-ConsoleLog -Level 'INFO' -Message "[$side] Total=$totalItems | $summaryLine"
+        if ($bad.Count) {
+            Write-ConsoleLog -Level 'WARN' -Message "[$side] Incomplete: $($bad -join '; ')"
+        }
+    }
+    Write-ConsoleLog -Level 'INFO' -Message "Work directory : $WorkDir"
+    if ($SelectionPath) { Write-ConsoleLog -Level 'INFO' -Message "Selection file : $SelectionPath" }
+    Write-ConsoleLog -Level 'INFO' -Message "Private log    : $([IO.Path]::Combine($WorkDir, 'migration-private.log'))"
+    Write-ConsoleLog -Level 'INFO' -Message "AI log         : $([IO.Path]::Combine($WorkDir, 'migration-ai.jsonl'))"
+    if ($SelectionPath) {
+        Write-ConsoleLog -Level 'INFO' -Message "Next step      : Review/edit selection.json if needed, then run -Mode Execute -ApproveExecution"
+    }
 }
 
 function Get-DefaultWorkRoot {
@@ -57,7 +115,7 @@ function Get-PrivateWorkFolder {
 $script:cachedActiveSub = $null
 function Get-ActiveAzSubscriptionId {
     if ($null -ne $script:cachedActiveSub) { return $script:cachedActiveSub }
-    Write-Verbose 'Resolving active Azure CLI subscription...'
+    Write-ConsoleLog -Level 'INFO' -Message 'Resolving active Azure CLI subscription...'
     $raw = (& az account show --query id -o tsv 2>$null)
     if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($raw)) { throw 'Missing active subscription.' }
     $guid = [guid]::Empty
@@ -150,19 +208,27 @@ function Expand-VerifiedPackage {
 
 $created = [Collections.Generic.List[string]]::new()
 $folder = $null
+$runtimeRoot = $null
+$workRootExisted = $false
 $failure = 'PACKAGE_FAILED'
 $incomplete = $false
 $completed = $false
 try {
     if (-not $manifest.Count) { throw 'Build required.' }
-    if ($IsWindows) { Assert-PackageDirectory ([IO.DirectoryInfo]::new([IO.Path]::GetTempPath())) }
-    $folder = [IO.Directory]::CreateTempSubdirectory('apim-modules-')
+    $workRootPath = Get-DefaultWorkRoot
+    $workRootExisted = [IO.Directory]::Exists($workRootPath)
+    $runtimeRoot = Get-PrivateWorkFolder -Path ([IO.Path]::Combine($workRootPath, '.runtime'))
+    $runtimeInfo = [IO.DirectoryInfo]::new($runtimeRoot)
+    Assert-PackageDirectory $runtimeInfo
+    $folder = [IO.Directory]::CreateDirectory([IO.Path]::Combine($runtimeRoot, ('apim-modules-' + [guid]::NewGuid().ToString('N').Substring(0, 12))))
+    if ($IsWindows) { [void](Get-PrivateWorkFolder -Path $folder.FullName) } else { [IO.File]::SetUnixFileMode($folder.FullName, [IO.UnixFileMode]448) }
     Assert-PackageDirectory $folder
+    Write-ConsoleLog -Level 'DEBUG' -Message "Extracting verified modules to $($folder.FullName)"
     Expand-VerifiedPackage -Folder $folder -Created $created
-    $module = Import-Module -Name ([IO.Path]::Combine($folder.FullName,'Inventory-APIm.psm1')) -Scope Local -PassThru -Force
+    $module = Import-Module -Name ([IO.Path]::Combine($folder.FullName,'Inventory-APIm.psm1')) -Scope Local -PassThru -Force -Verbose:$false -Debug:$false
     $command = $module.ExportedCommands['Invoke-ApimInventory']
     if (-not $command) { throw 'Missing entry point.' }
-    $planner = Import-Module -Name ([IO.Path]::Combine($folder.FullName,'Plan-Migration-APIm.psm1')) -Scope Local -PassThru -Force
+    $planner = Import-Module -Name ([IO.Path]::Combine($folder.FullName,'Plan-Migration-APIm.psm1')) -Scope Local -PassThru -Force -Verbose:$false -Debug:$false
     $review = $planner.ExportedCommands['Get-ApimSelectionReview']
     if (-not $review) { throw 'Missing review entry point.' }
     if ($Mode -eq 'AnalyzeSelection') {
@@ -172,7 +238,7 @@ try {
         $incomplete = $true
     } elseif ($Mode -in 'CreatePlan','VerifyApproval') {
         $failure = 'REVIEW_FAILED'
-        $approval = Import-Module -Name ([IO.Path]::Combine($folder.FullName,'Plan-Approval.psm1')) -Scope Local -PassThru -Force
+        $approval = Import-Module -Name ([IO.Path]::Combine($folder.FullName,'Plan-Approval.psm1')) -Scope Local -PassThru -Force -Verbose:$false -Debug:$false
         if ($Mode -eq 'CreatePlan') {
             $status = & $approval.ExportedCommands['Export-ApimReviewPlan'] -Directory $InventoryDirectory
         } else {
@@ -183,35 +249,35 @@ try {
         $failure = 'EXECUTION_FAILED'
         $null = Get-Command az -CommandType Application -ErrorAction Stop
         $invDir = Resolve-DefaultInventoryDirectory -ExplicitDirectory $InventoryDirectory
-        Write-Verbose "Inventory directory: $invDir"
+        Write-ConsoleLog -Level 'INFO' -Message "Inventory directory: $invDir"
         if ($RefreshInventory) {
-            Write-Verbose 'Refreshing inventory before execution...'
+            Write-ConsoleLog -Level 'INFO' -Message 'Refreshing inventory before execution...'
             $srcMeta = Get-Content -Raw -LiteralPath ([IO.Path]::Combine($invDir, 'source.json')) | ConvertFrom-Json
             $tgtMeta = Get-Content -Raw -LiteralPath ([IO.Path]::Combine($invDir, 'target.json')) | ConvertFrom-Json
             $selOld = Get-Content -Raw -LiteralPath ([IO.Path]::Combine($invDir, 'selection.json')) | ConvertFrom-Json -AsHashtable
             $newInvDir = Get-PrivateWorkFolder -Path ([IO.Path]::Combine((Get-DefaultWorkRoot), ('run-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))))
             $refreshData = $null
-            $null = & $command -SourceResourceId $srcMeta.serviceIdentity -TargetResourceId $tgtMeta.serviceIdentity -Directory $newInvDir -Data ([ref]$refreshData)
+            $null = & $command -SourceResourceId $srcMeta.serviceIdentity -TargetResourceId $tgtMeta.serviceIdentity -Directory $newInvDir -Data ([ref]$refreshData) -OnProgress $script:ProgressCallback
             $newPairSha = (Get-Content -Raw -LiteralPath ([IO.Path]::Combine($newInvDir, 'source.json')) | ConvertFrom-Json).pairSha256
             $selNew = [ordered]@{ pairSha256 = $newPairSha; include = @($selOld['include']); exclude = @($selOld['exclude']) }
-            $storage = Import-Module -Name ([IO.Path]::Combine($folder.FullName,'Private-Storage.psm1')) -Scope Local -PassThru -Force
+            $storage = Import-Module -Name ([IO.Path]::Combine($folder.FullName,'Private-Storage.psm1')) -Scope Local -PassThru -Force -Verbose:$false -Debug:$false
             $writer = & $storage.ExportedCommands['Open-ApimPrivateWriter'] -Path ([IO.Path]::Combine($newInvDir, 'selection.json'))
             try { $writer.Write((ConvertTo-Json -InputObject $selNew -Depth 6)) } finally { $writer.Dispose() }
             Write-LatestInventoryPointer -InventoryPath $newInvDir
             $invDir = $newInvDir
         }
         if ($ApproveExecution) {
-            Write-Verbose 'Ensuring plan.json and execution-approval.json...'
-            $approval = Import-Module -Name ([IO.Path]::Combine($folder.FullName,'Plan-Approval.psm1')) -Scope Local -PassThru -Force
+            Write-ConsoleLog -Level 'INFO' -Message 'Generating plan.json and execution-approval.json...'
+            $approval = Import-Module -Name ([IO.Path]::Combine($folder.FullName,'Plan-Approval.psm1')) -Scope Local -PassThru -Force -Verbose:$false -Debug:$false
             $null = & $approval.ExportedCommands['Export-ApimExecutionApproval'] -Directory $invDir
         }
         $usedDefaultOut = [string]::IsNullOrWhiteSpace($OutputDirectory)
         $logDir = if ($usedDefaultOut) { Get-PrivateWorkFolder -Path ([IO.Path]::Combine($invDir, ('exec-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff')))) } else { $OutputDirectory }
-        Write-Verbose "Execution log directory: $logDir"
-        $configuration = Import-Module -Name ([IO.Path]::Combine($folder.FullName,'Configuration.psm1')) -Scope Local -PassThru
+        Write-ConsoleLog -Level 'INFO' -Message "Execution log directory: $logDir"
+        $configuration = Import-Module -Name ([IO.Path]::Combine($folder.FullName,'Configuration.psm1')) -Scope Local -PassThru -Verbose:$false -Debug:$false
         $settings = & $configuration.ExportedCommands['Get-ApimConfiguration']
-        $executor = Import-Module -Name ([IO.Path]::Combine($folder.FullName,'Execute-Migration-APIm.psm1')) -Scope Local -PassThru -Force
-        $status = & $executor.ExportedCommands['Invoke-ApimMigrationExecution'] -InventoryDirectory $invDir -LogDirectory $logDir
+        $executor = Import-Module -Name ([IO.Path]::Combine($folder.FullName,'Execute-Migration-APIm.psm1')) -Scope Local -PassThru -Force -Verbose:$false -Debug:$false
+        $status = & $executor.ExportedCommands['Invoke-ApimMigrationExecution'] -InventoryDirectory $invDir -LogDirectory $logDir -OnProgress $script:ProgressCallback
         $incomplete = $status.Status -cne $settings.CollectionStates.Complete
         if ($usedDefaultOut) {
             $status | Add-Member -NotePropertyName InventoryDirectory -NotePropertyValue $invDir
@@ -223,9 +289,9 @@ try {
         $invDir = Resolve-DefaultInventoryDirectory -ExplicitDirectory $InventoryDirectory
         $usedDefaultOut = [string]::IsNullOrWhiteSpace($OutputDirectory)
         $logDir = if ($usedDefaultOut) { Get-PrivateWorkFolder -Path ([IO.Path]::Combine($invDir, ('val-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff')))) } else { $OutputDirectory }
-        Write-Verbose "Validation log directory: $logDir"
-        $validator = Import-Module -Name ([IO.Path]::Combine($folder.FullName,'Validate-Migration-APIm.psm1')) -Scope Local -PassThru -Force
-        $status = & $validator.ExportedCommands['Invoke-ApimMigrationValidation'] -InventoryDirectory $invDir -LogDirectory $logDir -IncludeRuntimeCheck:$IncludeRuntimeCheck
+        Write-ConsoleLog -Level 'INFO' -Message "Validation log directory: $logDir"
+        $validator = Import-Module -Name ([IO.Path]::Combine($folder.FullName,'Validate-Migration-APIm.psm1')) -Scope Local -PassThru -Force -Verbose:$false -Debug:$false
+        $status = & $validator.ExportedCommands['Invoke-ApimMigrationValidation'] -InventoryDirectory $invDir -LogDirectory $logDir -IncludeRuntimeCheck:$IncludeRuntimeCheck -OnProgress $script:ProgressCallback
         $incomplete = $status.Status -cne 'MATCH'
         if ($usedDefaultOut) {
             $status | Add-Member -NotePropertyName InventoryDirectory -NotePropertyValue $invDir
@@ -240,39 +306,22 @@ try {
         $resolvedTarget = Resolve-ServiceResourceId -ExplicitId $TargetResourceId -SpecificSub $TargetSubscriptionId -SharedSub $SubscriptionId -ResourceGroup $TargetResourceGroup -ServiceName $TargetName
         $usedDefaultOut = [string]::IsNullOrWhiteSpace($OutputDirectory)
         $invOutDir = if ($usedDefaultOut) { Get-PrivateWorkFolder -Path ([IO.Path]::Combine((Get-DefaultWorkRoot), ('run-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff')))) } else { $OutputDirectory }
-        Write-Verbose "Inventory output directory: $invOutDir"
-        $configuration = Import-Module -Name ([IO.Path]::Combine($folder.FullName,'Configuration.psm1')) -Scope Local -PassThru
+        Write-ConsoleLog -Level 'INFO' -Message "Inventory output directory: $invOutDir"
+        $configuration = Import-Module -Name ([IO.Path]::Combine($folder.FullName,'Configuration.psm1')) -Scope Local -PassThru -Verbose:$false -Debug:$false
         $settings = & $configuration.ExportedCommands['Get-ApimConfiguration']
         $data = $null
-        $status = & $command -SourceResourceId $resolvedSource -TargetResourceId $resolvedTarget -Directory $invOutDir -Data ([ref]$data)
+        $status = & $command -SourceResourceId $resolvedSource -TargetResourceId $resolvedTarget -Directory $invOutDir -Data ([ref]$data) -OnProgress $script:ProgressCallback
         $selOut = $null
         if ($null -ne $data -and $data.Source.Collections['Service'].State -ceq $settings.CollectionStates.Complete) {
-            Write-Verbose 'Generating default selection.json...'
-            $approval = Import-Module -Name ([IO.Path]::Combine($folder.FullName,'Plan-Approval.psm1')) -Scope Local -PassThru -Force
+            Write-ConsoleLog -Level 'INFO' -Message 'Generating default selection.json...'
+            $approval = Import-Module -Name ([IO.Path]::Combine($folder.FullName,'Plan-Approval.psm1')) -Scope Local -PassThru -Force -Verbose:$false -Debug:$false
             $selRes = & $approval.ExportedCommands['Export-ApimDefaultSelection'] -Directory $invOutDir
             $selOut = $selRes.SelectionPath
             if ($usedDefaultOut) { Write-LatestInventoryPointer -InventoryPath $invOutDir }
         }
         $incomplete = $status -cne $settings.CollectionStates.Complete
         if ($usedDefaultOut) {
-            $issues = [Collections.Generic.List[string]]::new()
-            if ($null -ne $data) {
-                foreach ($side in 'Source','Target') {
-                    foreach ($kv in $data[$side].Collections.GetEnumerator()) {
-                        if ($kv.Value.State -cnotin $settings.CollectionStates.Complete,$settings.CollectionStates.NotImplemented) {
-                            $issues.Add("$side.$($kv.Key):$($kv.Value.State):$($kv.Value.Code)")
-                        }
-                    }
-                }
-            }
-            $status = ConvertTo-Json -InputObject ([ordered]@{
-                Status = $status
-                WorkDirectory = $invOutDir
-                SelectionPath = $selOut
-                PrivateLog = [IO.Path]::Combine($invOutDir, 'migration-private.log')
-                AiLog = [IO.Path]::Combine($invOutDir, 'migration-ai.jsonl')
-                NonCompleteCollections = @($issues)
-            }) -Depth 6 -Compress
+            Write-InventorySummary -Status $status -Data $data -Settings $settings -WorkDir $invOutDir -SelectionPath $selOut
         }
     }
     if ($Mode -in 'AnalyzeSelection','CreatePlan','VerifyApproval','Execute','Validate') {
@@ -287,6 +336,15 @@ finally {
             Assert-PackageDirectory $folder
             foreach ($path in $created) { [IO.File]::Delete($path) }
             $folder.Delete($false)
+            if ($null -ne $runtimeRoot -and [IO.Directory]::Exists($runtimeRoot) -and
+                @([IO.Directory]::GetFileSystemEntries($runtimeRoot)).Count -eq 0) {
+                [IO.Directory]::Delete($runtimeRoot, $false)
+            }
+            $workRootPath = Get-DefaultWorkRoot
+            if (-not $workRootExisted -and [IO.Directory]::Exists($workRootPath) -and
+                @([IO.Directory]::GetFileSystemEntries($workRootPath)).Count -eq 0) {
+                [IO.Directory]::Delete($workRootPath, $false)
+            }
         } catch {
             if ($completed) { Write-Warning 'PACKAGE_CLEANUP_FAILED' } else { throw 'PACKAGE_CLEANUP_FAILED' }
         }

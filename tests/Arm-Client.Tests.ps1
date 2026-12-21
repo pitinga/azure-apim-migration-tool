@@ -140,6 +140,18 @@ Describe 'Inventory transport' {
         }
     }
 
+    It 'accepts explicit :443 port and case-varied ARM base in nextLink while keeping :444 blocked' {
+        Mock -ModuleName Arm-Client Invoke-ArmPage {
+            if ($Address.ToString().Contains('skiptoken')) { return @{Status=200;Body='{"value":[{"id":"b"}]}'} }
+            $next = $Address.ToString().Replace('https://management.azure.com/', 'https://management.azure.com:443/').Replace('/resourceGroups/', '/resourcegroups/') + '&$skiptoken=p2'
+            @{Status=200; Body=(@{value=@(@{id='a'});nextLink=$next} | ConvertTo-Json)}
+        }
+        $result = Invoke-ApimInventoryRead @args7
+        $result.Status | Should -Be COMPLETE
+        $result.Pages | Should -Be 2
+        $items.id | Should -Be @('a','b')
+    }
+
     It 'blocks invalid continuation and loops before sending a second request' {
         $base = 'https://management.azure.com' + $sourceId + '/apis'
         $first = $base + '?api-version=2024-05-01'
