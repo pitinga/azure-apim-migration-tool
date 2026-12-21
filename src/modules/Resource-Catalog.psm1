@@ -1492,8 +1492,8 @@ function Get-ApimResourceCatalog {
             "AllowedQueryParameters": {"notify": "false", "api-version": "2024-05-01"},
             "SupportsLro": false,
             "EmptyBodyRequired": false,
-            "AllowedProperties": ["email", "firstName", "lastName", "state", "note"],
-            "ForbiddenProperties": ["password", "confirmation", "identities"],
+            "AllowedProperties": ["email", "firstName", "lastName", "state", "note", "identities"],
+            "ForbiddenProperties": ["password", "confirmation"],
             "BlockedIdentifiers": ["1"],
             "PreservesSideEffects": false,
             "Documentation": "user/create-or-update"

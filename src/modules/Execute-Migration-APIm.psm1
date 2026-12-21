@@ -197,12 +197,6 @@ function Invoke-ApimMigrationExecution {
                 if (-not $payloadRes.Ok) {
                     return Resolve-AuditStoppedResult -Session $session -Status $payloadRes.Status -Code $payloadRes.Code -Created $created -Skipped $skipped -Remaining ($ordered.Count - $processed) -Events $events -FailStatus $execStates.Failed -AuditFailCode $codes.AuditLogFailed -StoppedTargetId $item.TargetArmId
                 }
-                if ($item.ResourceType -ceq 'User' -and $null -ne $OnProgress) {
-                    $uProps = $item.SourceRecord['properties']
-                    if ($null -ne $uProps -and $uProps.ContainsKey('identities') -and @($uProps['identities']).Count -gt 0) {
-                        $OnProgress.Invoke('WARN', '[Execute] User source identities omitted (creating standard user without default password; use password reset or configure Identity Provider on Target if needed).')
-                    }
-                }
                 if (-not (Invoke-SafeAuditRecord -Session $session -Record @{ Event = $events.WriteStarted; Role = 'Target'; ResourceType = $item.ResourceType; Identity = $item.TargetArmId })) {
                     return Get-AuditAbortResult -Session $session -Status $execStates.Failed -Code $codes.AuditLogFailed -Created $created -Skipped $skipped -Remaining ($ordered.Count - $processed) -StoppedTargetId $item.TargetArmId
                 }

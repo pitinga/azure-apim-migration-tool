@@ -395,33 +395,4 @@ Describe 'M3-5 Execute-Migration-APIm additive execution engine' {
         ($msgs -join "`n") | Should -Not -Match 'SyntheticSecretValue'
         (Get-Content -Raw -LiteralPath (Join-Path $logDir 'migration-private.log')) | Should -Not -Match 'SyntheticSecretValue'
     }
-
-    It 'omits User source identities and emits a WARN when creating standard users without default password' {
-        $invDir = Get-TempExecDir
-        Mock -ModuleName Execute-Migration-APIm Test-ApimExecutionApproval {
-            $Context.Value = @{ SourceServiceId = $script:sourceId; TargetServiceId = $script:targetId; Review = @{ Items = @() }; ExecutionItems = @() }
-            return $true
-        }
-        Mock -ModuleName Execute-Migration-APIm Open-ApimDiagnosticSession {
-            Logging\Open-ApimDiagnosticSession -Directory $Directory -Phase $Phase -Overrides $Overrides
-        }
-        Mock -ModuleName Execute-Migration-APIm Write-ApimDiagnosticRecord { Logging\Write-ApimDiagnosticRecord -Session $Session -Record $Record }
-        Mock -ModuleName Execute-Migration-APIm Close-ApimDiagnosticSession { Logging\Close-ApimDiagnosticSession -Session $Session }
-        Mock -ModuleName Execute-Migration-APIm Invoke-ApimExecutionPreflight {
-            @{ Status = 'READY'; Executable = $true; PreflightPassed = $true; Code = $null; CreateCount = 1; SkipCount = 0; PlanItems = @(@{ Approved = $true; PreflightVerified = $true; Action = 'Create'; Order = 2; ResourceType = 'User'; TargetArmId = "$($script:targetId)/users/u-aad"; Identifiers = @{ userId = 'u-aad' }; SourceRecord = @{ properties = @{ email = 'aad@example.invalid'; firstName = 'Aad'; lastName = 'User'; state = 'active'; identities = @(@{ provider = 'Aad'; id = 'oid-1' }) } } }) }
-        }
-        $script:capturedUserProps = $null
-        Mock -ModuleName Execute-Migration-APIm Invoke-ApimTargetCreate {
-            $script:capturedUserProps = $Properties
-            @{ Status = 'CREATED'; Code = $null; HttpStatus = 201 }
-        }
-        $msgs = [System.Collections.Generic.List[string]]::new()
-        $res = Invoke-ApimMigrationExecution -InventoryDirectory $invDir -LogDirectory (Get-TempExecDir) -OnProgress { param($lvl, $msg) $msgs.Add("$lvl`:$msg") }
-        $res.Status | Should -BeExactly 'COMPLETE'
-        $res.Created | Should -Be 1
-        $script:capturedUserProps.ContainsKey('identities') | Should -BeFalse
-        $script:capturedUserProps.ContainsKey('password') | Should -BeFalse
-        $script:capturedUserProps['email'] | Should -BeExactly 'aad@example.invalid'
-        ($msgs -join "`n") | Should -Match 'WARN:\[Execute\] User source identities omitted'
-    }
 }
