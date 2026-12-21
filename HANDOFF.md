@@ -518,3 +518,10 @@ License; remaining runtime/dependency compatibility and extended REST contracts;
   - `src/modules/Execute-Migration-APIm.psm1` (`Resolve-AuditStoppedResult`, `Invoke-ApimMigrationExecution`): emitted `[ERROR] [Execute] <ResourceType> stopped: status=... code=... http=... armError=...` via `-OnProgress` and included non-null `HttpStatus`/`ArmErrorCode` on the returned stop summary using `[ordered]@{}` (preserving `Security-Boundary.Tests.ps1` command allowlists).
   - `tests/Execute-Migration.Tests.ps1`: added unit test verifying `HttpStatus = 500`, `ArmErrorCode = 'InternalServerError'`, `[ERROR]` progress output, and zero leakage of `error.message` or secrets.
 - **Verification**: `Test-ResourceCatalog.ps1` (`9/9`), `PSScriptAnalyzer 1.25.0` (`0` findings), Pester `6.3.0` (`370/370` passed across all 20 files, `0` failed, `13` Linux-only skips, `99.24%` coverage).
+
+## 2026-12-21 — Idempotent preflight resume (`REQ-09`: `NOT_OBSERVED` + equivalent Target -> `SkipExisting`)
+
+- **Preflight idempotency**:
+  - `src/modules/Plan-Approval.psm1` (`Invoke-ApimExecutionPreflight`): when a planned `Create` (`TargetEvidence -ceq 'NOT_OBSERVED'`) item is found on live Target and `Test-ApimRecordEquivalence` confirms it matches live Source, promoted it to `SkipExisting` (logging `[INFO] [Preflight] <Type> already exists on Target and matches Source -> SkipExisting`) instead of blocking with `PREFLIGHT_DRIFT`; non-equivalent existing Target resources still fail closed with `PREFLIGHT_DRIFT`.
+  - `tests/Plan-Approval.Tests.ps1`: updated Case 2 to verify equivalent Target promotion to `SkipExisting` and non-equivalent `PREFLIGHT_DRIFT` blocking.
+- **Verification**: `Test-ResourceCatalog.ps1` (`9/9`), `PSScriptAnalyzer 1.25.0` (`0` findings), Pester `6.3.0` (`370/370` passed across all 20 files, `0` failed, `13` Linux-only skips, `99.04%` coverage).

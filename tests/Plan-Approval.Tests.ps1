@@ -499,12 +499,34 @@ Describe 'M3-4 Execution approval and read-only preflight' {
         $preOcc.SkipCount | Should -Be 1
         $preOcc.PlanItems[0].Action | Should -BeExactly 'SkipExisting'
 
-        # Case 2: Plan expected NOT_OBSERVED, but live target now has prod-1 -> PREFLIGHT_DRIFT.
+        # Case 2: Plan expected NOT_OBSERVED, but live target now has prod-1 -> promotes to SkipExisting if equivalent, blocks if not equivalent.
         $dDrift = Get-CompleteExecTestDir -TargetProductState 'ABSENT'
         Write-TestExecutionApproval -Directory $dDrift -Digest (Get-TestPlanDigest $dDrift)
         $ctxDrift = $null
         $null = Test-ApimExecutionApproval -Directory $dDrift -Context ([ref]$ctxDrift)
-        $preDrift = Invoke-ApimExecutionPreflight -Context $ctxDrift
+        $driftMsgs = [System.Collections.Generic.List[string]]::new()
+        $prePromote = Invoke-ApimExecutionPreflight -Context $ctxDrift -OnProgress { param($lvl, $msg) $driftMsgs.Add("$lvl`:$msg") }
+        $prePromote.Status | Should -BeExactly 'READY'
+        $prePromote.Executable | Should -BeTrue
+        $prePromote.SkipCount | Should -Be 1
+        $prePromote.CreateCount | Should -Be 0
+        $prePromote.PlanItems[0].Action | Should -BeExactly 'SkipExisting'
+        ($driftMsgs -join "`n") | Should -Match 'INFO:\[Preflight\] Product already exists on Target and matches Source -> SkipExisting'
+
+        Mock -ModuleName Plan-Approval Invoke-ApimInventoryRead {
+            $base = if ($Role -eq 'Source') { $SourceResourceId } else { $TargetResourceId }
+            if ($ResourceType -eq 'Service') {
+                $sku = if ($Role -eq 'Source') { 'Developer' } else { 'StandardV2' }
+                $Data.Value = @(@{ id = $base; sku = @{ name = $sku } })
+            } elseif ($ResourceType -eq 'Product') {
+                $disp = if ($Role -eq 'Source') { 'Prod 1' } else { 'Different' }
+                $Data.Value = @(@{ id = "$base/products/prod-1"; properties = @{ displayName = $disp; subscriptionRequired = $true; state = 'published' } })
+            } else { $Data.Value = @() }
+            return @{ Status = 'COMPLETE'; Pages = 1; Code = $null }
+        }
+        $ctxDriftDiff = $null
+        $null = Test-ApimExecutionApproval -Directory $dDrift -Context ([ref]$ctxDriftDiff)
+        $preDrift = Invoke-ApimExecutionPreflight -Context $ctxDriftDiff
         $preDrift.Status | Should -BeExactly 'BLOCKED'
         $preDrift.Code | Should -BeExactly 'PREFLIGHT_DRIFT'
         $preDrift.Executable | Should -BeFalse

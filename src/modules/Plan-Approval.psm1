@@ -558,11 +558,19 @@ function Invoke-ApimExecutionPreflight {
             }
             if ($item.TargetEvidence -ceq 'NOT_OBSERVED') {
                 if ($tgtLive.Exists) {
-                    if ($null -ne $OnProgress) { $OnProgress.Invoke('DEBUG', "[Preflight] Drift on $($item.Type) reason=tgt-now-exists") }
-                    return [pscustomobject]@{ Status = $settings.Execution.Blocked; Code = $codes.PreflightDrift; Executable = $false; PreflightPassed = $false; CreateCount = 0; SkipCount = 0; PlanItems = @() }
+                    $isBuiltInAdminUser = ($item.Type -ceq 'User') -and ([string]$ids['userId'] -ceq '1')
+                    if (-not $isBuiltInAdminUser -and (Test-ApimRecordEquivalence -SourceRecord $srcLive.Record -TargetRecord $tgtLive.Record -Contract $wc -SourceServiceId $srcSvc -TargetServiceId $tgtSvc -IncludeApiType)) {
+                        if ($null -ne $OnProgress) { $OnProgress.Invoke('INFO', "[Preflight] $($item.Type) already exists on Target and matches Source -> SkipExisting") }
+                        $action = 'SkipExisting'
+                        $skipCount++
+                    } else {
+                        if ($null -ne $OnProgress) { $OnProgress.Invoke('DEBUG', "[Preflight] Drift on $($item.Type) reason=tgt-now-exists-not-equiv") }
+                        return [pscustomobject]@{ Status = $settings.Execution.Blocked; Code = $codes.PreflightDrift; Executable = $false; PreflightPassed = $false; CreateCount = 0; SkipCount = 0; PlanItems = @() }
+                    }
+                } else {
+                    $action = 'Create'
+                    $createCount++
                 }
-                $action = 'Create'
-                $createCount++
             } else {
                 if (-not $tgtLive.Exists) {
                     if ($null -ne $OnProgress) { $OnProgress.Invoke('DEBUG', "[Preflight] Drift on $($item.Type) reason=tgt-missing") }
