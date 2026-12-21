@@ -51,7 +51,11 @@ Describe 'Documented and observed capability evidence' {
         $read.Presence | Should -Be UNKNOWN
         $read.Count | Should -BeNullOrEmpty
         $read.Documented | Should -Be SUPPORTED
-        $result.Target.Issues.Code | Should -Contain INCOMPLETE_COLLECTION
+        if ($_ -eq 'NOT_IMPLEMENTED') {
+            $result.Target.Issues.Code | Should -Not -Contain INCOMPLETE_COLLECTION
+        } else {
+            $result.Target.Issues.Code | Should -Contain INCOMPLETE_COLLECTION
+        }
         $result.Comparison.HasGaps | Should -BeTrue
     }
 
@@ -92,7 +96,7 @@ Describe 'Documented and observed capability evidence' {
         $result = Get-ApimCapabilityAssessment -Source $left -Target $right
         $result.Source.Capabilities.Collections.Api.Documented | Should -Be UNKNOWN
         $result.Source.Issues.Code | Should -Contain NO_FEATURE_EVIDENCE
-        $result.Comparison.HasGaps | Should -BeTrue
+        $result.Comparison.HasGaps | Should -BeFalse
     }
 
     It 'distinguishes a skipped child query from a completed empty list' {

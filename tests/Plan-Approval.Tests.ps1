@@ -46,7 +46,7 @@ Describe 'Immutable local review plan' {
         }
         $baseline = Get-PrivateTestDirectory
         $pair = $null
-        Invoke-ApimInventory -SourceResourceId $source -TargetResourceId $script:target -Directory $baseline -Data ([ref]$pair) | Should -Be PARTIAL
+        Invoke-ApimInventory -SourceResourceId $source -TargetResourceId $script:target -Directory $baseline -Data ([ref]$pair) | Should -Be COMPLETE
         $pairDigest = ([IO.File]::ReadAllText((Join-Path $baseline 'source.json')) | ConvertFrom-Json).pairSha256
         $selection = @{pairSha256=$pairDigest;include=@("$source/groups/second","$source/groups/first");exclude=@("$source/groups/third")}
         Write-PrivateTestFile -Path (Join-Path $baseline $settings.Files.Selection) -Text ($selection | ConvertTo-Json)
@@ -176,7 +176,7 @@ Describe 'Immutable local review plan' {
             changedPair {
                 $data = $null
                 $other = Get-PrivateTestDirectory
-                Invoke-ApimInventory -SourceResourceId $source -TargetResourceId $script:target -Directory $other -Data ([ref]$data) | Should -Be PARTIAL
+                Invoke-ApimInventory -SourceResourceId $source -TargetResourceId $script:target -Directory $other -Data ([ref]$data) | Should -Be COMPLETE
                 foreach ($name in $settings.Files.Source,$settings.Files.Target) {
                     Write-PrivateTestFile -Path (Join-Path $dir $name) -Text ([IO.File]::ReadAllText((Join-Path $other $name)))
                 }
@@ -338,7 +338,7 @@ Describe 'M3-4 Execution approval and read-only preflight' {
                 @{ Status = 'COMPLETE'; Pages = 1; Code = $null }
             }
             $pair = $null
-            Invoke-ApimInventory -SourceResourceId $source -TargetResourceId $script:target -Directory $d -Data ([ref]$pair) | Should -Be PARTIAL
+            Invoke-ApimInventory -SourceResourceId $source -TargetResourceId $script:target -Directory $d -Data ([ref]$pair) | Should -Be COMPLETE
             $pairDigest = ([IO.File]::ReadAllText((Join-Path $d 'source.json')) | ConvertFrom-Json).pairSha256
             $sel = @{ pairSha256 = $pairDigest; include = @("$source/products/prod-1"); exclude = @() }
             Write-PrivateTestFile -Path (Join-Path $d $settings.Files.Selection) -Text ($sel | ConvertTo-Json)

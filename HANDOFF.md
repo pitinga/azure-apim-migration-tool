@@ -483,3 +483,12 @@ License; remaining runtime/dependency compatibility and extended REST contracts;
   - `src/modules/Inventory-APIm.psm1` (`Test-ResourceIdentity`, `Read-InventoryScope`): accepted URL-encoded (`[uri]::EscapeDataString`) parent slots and resource names in ARM `id`, normalized `ArmId` to canonical unencoded form for deduplication and output (`Assert-ScopedId`), and refined `identity-mismatch reason=` diagnostics into `segment`, `type`, or `id`, resolving `IDENTITY_MISMATCH` on `TagOperationLink`.
   - `tests/Inventory-APIm.Tests.ps1`: added unit tests for empty `properties.urlTemplate`, `reason=segment|type|id`, and `%20`-encoded `TagOperationLink` normalization.
 - **Verification**: `Test-ResourceCatalog.ps1` (`9/9`), `PSScriptAnalyzer 1.25.0` (`0` findings), Pester `6.3.0` (`366/366` passed across all 20 files, `0` failed, `13` Linux-only skips, `99.57%` coverage).
+
+## 2026-12-21 — Out-of-scope (`NOT_IMPLEMENTED`) & `DYNAMIC` policy expressions as `WARN` (preserving `COMPLETE`)
+
+- **Behavior & UX**:
+  - `src/modules/Inventory-APIm.psm1` (`Invoke-ApimInventory`): kept `inventory.Status` and `RelationshipState` as `COMPLETE` when the only non-complete items are out-of-scope (`NOT_IMPLEMENTED`) collections or `DYNAMIC` policy expressions, emitting `WARN` progress diagnostics for dynamic expressions while preserving `DYNAMIC` edges in `relationships` for per-item review.
+  - `src/modules/Capabilities.psm1` (`Get-SideCapability`, `Get-ApimCapabilityAssessment`): excluded `NOT_IMPLEMENTED` collections from `INCOMPLETE_COLLECTION` and excluded `NO_FEATURE_EVIDENCE` from `Comparison.HasGaps` (while keeping real gaps such as `DENIED`/`ERROR`/`PARTIAL`, `WORKSPACE_COVERAGE_UNKNOWN`, `TARGET_FEATURE_*`, `EVIDENCE_CONFLICT`, `UNKNOWN_SKU`, and limit blockers fail-closed).
+  - `src/Azure-APIm-Migration-Tool.ps1` (`Write-InventorySummary`): reported out-of-scope (`NOT_IMPLEMENTED`) collection counts and `DYNAMIC` policy expression counts as `WARN` lines in the summary.
+  - Updated `tests/Capabilities.Tests.ps1`, `tests/Inventory-APIm.Tests.ps1`, `tests/Inventory-Output.Tests.ps1`, `tests/Plan-Approval.Tests.ps1`, and `tests/Selection.Tests.ps1`.
+- **Verification**: `Test-ResourceCatalog.ps1` (`9/9`), `PSScriptAnalyzer 1.25.0` (`0` findings), Pester `6.3.0` (`367/367` passed across all 20 files, `0` failed, `13` Linux-only skips, `99.52%` coverage).

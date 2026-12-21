@@ -213,15 +213,15 @@ Describe 'Service inventory projections' {
         $dir = [IO.Directory]::CreateDirectory((Join-Path $TestDrive 'pair')).FullName
         if (-not $IsWindows) { [IO.File]::SetUnixFileMode($dir,[IO.UnixFileMode]448) }
         $pair = $null
-        Invoke-ApimInventory -SourceResourceId $source -TargetResourceId $target -Directory $dir -Data ([ref]$pair) | Should -Be PARTIAL
+        Invoke-ApimInventory -SourceResourceId $source -TargetResourceId $target -Directory $dir -Data ([ref]$pair) | Should -Be COMPLETE
         $pair.Source.Resources.Service[0].Metadata['sku.name'] | Should -Be Developer
         $pair.Target.Resources.Service[0].Metadata['sku.name'] | Should -Be StandardV2
         $pair.Source.Capabilities.Sku | Should -Be Developer
         $pair.Target.Capabilities.Sku | Should -Be StandardV2
         $pair.Target.Capabilities.Collections.WorkspaceApi.ReadState | Should -Be NOT_IMPLEMENTED
         $pair.Target.Capabilities.Collections.WorkspaceApi.Presence | Should -Be UNKNOWN
-        $pair.Target.Issues.Code | Should -Contain INCOMPLETE_COLLECTION
-        $pair.Comparison.HasGaps | Should -BeTrue
+        $pair.Target.Issues.Code | Should -Not -Contain INCOMPLETE_COLLECTION
+        $pair.Comparison.HasGaps | Should -BeFalse
         $pair.Comparison.WriteSupport | Should -Be UNKNOWN
         $pair.Source.Collections.Count | Should -Be 76
         $pair.Target.Collections.WorkspaceApi.State | Should -Be NOT_IMPLEMENTED
@@ -497,5 +497,32 @@ Describe 'Inventory and GET transport integration' {
         @($eventsSeen | Where-Object { $_ -like 'DEBUG:*' }).Count | Should -BeGreaterThan 0
         ($eventsSeen -join "`n") | Should -Match 'projection=INVALID_FIELD field=properties\.state'
         @($eventsSeen | Where-Object { $_ -like 'ERROR:Output validation failed: Synthetic detail.' }).Count | Should -Be 1
+    }
+
+    It 'treats dynamic policy expressions as WARN without downgrading inventory status to PARTIAL' {
+        $targetSvc = $service.Replace('source-demo', 'target-demo')
+        $outDir = Join-Path $TestDrive 'dynamic-warn-only'
+        [void][IO.Directory]::CreateDirectory($outDir)
+        if (-not $IsWindows) { [IO.File]::SetUnixFileMode($outDir, [IO.UnixFileMode]448) }
+        Mock -ModuleName Inventory-APIm Invoke-ApimInventoryRead {
+            $id = if ($Role -ceq 'Source') { $SourceResourceId } else { $TargetResourceId }
+            $Data.Value = @()
+            if ($ResourceType -ceq 'Service') {
+                $Data.Value = @(@{ id = $id; name = $id.Split('/')[-1]; type = 'Microsoft.ApiManagement/service'; sku = @{ name = 'StandardV2'; capacity = 1 }; properties = @{ hostnameConfigurations = @() } })
+            } elseif ($Role -ceq 'Source' -and $ResourceType -ceq 'ServicePolicy') {
+                $Data.Value = @(@{ id = "$id/policies/policy"; name = 'policy'; type = 'Microsoft.ApiManagement/service/policies'; properties = @{ format = 'xml'; value = '<policies><set-backend-service backend-id="@(SyntheticCanary)"/></policies>' } })
+            }
+            return [pscustomobject]@{ Status = 'COMPLETE'; Code = $null; Pages = 1 }
+        }
+        $eventsSeen = [Collections.Generic.List[string]]::new()
+        $pair = $null
+        $status = Invoke-ApimInventory -SourceResourceId $service -TargetResourceId $targetSvc -Directory $outDir -Data ([ref]$pair) -OnProgress {
+            param($lvl, $msg)
+            $eventsSeen.Add("${lvl}:$msg")
+        }
+        $status | Should -BeExactly 'COMPLETE'
+        $pair.Source.RelationshipState | Should -BeExactly 'COMPLETE'
+        $pair.Source.Relationships.Resolution | Should -Contain 'DYNAMIC'
+        ($eventsSeen -join "`n") | Should -Match 'WARN:\[Source\] Found \d+ dynamic policy expression\(s\)'
     }
 }

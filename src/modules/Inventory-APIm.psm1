@@ -496,7 +496,9 @@ function Invoke-ApimInventory {
                     if ($outcome.Completeness) {
                         $side.Resources[$type] = $items
                         $hints.AddRange($context.Hints)
-                    } else { $inventory.Status = $config.CollectionStates.Partial }
+                    } elseif ($outcome.State -cne $config.CollectionStates.NotImplemented) {
+                        $inventory.Status = $config.CollectionStates.Partial
+                    }
                 }
                 $side.Relationships = @(Resolve-ApimRelationship -Resources $side.Resources -Entries $entries -Hints $hints -ServiceId $request["${role}ResourceId"])
                 $side.RelationshipState = $config.CollectionStates.Complete
@@ -506,12 +508,18 @@ function Invoke-ApimInventory {
                         break
                     }
                 }
+                $dynamicCount = 0
                 foreach ($edge in $side.Relationships) {
-                    if ($edge.Resolution -ne 'RESOLVED') {
+                    if ($edge.Resolution -ceq 'DYNAMIC') {
+                        $dynamicCount++
+                    } elseif ($edge.Resolution -cne 'RESOLVED') {
                         $unresolved = $true
                         $side.RelationshipState = $config.CollectionStates.Partial
                         $inventory.Status = $config.CollectionStates.Partial
                     }
+                }
+                if ($dynamicCount -gt 0 -and $null -ne $progressCallback) {
+                    $progressCallback.Invoke('WARN', "[$role] Found $dynamicCount dynamic policy expression(s) that cannot be statically resolved (review affected policies if selected).")
                 }
             }
             $assessment = Get-ApimCapabilityAssessment -Source $inventory.Source -Target $inventory.Target

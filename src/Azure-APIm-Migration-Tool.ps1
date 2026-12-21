@@ -62,12 +62,15 @@ function Write-InventorySummary {
         $totalItems = 0
         $parts = [Collections.Generic.List[string]]::new()
         $bad = [Collections.Generic.List[string]]::new()
+        $outOfScope = 0
         foreach ($kv in $Data[$side].Collections.GetEnumerator()) {
             $c = $kv.Value
             if ($c.State -ceq $Settings.CollectionStates.Complete) {
                 $totalItems += [int]$c.ItemCount
                 if ([int]$c.ItemCount -gt 0) { $parts.Add("$($kv.Key)=$($c.ItemCount)") }
-            } elseif ($c.Code -cne $Settings.Errors.DeferredScope) {
+            } elseif ($c.State -ceq $Settings.CollectionStates.NotImplemented) {
+                $outOfScope++
+            } else {
                 $bad.Add("$($kv.Key) ($($c.State): $($c.Code))")
             }
         }
@@ -75,6 +78,13 @@ function Write-InventorySummary {
         Write-ConsoleLog -Level 'INFO' -Message "[$side] Total=$totalItems | $summaryLine"
         if ($bad.Count) {
             Write-ConsoleLog -Level 'WARN' -Message "[$side] Incomplete: $($bad -join '; ')"
+        }
+        if ($outOfScope -gt 0) {
+            Write-ConsoleLog -Level 'WARN' -Message "[$side] Out of scope (not implemented by tool): $outOfScope collection(s)"
+        }
+        $dynamicEdges = @($Data[$side].Relationships | Where-Object { $_.Resolution -ceq 'DYNAMIC' })
+        if ($dynamicEdges.Count -gt 0) {
+            Write-ConsoleLog -Level 'WARN' -Message "[$side] Dynamic policy expressions: $($dynamicEdges.Count) (cannot be statically resolved)"
         }
     }
     Write-ConsoleLog -Level 'INFO' -Message "Work directory : $WorkDir"
