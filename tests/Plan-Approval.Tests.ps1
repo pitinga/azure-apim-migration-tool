@@ -980,4 +980,84 @@ Describe 'M3-4 Execution approval and read-only preflight' {
         Write-TestExecutionApproval -Directory $dBuiltinGm -Digest (Get-TestPlanDigest $dBuiltinGm)
         { Test-ApimExecutionApproval -Directory $dBuiltinGm } | Should -Throw -ExpectedMessage 'APPROVAL_FAILED'
     }
+
+    It 'generates default eligible selection and SHA-256 bound execution approval cleanly and idempotently' {
+        $dAuto = Get-PrivateTestDirectory
+        Mock -ModuleName Inventory-APIm Invoke-ApimInventoryRead {
+            $base = if ($Role -eq 'Source') { $SourceResourceId } else { $TargetResourceId }
+            $Data.Value = @()
+            if ($ResourceType -eq 'Service') {
+                $sku = if ($Role -eq 'Source') { 'Developer' } else { 'StandardV2' }
+                $Data.Value = @(@{ id = $base; name = $base.Split('/')[-1]; type = 'Microsoft.ApiManagement/service'; sku = @{ name = $sku } })
+            } elseif ($Role -eq 'Source') {
+                $pool = @()
+                if ($ResourceType -eq 'Group') {
+                    $pool = @(
+                        @{ id = "$base/groups/administrators"; name = 'administrators'; type = 'Microsoft.ApiManagement/service/groups'; properties = @{ displayName = 'Administrators'; type = 'system' } },
+                        @{ id = "$base/groups/g1"; name = 'g1'; type = 'Microsoft.ApiManagement/service/groups'; properties = @{ displayName = 'Partners'; type = 'custom' } }
+                    )
+                } elseif ($ResourceType -eq 'NamedValue') {
+                    $pool = @(
+                        @{ id = "$base/namedValues/nv-kv"; name = 'nv-kv'; type = 'Microsoft.ApiManagement/service/namedValues'; properties = @{ displayName = 'KV'; keyVault = @{ secretIdentifier = 'https://demo-kv.vault.azure.net/secrets/s1' } } },
+                        @{ id = "$base/namedValues/nv-ok"; name = 'nv-ok'; type = 'Microsoft.ApiManagement/service/namedValues'; properties = @{ displayName = 'OK'; secret = $true } }
+                    )
+                } elseif ($ResourceType -eq 'Tag') {
+                    $pool = @(@{ id = "$base/tags/t1"; name = 't1'; type = 'Microsoft.ApiManagement/service/tags'; properties = @{ displayName = 'T1' } })
+                } elseif ($ResourceType -eq 'Api') {
+                    $pool = @(
+                        @{ id = "$base/apis/a-soap"; name = 'a-soap'; type = 'Microsoft.ApiManagement/service/apis'; properties = @{ displayName = 'Soap'; path = 'soap'; type = 'soap'; apiRevision = '1'; isCurrent = $true; protocols = @('https') } },
+                        @{ id = "$base/apis/a-http"; name = 'a-http'; type = 'Microsoft.ApiManagement/service/apis'; properties = @{ displayName = 'Http'; path = 'http'; type = 'http'; apiRevision = '1'; isCurrent = $true; protocols = @('https') } }
+                    )
+                } elseif ($ResourceType -eq 'ApiRevision') {
+                    $aid = [string]$Identifiers['apiId']
+                    $Data.Value = @(@{ id = "$base/apis/$aid;rev=1"; apiId = "$base/apis/$aid;rev=1"; apiRevision = '1'; isCurrent = $true; isOnline = $true })
+                } elseif ($ResourceType -eq 'Subscription') {
+                    $pool = @(
+                        @{ id = "$base/subscriptions/s-all"; name = 's-all'; type = 'Microsoft.ApiManagement/service/subscriptions'; properties = @{ displayName = 'All'; scope = '/apis'; state = 'active' } },
+                        @{ id = "$base/subscriptions/s-ok"; name = 's-ok'; type = 'Microsoft.ApiManagement/service/subscriptions'; properties = @{ displayName = 'Sub'; scope = "$base/products/p1"; state = 'active' } }
+                    )
+                } elseif ($ResourceType -eq 'Product') {
+                    $pool = @(@{ id = "$base/products/p1"; name = 'p1'; type = 'Microsoft.ApiManagement/service/products'; properties = @{ displayName = 'P1'; subscriptionRequired = $true } })
+                }
+                if ($pool.Count -gt 0) {
+                    if ($Operation -eq 'Detail') {
+                        $rawId = [string]($Identifiers.Values | Select-Object -First 1)
+                        $wanted = $rawId -replace ';rev=\d+$',''
+                        $hit = $pool | Where-Object { $_.name -eq $wanted } | Select-Object -First 1
+                        if ($null -ne $hit -and $rawId -like '*;rev=*') {
+                            $copy = $hit.Clone()
+                            $copy['id'] = "$base/apis/$rawId"
+                            $Data.Value = @($copy)
+                        } else {
+                            $Data.Value = @($hit)
+                        }
+                    } else {
+                        $Data.Value = $pool
+                    }
+                }
+            }
+            @{ Status = 'COMPLETE'; Pages = 1; Code = $null }
+        }
+        $pAuto = $null
+        $null = Invoke-ApimInventory -SourceResourceId $source -TargetResourceId $script:target -Directory $dAuto -Data ([ref]$pAuto)
+        $selRes = Export-ApimDefaultSelection -Directory $dAuto
+        $selRes.Created | Should -BeTrue
+        $selRes.IncludedCount | Should -Be 5
+        $selBody = Get-Content -Raw -LiteralPath $selRes.SelectionPath | ConvertFrom-Json
+        $selBody.include | Should -Contain "$source/groups/g1"
+        $selBody.include | Should -Contain "$source/namedValues/nv-ok"
+        $selBody.include | Should -Contain "$source/apis/a-http"
+        $selBody.include | Should -Contain "$source/subscriptions/s-ok"
+        $selBody.include | Should -Not -Contain "$source/groups/administrators"
+        $selBody.include | Should -Not -Contain "$source/namedValues/nv-kv"
+        $selBody.include | Should -Not -Contain "$source/apis/a-soap"
+        $selBody.include | Should -Not -Contain "$source/subscriptions/s-all"
+
+        (Export-ApimDefaultSelection -Directory $dAuto).Created | Should -BeFalse
+
+        $appRes = Export-ApimExecutionApproval -Directory $dAuto
+        $appRes.Created | Should -BeTrue
+        (Test-ApimExecutionApproval -Directory $dAuto).ExecutionApproved | Should -BeTrue
+        (Export-ApimExecutionApproval -Directory $dAuto).Created | Should -BeFalse
+    }
 }

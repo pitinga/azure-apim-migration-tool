@@ -10,10 +10,40 @@ param(
     [string] $TargetResourceId,
     [string] $OutputDirectory,
     [string] $InventoryDirectory,
-    [switch] $IncludeRuntimeCheck
+    [switch] $IncludeRuntimeCheck,
+    [switch] $ApproveExecution,
+    [switch] $RefreshInventory
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+
+function Get-DefaultWorkRoot {
+    return [IO.Path]::Combine([Environment]::GetFolderPath('LocalApplicationData'), 'APIm-Migration-Tool-Work')
+}
+
+function Get-PrivateWorkFolder {
+    param([string] $Path)
+    $dir = [IO.Directory]::CreateDirectory($Path)
+    if (-not $IsWindows) { [IO.File]::SetUnixFileMode($dir.FullName, [IO.UnixFileMode]448) }
+    return $dir.FullName
+}
+
+function Resolve-DefaultInventoryDirectory {
+    param([string] $ExplicitDirectory)
+    if (-not [string]::IsNullOrWhiteSpace($ExplicitDirectory)) { return $ExplicitDirectory }
+    $pointer = [IO.Path]::Combine((Get-DefaultWorkRoot), 'latest.txt')
+    if (-not [IO.File]::Exists($pointer)) { throw 'Missing inventory directory.' }
+    $resolved = [IO.File]::ReadAllText($pointer).Trim()
+    if ([string]::IsNullOrWhiteSpace($resolved)) { throw 'Missing inventory directory.' }
+    return $resolved
+}
+
+function Write-LatestInventoryPointer {
+    param([string] $InventoryPath)
+    $root = Get-PrivateWorkFolder -Path (Get-DefaultWorkRoot)
+    $pointer = [IO.Path]::Combine($root, 'latest.txt')
+    [IO.File]::WriteAllText($pointer, $InventoryPath, [Text.UTF8Encoding]::new($false, $true))
+}
 $manifest = [ordered]@{
 # MODULE_MANIFEST
 }
@@ -103,36 +133,60 @@ try {
         $incomplete = $true
     } elseif ($Mode -eq 'Execute') {
         $failure = 'EXECUTION_FAILED'
-        foreach ($value in $InventoryDirectory,$OutputDirectory) {
-            if ([string]::IsNullOrWhiteSpace($value)) { throw 'Missing input.' }
-        }
         $null = Get-Command az -CommandType Application -ErrorAction Stop
+        $invDir = Resolve-DefaultInventoryDirectory -ExplicitDirectory $InventoryDirectory
+        if ($RefreshInventory) {
+            $srcMeta = Get-Content -Raw -LiteralPath ([IO.Path]::Combine($invDir, 'source.json')) | ConvertFrom-Json
+            $tgtMeta = Get-Content -Raw -LiteralPath ([IO.Path]::Combine($invDir, 'target.json')) | ConvertFrom-Json
+            $selOld = Get-Content -Raw -LiteralPath ([IO.Path]::Combine($invDir, 'selection.json')) | ConvertFrom-Json -AsHashtable
+            $newInvDir = Get-PrivateWorkFolder -Path ([IO.Path]::Combine((Get-DefaultWorkRoot), ('run-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))))
+            $refreshData = $null
+            $null = & $command -SourceResourceId $srcMeta.serviceIdentity -TargetResourceId $tgtMeta.serviceIdentity -Directory $newInvDir -Data ([ref]$refreshData)
+            $newPairSha = (Get-Content -Raw -LiteralPath ([IO.Path]::Combine($newInvDir, 'source.json')) | ConvertFrom-Json).pairSha256
+            $selNew = [ordered]@{ pairSha256 = $newPairSha; include = @($selOld['include']); exclude = @($selOld['exclude']) }
+            $storage = Import-Module -Name ([IO.Path]::Combine($folder.FullName,'Private-Storage.psm1')) -Scope Local -PassThru -Force
+            $writer = & $storage.ExportedCommands['Open-ApimPrivateWriter'] -Path ([IO.Path]::Combine($newInvDir, 'selection.json'))
+            try { $writer.Write((ConvertTo-Json -InputObject $selNew -Depth 6)) } finally { $writer.Dispose() }
+            Write-LatestInventoryPointer -InventoryPath $newInvDir
+            $invDir = $newInvDir
+        }
+        if ($ApproveExecution) {
+            $approval = Import-Module -Name ([IO.Path]::Combine($folder.FullName,'Plan-Approval.psm1')) -Scope Local -PassThru -Force
+            $null = & $approval.ExportedCommands['Export-ApimExecutionApproval'] -Directory $invDir
+        }
+        $logDir = if ([string]::IsNullOrWhiteSpace($OutputDirectory)) { Get-PrivateWorkFolder -Path ([IO.Path]::Combine($invDir, ('exec-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff')))) } else { $OutputDirectory }
         $configuration = Import-Module -Name ([IO.Path]::Combine($folder.FullName,'Configuration.psm1')) -Scope Local -PassThru
         $settings = & $configuration.ExportedCommands['Get-ApimConfiguration']
         $executor = Import-Module -Name ([IO.Path]::Combine($folder.FullName,'Execute-Migration-APIm.psm1')) -Scope Local -PassThru -Force
-        $status = & $executor.ExportedCommands['Invoke-ApimMigrationExecution'] -InventoryDirectory $InventoryDirectory -LogDirectory $OutputDirectory
+        $status = & $executor.ExportedCommands['Invoke-ApimMigrationExecution'] -InventoryDirectory $invDir -LogDirectory $logDir
         $incomplete = $status.Status -cne $settings.CollectionStates.Complete
     } elseif ($Mode -eq 'Validate') {
         $failure = 'VALIDATION_FAILED'
-        foreach ($value in $InventoryDirectory,$OutputDirectory) {
-            if ([string]::IsNullOrWhiteSpace($value)) { throw 'Missing input.' }
-        }
         $null = Get-Command az -CommandType Application -ErrorAction Stop
+        $invDir = Resolve-DefaultInventoryDirectory -ExplicitDirectory $InventoryDirectory
+        $logDir = if ([string]::IsNullOrWhiteSpace($OutputDirectory)) { Get-PrivateWorkFolder -Path ([IO.Path]::Combine($invDir, ('val-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff')))) } else { $OutputDirectory }
         $validator = Import-Module -Name ([IO.Path]::Combine($folder.FullName,'Validate-Migration-APIm.psm1')) -Scope Local -PassThru -Force
-        $status = & $validator.ExportedCommands['Invoke-ApimMigrationValidation'] -InventoryDirectory $InventoryDirectory -LogDirectory $OutputDirectory -IncludeRuntimeCheck:$IncludeRuntimeCheck
+        $status = & $validator.ExportedCommands['Invoke-ApimMigrationValidation'] -InventoryDirectory $invDir -LogDirectory $logDir -IncludeRuntimeCheck:$IncludeRuntimeCheck
         $incomplete = $status.Status -cne 'MATCH'
     } elseif ($Mode -eq 'VerifyPackage') {
         $status = 'PACKAGE_VERIFIED'
     } else {
         $failure = 'INVENTORY_FAILED'
-        foreach ($value in $SourceResourceId,$TargetResourceId,$OutputDirectory) {
+        foreach ($value in $SourceResourceId,$TargetResourceId) {
             if ([string]::IsNullOrWhiteSpace($value)) { throw 'Missing input.' }
         }
         $null = Get-Command az -CommandType Application -ErrorAction Stop
+        $usedDefaultOut = [string]::IsNullOrWhiteSpace($OutputDirectory)
+        $invOutDir = if ($usedDefaultOut) { Get-PrivateWorkFolder -Path ([IO.Path]::Combine((Get-DefaultWorkRoot), ('run-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff')))) } else { $OutputDirectory }
         $configuration = Import-Module -Name ([IO.Path]::Combine($folder.FullName,'Configuration.psm1')) -Scope Local -PassThru
         $settings = & $configuration.ExportedCommands['Get-ApimConfiguration']
         $data = $null
-        $status = & $command -SourceResourceId $SourceResourceId -TargetResourceId $TargetResourceId -Directory $OutputDirectory -Data ([ref]$data)
+        $status = & $command -SourceResourceId $SourceResourceId -TargetResourceId $TargetResourceId -Directory $invOutDir -Data ([ref]$data)
+        if ($null -ne $data -and $data.Source.Collections['Service'].State -ceq $settings.CollectionStates.Complete) {
+            $approval = Import-Module -Name ([IO.Path]::Combine($folder.FullName,'Plan-Approval.psm1')) -Scope Local -PassThru -Force
+            $null = & $approval.ExportedCommands['Export-ApimDefaultSelection'] -Directory $invOutDir
+            if ($usedDefaultOut) { Write-LatestInventoryPointer -InventoryPath $invOutDir }
+        }
         $incomplete = $status -cne $settings.CollectionStates.Complete
     }
     if ($Mode -in 'AnalyzeSelection','CreatePlan','VerifyApproval','Execute','Validate') {

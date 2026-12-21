@@ -580,4 +580,87 @@ function Invoke-ApimExecutionPreflight {
     }
 }
 
-Export-ModuleMember -Function Export-ApimReviewPlan,Test-ApimReviewApproval,Test-ApimExecutionApproval,Invoke-ApimExecutionPreflight,Get-ApimDerivedGroupMember,Resolve-ApimExecutionIdentifier,Invoke-ApimLiveResourceCheck,Test-ApimRecordEquivalence
+function Export-ApimDefaultSelection {
+    <#
+    .SYNOPSIS
+        Generates a default selection.json containing all eligible M3 resources from the verified source inventory.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string] $Directory,
+        [object] $Overrides = @{}
+    )
+    $settings = Get-ApimConfiguration -Overrides $Overrides
+    $selPath = [IO.Path]::Combine($Directory, $settings.Files.Selection)
+    $pair = $null
+    $null = Test-ApimInventoryPair -Directory $Directory -Data ([ref]$pair)
+    if ([IO.File]::Exists($selPath)) {
+        return [pscustomobject]@{ SelectionPath = $selPath; IncludedCount = 0; Created = $false }
+    }
+    $catalog = Get-ApimResourceCatalog
+    $entries = @{}
+    foreach ($entry in $catalog.Resources) { $entries[$entry.ResourceType] = $entry }
+    $writeByType = @{}
+    foreach ($wc in $catalog.WriteContracts) { $writeByType[$wc.ResourceType] = $wc }
+    $sourceIndex = Get-ApimPlanningResourceIndex $pair.Source $entries
+    $include = [Collections.Generic.SortedSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($res in $sourceIndex.psbase.Values) {
+        if (-not $writeByType.ContainsKey($res.Type)) { continue }
+        $wc = $writeByType[$res.Type]
+        if ($wc.BlockedIdentifiers -contains $res.LocalId) { continue }
+        if ($res.Type -ceq 'NamedValue' -and $res.FieldAvailability['properties.keyVault.secretIdentifier'] -ceq 'PRESENT') { continue }
+        if ($res.Type -ceq 'Api' -and $res.Metadata['properties.type'] -and ([string]$res.Metadata['properties.type'] -ine 'http')) { continue }
+        if ($res.Type -ceq 'Subscription' -and ([string]$res.Metadata['properties.scope'] -ceq '/apis')) { continue }
+        [void]$include.Add($res.ArmId)
+    }
+    $payload = [ordered]@{
+        pairSha256 = $pair.Digest
+        include = @($include)
+        exclude = @()
+    }
+    $writer = Open-ApimPrivateWriter -Path $selPath
+    try {
+        $writer.Write((ConvertTo-Json -InputObject $payload -Depth 6))
+    } finally {
+        $writer.Dispose()
+    }
+    return [pscustomobject]@{ SelectionPath = $selPath; IncludedCount = $include.Count; Created = $true }
+}
+
+function Export-ApimExecutionApproval {
+    <#
+    .SYNOPSIS
+        Generates plan.json (if absent) and writes a SHA-256 bound execution-approval.json in the private directory.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string] $Directory,
+        [object] $Overrides = @{}
+    )
+    $settings = Get-ApimConfiguration -Overrides $Overrides
+    Assert-ApimPrivateDirectory $Directory
+    $planPath = [IO.Path]::Combine($Directory, $settings.Files.Plan)
+    if (-not [IO.File]::Exists($planPath)) {
+        $null = Export-ApimReviewPlan -Directory $Directory
+    }
+    $planBytes = Read-ApimPrivateSnapshot -Path $planPath -Limit $settings.Planning.PlanLimitBytes
+    $digest = Get-ApimByteDigest -Bytes $planBytes
+    $approvalPath = [IO.Path]::Combine($Directory, $settings.Files.ExecutionApproval)
+    if ([IO.File]::Exists($approvalPath)) {
+        return [pscustomobject]@{ PlanSha256 = $digest; ApprovalPath = $approvalPath; Created = $false }
+    }
+    $payload = [ordered]@{
+        schemaVersion = 1
+        decision = $settings.Execution.ApprovalDecision
+        planSha256 = $digest
+    }
+    $writer = Open-ApimPrivateWriter -Path $approvalPath
+    try {
+        $writer.Write((ConvertTo-Json -InputObject $payload -Compress))
+    } finally {
+        $writer.Dispose()
+    }
+    return [pscustomobject]@{ PlanSha256 = $digest; ApprovalPath = $approvalPath; Created = $true }
+}
+
+Export-ModuleMember -Function Export-ApimReviewPlan,Test-ApimReviewApproval,Test-ApimExecutionApproval,Invoke-ApimExecutionPreflight,Get-ApimDerivedGroupMember,Resolve-ApimExecutionIdentifier,Invoke-ApimLiveResourceCheck,Test-ApimRecordEquivalence,Export-ApimDefaultSelection,Export-ApimExecutionApproval

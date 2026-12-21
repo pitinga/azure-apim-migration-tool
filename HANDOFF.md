@@ -421,3 +421,9 @@ License; remaining runtime/dependency compatibility and extended REST contracts;
 ## 2026-12-18 — Interactive TUI selection added to M4 roadmap
 
 - Updated **M4** in [ROADMAP.md](ROADMAP.md) to include a zero-dependency cross-platform PowerShell TUI (`-Mode Select`) over the private inventory pair so operators can interactively select resources, inspect transitive dependencies and target conflicts, and generate `selection.json` safely without hand-editing JSON.
+
+## 2026-12-21 — Simplified standalone CLI defaults & single-command M3-8 flow
+
+- Added `Export-ApimDefaultSelection` (auto-generating full eligible M3 `selection.json` excluding built-in groups, Key Vault Named Values, `master`/all-APIs Subscriptions, and non-HTTP APIs) and `Export-ApimExecutionApproval` (`plan.json` + SHA-256 bound `execution-approval.json`) in `src/modules/Plan-Approval.psm1`.
+- Simplified [src/Azure-APIm-Migration-Tool.ps1](src/Azure-APIm-Migration-Tool.ps1) with a private default work root (`$env:LOCALAPPDATA\APIm-Migration-Tool-Work` + `latest.txt` pointer), automatic `-Mode Inventory` `selection.json` generation, and `-ApproveExecution` / `-RefreshInventory` switches so `Execute`, `Validate`, and idempotent reruns run in single commands without manual file wiring.
+- Verification (`tests/Plan-Approval.Tests.ps1`, `tests/Security-Boundary.Tests.ps1`, `tests/Distribution.Tests.ps1` + all 20 test suites): **363/363 executed passed**, `0` failed, `13` Linux-only skips, **4,206/4,225 (`99.55%`)** coverage (`100%` on all 17 cross-platform modules), `9/9` `Test-ResourceCatalog.ps1`, `0` PSScriptAnalyzer findings across 43 files.
