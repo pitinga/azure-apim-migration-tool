@@ -175,6 +175,7 @@ function Invoke-ApimMigrationExecution {
         foreach ($item in $ordered) {
             $payloadRes = $null
             try {
+                Write-Verbose "[Execute] $($item.Action) $($item.ResourceType) ($($processed + 1)/$($ordered.Count))..."
                 if ($item.Action -ceq 'SkipExisting') {
                     $processed++
                     $skipped++

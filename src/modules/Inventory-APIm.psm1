@@ -313,6 +313,7 @@ function Read-InventoryType {
     $Data.Value = $null
     if ($Entry.ContractStatus -ne 'Documented') { $result.Code=$errors.UnverifiedOperation; return $result }
     if ($Entry.AssessmentOnly) { return $result }
+    Write-Verbose "[$($Context.Read.Role)] Reading $($Entry.ResourceType)..."
     if (-not $Entry.ParentType -or $Entry.ParentType -eq 'Service') {
         return Read-InventoryScope -Context $Context -Entry $Entry -Data $Data
     }

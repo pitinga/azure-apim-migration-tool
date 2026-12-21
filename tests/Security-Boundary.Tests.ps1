@@ -18,7 +18,7 @@ Describe 'Source review of inventory dispatch boundaries' {
     It 'restricts command invocations to internal functions and reviewed PowerShell commands' {
         $names = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
         foreach ($name in 'ConvertFrom-Json','ConvertTo-Json','Export-ModuleMember','Get-Command','Import-Module',
-            'Select-Object','Set-StrictMode','Start-Sleep','Where-Object','Write-Warning') { [void]$names.Add($name) }
+            'Select-Object','Set-StrictMode','Start-Sleep','Where-Object','Write-Verbose','Write-Warning') { [void]$names.Add($name) }
         foreach ($tree in $trees.Values) {
             foreach ($fn in $tree.FindAll({param($node) $node -is [FunctionDefinitionAst]},$true)) {
                 [void]$names.Add($fn.Name)

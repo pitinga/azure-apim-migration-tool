@@ -113,6 +113,7 @@ function Invoke-ApimMigrationValidation {
         $items = @($review.Items) + @(Get-ApimDerivedGroupMember -Pair $pair -Review $review)
         foreach ($item in $items) {
             $checked++
+            Write-Verbose "[Validate] Checking $($item.Type) ($checked/$($items.Count))..."
             if (-not $writeByType.ContainsKey($item.Type)) {
                 $incomplete = $true
                 if (-not $failCode) { $failCode = $codes.UnverifiedOperation }

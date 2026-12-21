@@ -481,6 +481,7 @@ function Invoke-ApimExecutionPreflight {
     $tgtSvc = $review.TargetServiceId
     try {
         foreach ($role in 'Source','Target') {
+            Write-Verbose "[Preflight] Checking Service ($role)..."
             $svcData = $null
             $svcRead = Invoke-ApimInventoryRead -SourceResourceId $srcSvc -TargetResourceId $tgtSvc -Role $role -ResourceType 'Service' -Operation 'Discovery' -Data ([ref]$svcData) -TokenCache $TokenCache -Overrides $Overrides
             if ($svcRead.Status -cne $settings.CollectionStates.Complete -or @($svcData).Count -eq 0) {
@@ -515,6 +516,7 @@ function Invoke-ApimExecutionPreflight {
     $skipCount = 0
     foreach ($item in @($Context['ExecutionItems'])) {
         try {
+            Write-Verbose "[Preflight] Checking $($item.Type)..."
             $wc = $writeByType[$item.Type]
             $entry = $entries[$item.Type]
             $ids = Resolve-ApimExecutionIdentifier -WriteContract $wc -Item $item -SourceIndex $Context['SourceIndex'] -SourceServiceId $srcSvc
