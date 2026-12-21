@@ -116,7 +116,10 @@ function Export-ApimReviewPlan {
         Publishes a non-executable review plan in the private inventory directory without overwriting.
     #>
     [CmdletBinding(SupportsShouldProcess)]
-    param([Parameter(Mandatory)][string] $Directory)
+    param(
+        [Parameter(Mandatory)][string] $Directory,
+        [scriptblock] $OnProgress = $null
+    )
     $settings = Get-ApimConfiguration
     try {
         Assert-ApimPrivateDirectory $Directory
@@ -145,7 +148,10 @@ function Export-ApimReviewPlan {
             $published = $true
         }
         return [pscustomobject]@{Status=$settings.Planning.Blocked;Executable=$false;PlanCreated=$published;ReviewApproved=$false}
-    } catch { throw $settings.Planning.PlanFailed }
+    } catch {
+        if ($null -ne $OnProgress) { $OnProgress.Invoke('DEBUG', "[Plan] $($_.Exception.Message)") }
+        throw $settings.Planning.PlanFailed
+    }
 }
 
 function Test-ApimReviewApproval {
@@ -657,13 +663,14 @@ function Export-ApimExecutionApproval {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][string] $Directory,
-        [object] $Overrides = @{}
+        [object] $Overrides = @{},
+        [scriptblock] $OnProgress = $null
     )
     $settings = Get-ApimConfiguration -Overrides $Overrides
     Assert-ApimPrivateDirectory $Directory
     $planPath = [IO.Path]::Combine($Directory, $settings.Files.Plan)
     if (-not [IO.File]::Exists($planPath)) {
-        $null = Export-ApimReviewPlan -Directory $Directory
+        $null = Export-ApimReviewPlan -Directory $Directory -OnProgress $OnProgress
     }
     $planBytes = Read-ApimPrivateSnapshot -Path $planPath -Limit $settings.Planning.PlanLimitBytes
     $digest = Get-ApimByteDigest -Bytes $planBytes

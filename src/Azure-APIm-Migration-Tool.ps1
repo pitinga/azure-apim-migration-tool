@@ -279,7 +279,7 @@ try {
         if ($ApproveExecution) {
             Write-ConsoleLog -Level 'INFO' -Message 'Generating plan.json and execution-approval.json...'
             $approval = Import-Module -Name ([IO.Path]::Combine($folder.FullName,'Plan-Approval.psm1')) -Scope Local -PassThru -Force -Verbose:$false -Debug:$false
-            $null = & $approval.ExportedCommands['Export-ApimExecutionApproval'] -Directory $invDir
+            $null = & $approval.ExportedCommands['Export-ApimExecutionApproval'] -Directory $invDir -OnProgress $script:ProgressCallback
         }
         $usedDefaultOut = [string]::IsNullOrWhiteSpace($OutputDirectory)
         $logDir = if ($usedDefaultOut) { Get-PrivateWorkFolder -Path ([IO.Path]::Combine($invDir, ('exec-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff')))) } else { $OutputDirectory }

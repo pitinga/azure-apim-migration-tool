@@ -200,7 +200,7 @@ Describe 'Immutable local review plan' {
     It 'rejects stale or future inventory, including approval after expiry' {
         $null = Export-ApimReviewPlan -Directory $dir
         Write-TestApproval -Directory $dir -Digest (Get-TestPlanDigest $dir)
-        Mock -ModuleName Plan-Approval Get-PlanClock { [datetime]::UtcNow.AddHours(2) }
+        Mock -ModuleName Plan-Approval Get-PlanClock { [datetime]::UtcNow.AddMinutes($settings.Planning.InventoryMaxAgeMinutes + 1) }
         { Test-ApimReviewApproval -Directory $dir } | Should -Throw -ExpectedMessage APPROVAL_FAILED
         { Export-ApimReviewPlan -Directory $baseline } | Should -Throw -ExpectedMessage PLAN_FAILED
         Mock -ModuleName Plan-Approval Get-PlanClock { [datetime]::UtcNow.AddHours(-2) }
@@ -350,6 +350,15 @@ Describe 'M3-4 Execution approval and read-only preflight' {
             $req = @{ schemaVersion = $settings.Schemas.ExecutionApproval; decision = $Decision; planSha256 = $Digest }
             Write-PrivateTestFile -Path (Join-Path $Directory $FileName) -Text ($req | ConvertTo-Json)
         }
+    }
+
+    It 'logs safe DEBUG detail when Export-ApimReviewPlan fails on stale inventory' {
+        $dStale = Get-CompleteExecTestDir
+        Remove-Item -LiteralPath (Join-Path $dStale 'plan.json') -Force
+        Mock -ModuleName Plan-Approval Get-PlanClock { [datetime]::UtcNow.AddMinutes(481) }
+        $msgs = [System.Collections.Generic.List[string]]::new()
+        { Export-ApimReviewPlan -Directory $dStale -OnProgress { param($lvl, $msg) $msgs.Add("$lvl`:$msg") } } | Should -Throw -ExpectedMessage 'PLAN_FAILED'
+        ($msgs -join "`n") | Should -Match 'DEBUG:\[Plan\] Stale inventory\.'
     }
 
     It 'rejects REVIEW_ONLY decisions, missing execution approval, tampered plan and incomplete/blocked plans' {

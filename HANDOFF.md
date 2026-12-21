@@ -502,3 +502,11 @@ License; remaining runtime/dependency compatibility and extended REST contracts;
   - `src/Azure-APIm-Migration-Tool.ps1` (`Resolve-DefaultInventoryDirectory`, `catch`): normalized relative `-InventoryDirectory` paths with `[IO.Path]::GetFullPath` and logged `"Failure detail: $($_.Exception.Message)"` when `-Debug` is active.
   - `tests/Plan-Approval.Tests.ps1`: added unit test covering nested `Api` metadata in `Test-SourceMetadataDrift`, built-in `User/1` `SkipExisting` on `ID_OCCUPIED`, and safe `[DEBUG]` drift-reason logging.
 - **Verification**: `Test-ResourceCatalog.ps1` (`9/9`), `PSScriptAnalyzer 1.25.0` (`0` findings), Pester `6.3.0` (`368/368` passed across all 20 files, `0` failed, `13` Linux-only skips, `99.30%` coverage).
+
+## 2026-12-21 — Inventory freshness TTL (`480` min) & `[DEBUG]` plan failure diagnostics
+
+- **Behavior & diagnostics**:
+  - `src/modules/Configuration.psm1`: increased `Planning.InventoryMaxAgeMinutes` from `60` to `480` (8 hours; live preflight still re-verifies every selected item live against Source and Target before any Target write).
+  - `src/modules/Plan-Approval.psm1` (`Export-ApimReviewPlan`, `Export-ApimExecutionApproval`) & `src/Azure-APIm-Migration-Tool.ps1`: added `-OnProgress` forwarding and emitted secret-safe `[DEBUG]` `[Plan] <exception>` detail before throwing `PLAN_FAILED`.
+  - `tests/Plan-Approval.Tests.ps1`: updated expiry test to use `$settings.Planning.InventoryMaxAgeMinutes + 1` and added unit test verifying `[Plan] Stale inventory.` `[DEBUG]` logging.
+- **Verification**: `Test-ResourceCatalog.ps1` (`9/9`), `PSScriptAnalyzer 1.25.0` (`0` findings), Pester `6.3.0` (`369/369` passed across all 20 files, `0` failed, `13` Linux-only skips, `99.30%` coverage).

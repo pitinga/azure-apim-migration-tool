@@ -91,7 +91,7 @@ function Get-ApimConfiguration {
             SelectionLimitBytes = 1MB
             PlanLimitBytes = 64MB
             ApprovalLimitBytes = 8KB
-            InventoryMaxAgeMinutes = 60
+            InventoryMaxAgeMinutes = 480
             ApprovalDecision = 'APPROVE_REVIEW_ONLY'
             ApprovalScope = 'REVIEW_ONLY'
             PlanFailed = 'PLAN_FAILED'
