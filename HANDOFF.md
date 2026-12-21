@@ -510,3 +510,11 @@ License; remaining runtime/dependency compatibility and extended REST contracts;
   - `src/modules/Plan-Approval.psm1` (`Export-ApimReviewPlan`, `Export-ApimExecutionApproval`) & `src/Azure-APIm-Migration-Tool.ps1`: added `-OnProgress` forwarding and emitted secret-safe `[DEBUG]` `[Plan] <exception>` detail before throwing `PLAN_FAILED`.
   - `tests/Plan-Approval.Tests.ps1`: updated expiry test to use `$settings.Planning.InventoryMaxAgeMinutes + 1` and added unit test verifying `[Plan] Stale inventory.` `[DEBUG]` logging.
 - **Verification**: `Test-ResourceCatalog.ps1` (`9/9`), `PSScriptAnalyzer 1.25.0` (`0` findings), Pester `6.3.0` (`369/369` passed across all 20 files, `0` failed, `13` Linux-only skips, `99.30%` coverage).
+
+## 2026-12-21 — Secret-safe `HttpStatus` & `ArmErrorCode` diagnostics on failed Target writes
+
+- **Diagnostics & safety**:
+  - `src/modules/Arm-Client.psm1` (`Invoke-ArmGuardedHttp`, `Invoke-ApimTargetCreate`): extracted only a validated top-level `error.code` token (`^[A-Za-z0-9_.-]{1,80}$`) into `ArmErrorCode` (or exception type name on transport failure), never storing or logging `error.message` or raw error bodies.
+  - `src/modules/Execute-Migration-APIm.psm1` (`Resolve-AuditStoppedResult`, `Invoke-ApimMigrationExecution`): emitted `[ERROR] [Execute] <ResourceType> stopped: status=... code=... http=... armError=...` via `-OnProgress` and included non-null `HttpStatus`/`ArmErrorCode` on the returned stop summary using `[ordered]@{}` (preserving `Security-Boundary.Tests.ps1` command allowlists).
+  - `tests/Execute-Migration.Tests.ps1`: added unit test verifying `HttpStatus = 500`, `ArmErrorCode = 'InternalServerError'`, `[ERROR]` progress output, and zero leakage of `error.message` or secrets.
+- **Verification**: `Test-ResourceCatalog.ps1` (`9/9`), `PSScriptAnalyzer 1.25.0` (`0` findings), Pester `6.3.0` (`370/370` passed across all 20 files, `0` failed, `13` Linux-only skips, `99.24%` coverage).

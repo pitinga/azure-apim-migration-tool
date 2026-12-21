@@ -351,4 +351,48 @@ Describe 'M3-5 Execute-Migration-APIm additive execution engine' {
         (Test-Path -LiteralPath (Join-Path $pfCrashLog 'migration-ai.jsonl')) | Should -BeTrue
         (Test-Path -LiteralPath (Join-Path $pfCrashLog 'migration-ai.jsonl.pending')) | Should -BeFalse
     }
+
+    It 'reports safe HttpStatus and ArmErrorCode on UNCERTAIN_WRITE_OUTCOME without leaking error message body' {
+        Import-Module "$PSScriptRoot/../src/modules/Arm-Client.psm1" -Force
+        class ExecErrorArmHandler : System.Net.Http.HttpMessageHandler {
+            [System.Threading.Tasks.Task[System.Net.Http.HttpResponseMessage]] SendAsync([System.Net.Http.HttpRequestMessage]$req, [System.Threading.CancellationToken]$ct) {
+                $resp = [System.Net.Http.HttpResponseMessage]::new([System.Net.HttpStatusCode]::InternalServerError)
+                $resp.Content = [System.Net.Http.StringContent]::new('{"error":{"code":"InternalServerError","message":"SyntheticSecretValue"}}', [Text.Encoding]::UTF8, 'application/json')
+                return [System.Threading.Tasks.Task]::FromResult($resp)
+            }
+        }
+        Mock -ModuleName Arm-Client Get-ApimReadToken { [System.Net.NetworkCredential]::new('', 'SyntheticTokenValue').SecurePassword }
+        Mock -ModuleName Arm-Client Get-ArmHandler { [ExecErrorArmHandler]::new() }
+        $planItem = @{ Approved = $true; Decision = 'APPROVE_EXECUTION_ADDITIVE_ONLY'; PreflightVerified = $true; Action = 'Create'; Order = 2; ResourceType = 'User'; TargetArmId = "$($script:targetId)/users/u-500" }
+        $wr = Invoke-ApimTargetCreate -SourceResourceId $script:sourceId -TargetResourceId $script:targetId -ResourceType 'User' -Identifiers @{ userId = 'u-500' } -PlanItem $planItem -Properties @{ email = 'u@example.com'; firstName = 'U'; lastName = 'Five' }
+        $wr.Status | Should -BeExactly 'UNCERTAIN'
+        $wr.Code | Should -BeExactly 'UNCERTAIN_WRITE_OUTCOME'
+        $wr.HttpStatus | Should -Be 500
+        $wr.ArmErrorCode | Should -BeExactly 'InternalServerError'
+
+        $invDir = Get-TempExecDir
+        Mock -ModuleName Execute-Migration-APIm Test-ApimExecutionApproval {
+            $Context.Value = @{ SourceServiceId = $script:sourceId; TargetServiceId = $script:targetId; Review = @{ Items = @() }; ExecutionItems = @() }
+            return $true
+        }
+        Mock -ModuleName Execute-Migration-APIm Open-ApimDiagnosticSession {
+            Logging\Open-ApimDiagnosticSession -Directory $Directory -Phase $Phase -Overrides $Overrides
+        }
+        Mock -ModuleName Execute-Migration-APIm Write-ApimDiagnosticRecord { Logging\Write-ApimDiagnosticRecord -Session $Session -Record $Record }
+        Mock -ModuleName Execute-Migration-APIm Close-ApimDiagnosticSession { Logging\Close-ApimDiagnosticSession -Session $Session }
+        Mock -ModuleName Execute-Migration-APIm Invoke-ApimExecutionPreflight {
+            @{ Status = 'READY'; Executable = $true; PreflightPassed = $true; Code = $null; CreateCount = 1; SkipCount = 0; PlanItems = @(@{ Approved = $true; PreflightVerified = $true; Action = 'Create'; Order = 2; ResourceType = 'User'; TargetArmId = "$($script:targetId)/users/u-500"; Identifiers = @{ userId = 'u-500' }; SourceRecord = @{ properties = @{ email = 'u@example.com'; firstName = 'U'; lastName = 'Five' } } }) }
+        }
+        Mock -ModuleName Execute-Migration-APIm Invoke-ApimTargetCreate { return $wr }
+        $msgs = [System.Collections.Generic.List[string]]::new()
+        $logDir = Get-TempExecDir
+        $res = Invoke-ApimMigrationExecution -InventoryDirectory $invDir -LogDirectory $logDir -OnProgress { param($lvl, $msg) $msgs.Add("$lvl`:$msg") }
+        $res.Status | Should -BeExactly 'UNCERTAIN'
+        $res.Code | Should -BeExactly 'UNCERTAIN_WRITE_OUTCOME'
+        $res.HttpStatus | Should -Be 500
+        $res.ArmErrorCode | Should -BeExactly 'InternalServerError'
+        ($msgs -join "`n") | Should -Match 'ERROR:\[Execute\] User stopped: status=UNCERTAIN code=UNCERTAIN_WRITE_OUTCOME http=500 armError=InternalServerError'
+        ($msgs -join "`n") | Should -Not -Match 'SyntheticSecretValue'
+        (Get-Content -Raw -LiteralPath (Join-Path $logDir 'migration-private.log')) | Should -Not -Match 'SyntheticSecretValue'
+    }
 }

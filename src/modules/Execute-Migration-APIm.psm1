@@ -89,7 +89,9 @@ function Resolve-AuditStoppedResult {
         [object] $Events,
         [string] $FailStatus,
         [string] $AuditFailCode,
-        [AllowNull()][string] $StoppedTargetId = $null
+        [AllowNull()][string] $StoppedTargetId = $null,
+        [AllowNull()][object] $HttpStatus = $null,
+        [AllowNull()][string] $ArmErrorCode = $null
     )
     $stopRec = @{ Event = $Events.ExecutionStopped; Status = $Status }
     $finRec = @{ Event = $Events.ExecutionFinished; Status = $Status }
@@ -101,7 +103,10 @@ function Resolve-AuditStoppedResult {
     if ($auditOk) {
         try {
             Close-ApimDiagnosticSession -Session $Session
-            return [pscustomobject]@{ Status = $Status; Code = $Code; Created = $Created; Skipped = $Skipped; Remaining = $Remaining; StoppedTargetId = $StoppedTargetId; SecretSafe = $true }
+            $out = [ordered]@{ Status = $Status; Code = $Code; Created = $Created; Skipped = $Skipped; Remaining = $Remaining; StoppedTargetId = $StoppedTargetId; SecretSafe = $true }
+            if ($null -ne $HttpStatus) { $out['HttpStatus'] = $HttpStatus }
+            if (-not [string]::IsNullOrWhiteSpace($ArmErrorCode)) { $out['ArmErrorCode'] = $ArmErrorCode }
+            return [pscustomobject]$out
         } catch {
             $auditOk = $false
         }
@@ -203,7 +208,12 @@ function Invoke-ApimMigrationExecution {
                     return Get-AuditAbortResult -Session $session -Status $execStates.Failed -Code $codes.AuditLogFailed -Created $created -Skipped $skipped -Remaining ($ordered.Count - $processed) -StoppedTargetId $item.TargetArmId
                 }
                 if ($writeRes.Status -cne $execStates.Created) {
-                    return Resolve-AuditStoppedResult -Session $session -Status $writeRes.Status -Code $writeRes.Code -Created $created -Skipped $skipped -Remaining ($ordered.Count - $processed) -Events $events -FailStatus $execStates.Failed -AuditFailCode $codes.AuditLogFailed -StoppedTargetId $item.TargetArmId
+                    $httpVal = if ($writeRes.PSObject.Properties['HttpStatus']) { $writeRes.HttpStatus } else { $null }
+                    $armErrVal = if ($writeRes.PSObject.Properties['ArmErrorCode']) { $writeRes.ArmErrorCode } else { $null }
+                    if ($null -ne $OnProgress) {
+                        $OnProgress.Invoke('ERROR', "[Execute] $($item.ResourceType) stopped: status=$($writeRes.Status) code=$($writeRes.Code) http=$httpVal armError=$armErrVal")
+                    }
+                    return Resolve-AuditStoppedResult -Session $session -Status $writeRes.Status -Code $writeRes.Code -Created $created -Skipped $skipped -Remaining ($ordered.Count - $processed) -Events $events -FailStatus $execStates.Failed -AuditFailCode $codes.AuditLogFailed -StoppedTargetId $item.TargetArmId -HttpStatus $httpVal -ArmErrorCode $armErrVal
                 }
                 $created++
                 $processed++

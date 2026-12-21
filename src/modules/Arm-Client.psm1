@@ -101,6 +101,17 @@ function Invoke-ArmGuardedHttp {
         $page = @{ Status = [int]$response.StatusCode }
         if ($page.Status -in 200,201,202) {
             $page.Body = $response.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+        } elseif ($page.Status -ge 400 -and $null -ne $response.Content) {
+            try {
+                $errBody = $response.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+                if (-not [string]::IsNullOrWhiteSpace($errBody)) {
+                    $errObj = ConvertFrom-Json -InputObject $errBody -AsHashtable -ErrorAction Stop
+                    if ($errObj -is [System.Collections.IDictionary] -and $errObj.ContainsKey('error') -and $errObj['error'] -is [System.Collections.IDictionary] -and $errObj['error'].ContainsKey('code')) {
+                        $errCode = [string]$errObj['error']['code']
+                        if ($errCode -cmatch '\A[A-Za-z0-9_.-]{1,80}\z') { $page.ArmErrorCode = $errCode }
+                    }
+                }
+            } catch { $null = $_ }
         }
         if ($response.Headers.Contains('Retry-After')) { $page.Delay = $response.Headers.RetryAfter }
         if ($response.Headers.Contains('Azure-AsyncOperation')) {
@@ -353,6 +364,7 @@ function Invoke-ApimSecretRead {
         $result.Code = $codes.TransportFailed
         $response = Invoke-ArmGuardedHttp -Client $client -Method 'POST' -Address $address -Token $token
         $result.HttpStatus = $response.Status
+        if ($response.ContainsKey('ArmErrorCode')) { $result.ArmErrorCode = $response['ArmErrorCode'] }
         if ($response.Status -ne 200) {
             $result.Code = if ($response.Status -eq 401) { $result.Status = $states.Denied; $codes.AuthenticationFailed }
                            elseif ($response.Status -eq 403) { $result.Status = $states.Denied; $codes.AccessDenied }
@@ -410,7 +422,7 @@ function Invoke-ApimTargetCreate {
     $settings = Get-ApimConfiguration -Overrides $Overrides
     $execStates = $settings.Execution.States
     $codes = $settings.Errors
-    $result = [pscustomobject]@{ Status = $execStates.Blocked; Code = $codes.P0GuardBlocked; HttpStatus = $null }
+    $result = [pscustomobject]@{ Status = $execStates.Blocked; Code = $codes.P0GuardBlocked; HttpStatus = $null; ArmErrorCode = $null }
     $client = $token = $null
     try {
         $source = Resolve-ApimServiceIdentity $SourceResourceId
@@ -477,6 +489,7 @@ function Invoke-ApimTargetCreate {
         $result.Code = $codes.UncertainWriteOutcome
         $response = Invoke-ArmGuardedHttp -Client $client -Method 'PUT' -Address $address -Token $token -Headers $requestHeaders -Body $bodyJson -RequireIfNoneMatch:$requireIfNoneMatch
         $result.HttpStatus = $response.Status
+        if ($response.ContainsKey('ArmErrorCode')) { $result.ArmErrorCode = $response['ArmErrorCode'] }
         if ($response.Status -eq 201 -or ($response.Status -eq 200 -and -not $requireIfNoneMatch)) {
             $result.Status = $execStates.Created
             $result.Code = $null
@@ -531,6 +544,7 @@ function Invoke-ApimTargetCreate {
         $result.Code = $codes.HttpFailed
         return $result
     } catch {
+        if ($null -eq $result.ArmErrorCode) { $result.ArmErrorCode = $_.Exception.GetType().Name }
         return $result
     } finally {
         if ($null -ne $client) { $client.Dispose() }
