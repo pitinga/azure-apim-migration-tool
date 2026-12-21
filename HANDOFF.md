@@ -467,3 +467,11 @@ License; remaining runtime/dependency compatibility and extended REST contracts;
   - `src/modules/Inventory-APIm.psm1` (`Read-InventoryType`): skipped `external` AAD groups (`properties.type -cne 'external'`) when listing `GroupMember`, preventing HTTP 400 on `GET /groups/{id}/users`.
   - `src/modules/Inventory-APIm.psm1` (`ConvertTo-InventoryResource`, `Read-InventoryScope`): added secret-safe `[DEBUG]` `field=<path>` and `identity-mismatch reason=<segment|id-or-type>` diagnostics (zero values/IDs).
 - **Verification**: `Test-ResourceCatalog.ps1` (`9/9`), `PSScriptAnalyzer 1.25.0` (`0` findings), Pester `6.3.0` (`366/366` passed across all 20 files, `0` failed, `13` Linux-only skips, `100%` coverage on all 17 cross-platform modules).
+
+## 2026-12-21 — `properties.displayName`, `Tag`/`ApiTagDescription` segment & unsupported-SKU `Gateway` fixes
+
+- **Live M3-8 inventory fixes**:
+  - `src/modules/Inventory-Fields.psm1` (`Test-InventoryScalar`): validated `properties.displayName` as display text (up to 4096 chars, blocking binary control chars while allowing whitespace/tabs/newlines/format marks), resolving `INVALID_FIELD` on `Subscription` and `Operation`.
+  - `src/modules/Resource-Identity.psm1` (`Test-ApimResourceSegment`): allowed spaces/Unicode/punctuation in APIM segments (encoded via `EscapeDataString` on transport) while blocking empty/whitespace-only, `.`, `..`, `/`, `\`, `?`, `#`, `%`, `[\p{Cc}\p{Cf}]`, and `;` (except `;rev=[0-9]+` with `-AllowRevision`), resolving `IDENTITY_MISMATCH` on `Tag` and `ApiTagDescription`.
+  - `src/modules/Inventory-APIm.psm1` (`Read-InventoryType`): treated `HTTP_FAILED` (e.g. HTTP 400) on a service-level feature resource whose observed `Service` SKU is listed in `Features[<Feature>].UnsupportedSkus` (such as `Gateway` on `StandardV2`) as verified empty (`COMPLETE`, `0`), while still failing closed on `ACCESS_DENIED`/`AUTHENTICATION_FAILED`.
+- **Verification**: `Test-ResourceCatalog.ps1` (`9/9`), `PSScriptAnalyzer 1.25.0` (`0` findings), Pester `6.3.0` (`366/366` passed across all 20 files, `0` failed, `13` Linux-only skips), and standalone `VerifyPackage` (`PACKAGE_VERIFIED`).

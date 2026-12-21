@@ -372,11 +372,13 @@ Describe 'Inventory and GET transport integration' {
             $polRes | Should -Not -BeNullOrEmpty
             $polRes.Metadata['properties.format'] | Should -BeExactly 'rawxml'
 
-            # 4. Built-in master Subscription root scope, trailing slash, and empty displayName
+            # 4. Built-in master Subscription root scope, trailing slash, and displayName whitespace/formatting
             (Test-InventoryScalar -Path 'properties.scope' -Value "$svc/" -ServiceId $svc) | Should -BeTrue
             (Test-InventoryScalar -Path 'properties.scope' -Value "$svc/apis/" -ServiceId $svc) | Should -BeTrue
             (Test-InventoryScalar -Path 'properties.scope' -Value '/' -ServiceId $svc) | Should -BeTrue
             (Test-InventoryScalar -Path 'properties.displayName' -Value '' -ServiceId $svc) | Should -BeTrue
+            (Test-InventoryScalar -Path 'properties.displayName' -Value " `t`n`u{200B}Demo Name" -ServiceId $svc) | Should -BeTrue
+            (Test-InventoryScalar -Path 'properties.displayName' -Value "bad$([char]0)name" -ServiceId $svc) | Should -BeFalse
 
             # 5. GroupMember skips external groups
             Mock -ModuleName Inventory-APIm Invoke-ApimInventoryRead {
@@ -397,11 +399,18 @@ Describe 'Inventory and GET transport integration' {
             $gmRes.ItemCount | Should -Be 1
             $gmData[0].ParentId | Should -BeExactly "$svc/groups/g-cus"
 
-            # 6. Safe DEBUG identity-mismatch reason (segment vs id-or-type)
+            # 6. Tag segments allow spaces/colons; safe DEBUG identity-mismatch reason (segment vs id-or-type)
+            Mock -ModuleName Inventory-APIm Invoke-ApimInventoryRead {
+                $Data.Value = @(@{ id = "$svc/tags/tag with spaces:v1"; name = 'tag with spaces:v1'; type = 'Microsoft.ApiManagement/service/tags'; properties = @{ displayName = 'Tag V1' } })
+                return [pscustomobject]@{ Status = 'COMPLETE'; Code = $null; Pages = 1 }
+            }
+            $tagOk = Read-InventoryScope -Context $ctx -Entry $entries['Tag'] -Data ([ref]$gmData)
+            $tagOk.State | Should -BeExactly 'COMPLETE'
+
             $dbgEvents = [Collections.Generic.List[string]]::new()
             $ctx.OnProgress = { param($lvl, $msg) $dbgEvents.Add("${lvl}:$msg") }
             Mock -ModuleName Inventory-APIm Invoke-ApimInventoryRead {
-                $Data.Value = @(@{ id = "$svc/tags/bad tag"; name = 'bad tag'; type = 'Microsoft.ApiManagement/service/tags' })
+                $Data.Value = @(@{ id = "$svc/tags/bad/tag"; name = 'bad/tag'; type = 'Microsoft.ApiManagement/service/tags' })
                 return [pscustomobject]@{ Status = 'COMPLETE'; Code = $null; Pages = 1 }
             }
             (Read-InventoryScope -Context $ctx -Entry $entries['Tag'] -Data ([ref]$gmData)).Code | Should -BeExactly 'IDENTITY_MISMATCH'
@@ -412,6 +421,22 @@ Describe 'Inventory and GET transport integration' {
             (Read-InventoryScope -Context $ctx -Entry $entries['Tag'] -Data ([ref]$gmData)).Code | Should -BeExactly 'IDENTITY_MISMATCH'
             ($dbgEvents -join "`n") | Should -Match 'identity-mismatch reason=segment'
             ($dbgEvents -join "`n") | Should -Match 'identity-mismatch reason=id-or-type'
+
+            # 7. Gateway HTTP_FAILED on documented-unsupported SKU becomes COMPLETE (0), while ACCESS_DENIED fails closed
+            $sideV2 = [ordered]@{ Resources = [ordered]@{ Service = @([pscustomobject]@{ Metadata = @{ 'sku.name' = 'StandardV2' } }) } }
+            Mock -ModuleName Inventory-APIm Invoke-ApimInventoryRead {
+                return [pscustomobject]@{ Status = 'ERROR'; Code = 'HTTP_FAILED'; HttpStatus = 400; Pages = 0 }
+            }
+            $gwData = $null
+            $gwRes = Read-InventoryType -Context $ctx -Entry $entries['Gateway'] -Side $sideV2 -Data ([ref]$gwData)
+            $gwRes.State | Should -BeExactly 'COMPLETE'
+            $gwRes.ItemCount | Should -Be 0
+            $gwData.Count | Should -Be 0
+
+            Mock -ModuleName Inventory-APIm Invoke-ApimInventoryRead {
+                return [pscustomobject]@{ Status = 'DENIED'; Code = 'ACCESS_DENIED'; HttpStatus = 403; Pages = 0 }
+            }
+            (Read-InventoryType -Context $ctx -Entry $entries['Gateway'] -Side $sideV2 -Data ([ref]$gwData)).Code | Should -BeExactly 'ACCESS_DENIED'
         }
     }
 

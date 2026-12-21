@@ -16,8 +16,11 @@ function Test-InventoryScalar {
     }
     if ($Value -isnot [string]) { return $false }
     if ($Path -eq 'properties.value') { return -not [string]::IsNullOrWhiteSpace($Value) }
+    if ($Path -eq 'properties.displayName') {
+        return $Value.Length -le 4096 -and $Value -notmatch '[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]'
+    }
     if ($Value.Length -gt 4096 -or $Value -match '[\p{Cc}\p{Cf}]' -or
-        ([string]::IsNullOrWhiteSpace($Value) -and -not ($Path -in 'properties.path','properties.displayName' -and $Value.Length -eq 0))) { return $false }
+        ([string]::IsNullOrWhiteSpace($Value) -and -not ($Path -eq 'properties.path' -and $Value.Length -eq 0))) { return $false }
     if ($Path -in 'apiRevision','properties.apiRevision') { return $Value -cmatch '\A[0-9]+\z' }
     if ($Path -eq 'properties.keyVault.secretIdentifier') {
         return $Value -match '\Ahttps://[a-z0-9-]+\.vault\.azure\.net/secrets/[a-z0-9-]+(/[a-z0-9-]+)?\z'

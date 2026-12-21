@@ -354,7 +354,19 @@ function Read-InventoryType {
         $Context['OnProgress'].Invoke('INFO', "[$($Context.Read.Role)] Listing $($Entry.ResourceType)...")
     }
     if (-not $Entry.ParentType -or $Entry.ParentType -eq 'Service') {
-        return Read-InventoryScope -Context $Context -Entry $Entry -Data $Data
+        $scopeRes = Read-InventoryScope -Context $Context -Entry $Entry -Data $Data
+        if ($Entry.Feature -and $scopeRes.Code -ceq $errors.HttpFailed -and $Side.Resources.Contains('Service')) {
+            $sku = $Side.Resources['Service'][0].Metadata['sku.name']
+            $features = (Get-ApimResourceCatalog).Features
+            if ($features.ContainsKey($Entry.Feature) -and $sku -cin $features[$Entry.Feature].UnsupportedSkus) {
+                $Data.Value = @()
+                $scopeRes.State = $states.Complete
+                $scopeRes.Code = $null
+                $scopeRes.ItemCount = 0
+                $scopeRes.Completeness = $true
+            }
+        }
+        return $scopeRes
     }
     $result.State = $states.Partial
     $result.Code = $errors.ParentIncomplete
