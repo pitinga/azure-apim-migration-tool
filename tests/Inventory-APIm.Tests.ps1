@@ -368,6 +368,7 @@ Describe 'Inventory and GET transport integration' {
         $targetSvc = $service.Replace('source-demo', 'target-demo')
         $outDir = Join-Path $TestDrive 'progress-inv'
         [void][IO.Directory]::CreateDirectory($outDir)
+        if (-not $IsWindows) { [IO.File]::SetUnixFileMode($outDir, [IO.UnixFileMode]448) }
         Mock -ModuleName Inventory-APIm Invoke-ApimInventoryRead {
             if ($Role -ceq 'Source' -and $ResourceType -ceq 'Service') {
                 $Data.Value = @(@{ id = $SourceResourceId; name = 'source-demo'; type = 'Microsoft.ApiManagement/service'; properties = @{ hostnameConfigurations = @() }; sku = @{ name = 'Developer'; capacity = 1 } })
