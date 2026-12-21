@@ -1,6 +1,6 @@
 #Requires -Version 7.6
 Set-StrictMode -Version Latest
-foreach ($dependency in 'Configuration','Resource-Catalog','Arm-Client','Resource-Identity','Logging','Relationships','Capabilities','Inventory-Fields','Inventory-Output') {
+foreach ($dependency in 'Configuration','Resource-Catalog','Azure-Authentication','Arm-Client','Resource-Identity','Logging','Relationships','Capabilities','Inventory-Fields','Inventory-Output') {
     Import-Module "$PSScriptRoot/$dependency.psm1" -Scope Local -ErrorAction Stop
 }
 
@@ -214,6 +214,9 @@ function Read-InventoryScope {
         if ($response.Status -ne $states.Complete) {
             $result.State = $response.Status
             $result.Code = $response.Code
+            if ($Context.ContainsKey('OnProgress') -and $null -ne $Context['OnProgress']) {
+                $Context['OnProgress'].Invoke('DEBUG', "[$($Context.Read.Role)] $($Entry.ResourceType) http=$($response.HttpStatus) code=$($response.Code)")
+            }
             return $result
         }
         $result.State = $states.Partial
@@ -267,6 +270,9 @@ function Read-InventoryScope {
             $resource = ConvertTo-InventoryResource -Entry $entry -Records $records -ServiceId $serviceId -Settings $settings -Failure ([ref]$failure) -Hints $Context.Hints
             if ($null -eq $resource) {
                 $result.Code = $failure
+                if ($Context.ContainsKey('OnProgress') -and $null -ne $Context['OnProgress']) {
+                    $Context['OnProgress'].Invoke('DEBUG', "[$($Context.Read.Role)] $($Entry.ResourceType) projection=$failure")
+                }
                 return $result
             }
             if ($Parent) { $resource.ParentId = $Parent.ArmId }
@@ -304,7 +310,8 @@ function Read-ApiRevision {
     if ($response.Status -ne $Context.Settings.CollectionStates.Complete) { $Failure.Value=$response.Code; return }
     if ($detail -isnot [array] -or $detail.Count -ne 1 -or
         -not (Test-ResourceIdentity -Record $detail[0] -Entry $Context.Entries.Api -ServiceId $service -Bindings @{}) -or
-        -not [string]::Equals($detail[0]['id'],$expectedFullId,[StringComparison]::OrdinalIgnoreCase)) { return }
+        (-not [string]::Equals($detail[0]['id'],$expectedFullId,[StringComparison]::OrdinalIgnoreCase) -and
+         -not ($current -and [string]::Equals($detail[0]['id'],$Parent.ArmId,[StringComparison]::OrdinalIgnoreCase)))) { return }
     $revision = Get-InventoryLeaf $detail[0] 'properties.apiRevision'
     $flag = Get-InventoryLeaf $detail[0] 'properties.isCurrent'
     if ($revision -isnot [string] -or $revision -cne $number -or
@@ -399,7 +406,8 @@ function Invoke-ApimInventory {
         if ($source.Path -eq $target.Path) { throw 'Identical services.' }
     } catch { throw $config.Errors.InvalidInput }
     Assert-ApimInventoryDestination -Directory $Directory
-    $request = @{SourceResourceId=$source.Path;TargetResourceId=$target.Path;Overrides=$Overrides}
+    $tokenCache = @{}
+    $request = @{SourceResourceId=$source.Path;TargetResourceId=$target.Path;Overrides=$Overrides;TokenCache=$tokenCache}
     $catalog = Get-ApimResourceCatalog
     $entries = @{}
     foreach ($entry in $catalog.Resources) { $entries[$entry.ResourceType] = $entry }
@@ -411,81 +419,85 @@ function Invoke-ApimInventory {
     })
     $progressCallback = $OnProgress
     $inventory = [ordered]@{Status=$config.CollectionStates.Complete}
-    & {
-        $unresolved = $false
-        @{Event=$config.Events.InventoryStarted}
-        foreach ($role in 'Source','Target') {
-            $side = [ordered]@{Collections=[ordered]@{};Resources=[ordered]@{};Relationships=@()}
-            $inventory[$role] = $side
-            $read = $request.Clone()
-            $read.Role = $role
-            $context = @{Read=$read;Settings=$config;Entries=$entries;OnProgress=$progressCallback}
-            $hints = [Collections.Generic.List[object]]::new()
-            foreach ($entry in $ordered) {
-                $type = $entry.ResourceType
-                $items = $null
-                $context.Hints = [Collections.Generic.List[object]]::new()
-                $outcome = Read-InventoryType -Context $context -Entry $entry -Side $side -Data ([ref]$items)
-                $side.Collections[$type] = $outcome
-                if ($null -ne $progressCallback) {
-                    if ($outcome.State -ceq $config.CollectionStates.Complete) {
-                        $progressCallback.Invoke('OK', "[$role] $type ($($outcome.ItemCount) item(s))")
-                    } elseif ($outcome.State -cne $config.CollectionStates.NotImplemented) {
-                        $progressCallback.Invoke('WARN', "[$role] $type -> $($outcome.State): $($outcome.Code)")
-                    } elseif ($outcome.Code -cne $config.Errors.DeferredScope) {
-                        $progressCallback.Invoke('DEBUG', "[$role] $type -> $($outcome.State): $($outcome.Code)")
+    try {
+        & {
+            $unresolved = $false
+            @{Event=$config.Events.InventoryStarted}
+            foreach ($role in 'Source','Target') {
+                $side = [ordered]@{Collections=[ordered]@{};Resources=[ordered]@{};Relationships=@()}
+                $inventory[$role] = $side
+                $read = $request.Clone()
+                $read.Role = $role
+                $context = @{Read=$read;Settings=$config;Entries=$entries;OnProgress=$progressCallback}
+                $hints = [Collections.Generic.List[object]]::new()
+                foreach ($entry in $ordered) {
+                    $type = $entry.ResourceType
+                    $items = $null
+                    $context.Hints = [Collections.Generic.List[object]]::new()
+                    $outcome = Read-InventoryType -Context $context -Entry $entry -Side $side -Data ([ref]$items)
+                    $side.Collections[$type] = $outcome
+                    if ($null -ne $progressCallback) {
+                        if ($outcome.State -ceq $config.CollectionStates.Complete) {
+                            $progressCallback.Invoke('OK', "[$role] $type ($($outcome.ItemCount) item(s))")
+                        } elseif ($outcome.State -cne $config.CollectionStates.NotImplemented) {
+                            $progressCallback.Invoke('WARN', "[$role] $type -> $($outcome.State): $($outcome.Code)")
+                        } elseif ($outcome.Code -cne $config.Errors.DeferredScope) {
+                            $progressCallback.Invoke('DEBUG', "[$role] $type -> $($outcome.State): $($outcome.Code)")
+                        }
+                    }
+                    $eventRecord = @{
+                        Event=$config.Events.CollectionFinished; Role=$role; ResourceType=$type
+                        Identity=$request["${role}ResourceId"]; Status=$outcome.State
+                    }
+                    if ($outcome.Code) { $eventRecord.Code = $outcome.Code }
+                    $eventRecord
+                    if ($outcome.Completeness) {
+                        $side.Resources[$type] = $items
+                        $hints.AddRange($context.Hints)
+                    } else { $inventory.Status = $config.CollectionStates.Partial }
+                }
+                $side.Relationships = @(Resolve-ApimRelationship -Resources $side.Resources -Entries $entries -Hints $hints -ServiceId $request["${role}ResourceId"])
+                $side.RelationshipState = $config.CollectionStates.Complete
+                foreach ($summary in $side.Collections.psbase.Values) {
+                    if (-not $summary.Completeness -and $summary.State -ne $config.CollectionStates.NotImplemented) {
+                        $side.RelationshipState = $config.CollectionStates.Partial
+                        break
                     }
                 }
-                if ($outcome.Completeness) {
-                    $side.Resources[$type] = $items
-                    $hints.AddRange($context.Hints)
-                } else { $inventory.Status = $config.CollectionStates.Partial }
-            }
-            $side.Relationships = @(Resolve-ApimRelationship -Resources $side.Resources -Entries $entries -Hints $hints -ServiceId $request["${role}ResourceId"])
-            $side.RelationshipState = $config.CollectionStates.Complete
-            foreach ($summary in $side.Collections.psbase.Values) {
-                if (-not $summary.Completeness -and $summary.State -ne $config.CollectionStates.NotImplemented) {
-                    $side.RelationshipState = $config.CollectionStates.Partial
-                    break
+                foreach ($edge in $side.Relationships) {
+                    if ($edge.Resolution -ne 'RESOLVED') {
+                        $unresolved = $true
+                        $side.RelationshipState = $config.CollectionStates.Partial
+                        $inventory.Status = $config.CollectionStates.Partial
+                    }
                 }
             }
-            foreach ($edge in $side.Relationships) {
-                if ($edge.Resolution -ne 'RESOLVED') {
-                    $unresolved = $true
-                    $side.RelationshipState = $config.CollectionStates.Partial
-                    $inventory.Status = $config.CollectionStates.Partial
-                }
+            $assessment = Get-ApimCapabilityAssessment -Source $inventory.Source -Target $inventory.Target
+            foreach ($role in 'Source','Target') {
+                $inventory[$role].Capabilities = $assessment[$role].Capabilities
+                $inventory[$role].Issues = $assessment[$role].Issues
             }
-            foreach ($type in $side.Collections.psbase.Keys) {
-                $outcome = $side.Collections[$type]
-                $eventRecord = @{
-                    Event=$config.Events.CollectionFinished; Role=$role; ResourceType=$type
-                    Identity=$request["${role}ResourceId"]; Status=$outcome.State
-                }
-                if ($outcome.Code) { $eventRecord.Code = $outcome.Code }
-                $eventRecord
+            $inventory.Comparison = $assessment.Comparison
+            if ($assessment.Comparison.HasGaps) { $inventory.Status = $config.CollectionStates.Partial }
+            $onOutputError = if ($null -ne $progressCallback) {
+                { param($reason) $progressCallback.Invoke('ERROR', "Output validation failed: $reason") }
+            } else { $null }
+            try {
+                Write-ApimInventoryPair -Inventory $inventory -Directory $Directory -SourceId $source.Path -TargetId $target.Path -OnErrorDetail $onOutputError
+            } catch {
+                $inventory.Status = $config.CollectionStates.Error
+                @{Event=$config.Events.InventoryFinished; Status=$inventory.Status; Code=$config.Errors.OutputFailed}
+                return
             }
-        }
-        $assessment = Get-ApimCapabilityAssessment -Source $inventory.Source -Target $inventory.Target
-        foreach ($role in 'Source','Target') {
-            $inventory[$role].Capabilities = $assessment[$role].Capabilities
-            $inventory[$role].Issues = $assessment[$role].Issues
-        }
-        $inventory.Comparison = $assessment.Comparison
-        if ($assessment.Comparison.HasGaps) { $inventory.Status = $config.CollectionStates.Partial }
-        try {
-            Write-ApimInventoryPair -Inventory $inventory -Directory $Directory -SourceId $source.Path -TargetId $target.Path
-        } catch {
-            $inventory.Status = $config.CollectionStates.Error
-            @{Event=$config.Events.InventoryFinished; Status=$inventory.Status; Code=$config.Errors.OutputFailed}
-            return
-        }
-        $finish = @{Event=$config.Events.InventoryFinished; Status=$inventory.Status}
-        if ($unresolved) {
-            $finish.Code = $config.Errors.UnresolvedReference
-        }
-        $finish
-    } | Write-ApimDiagnosticLog -Directory $Directory -Overrides $Overrides
+            $finish = @{Event=$config.Events.InventoryFinished; Status=$inventory.Status}
+            if ($unresolved) {
+                $finish.Code = $config.Errors.UnresolvedReference
+            }
+            $finish
+        } | Write-ApimDiagnosticLog -Directory $Directory -Overrides $Overrides
+    } finally {
+        Clear-ApimTokenCache -TokenCache $tokenCache
+    }
     if ($inventory.Status -eq $config.CollectionStates.Error) { throw $config.Errors.OutputFailed }
     $Data.Value = $inventory
     return $inventory.Status

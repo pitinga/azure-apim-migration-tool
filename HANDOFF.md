@@ -448,3 +448,14 @@ License; remaining runtime/dependency compatibility and extended REST contracts;
   - All 20 test files (`tests/*.Tests.ps1`): **366/366 executed passed**, `0` failed, `13` skipped (Linux-only).
   - Code coverage across all 19 modules (`src/modules/*.psm1`): **4,274/4,293 commands executed (`99.56%`)**; all 17 cross-platform modules at **100% (`0` missed)**, remaining `19` missed solely in Linux-skipped branches.
   - `tests/Test-ResourceCatalog.ps1`: **9/9** passed; `PSScriptAnalyzer 1.25.0`: **0** findings across `src/`, `scripts/`, and `tests/`.
+
+## 2026-12-21 — Live log tailing, Inventory token caching, `ApiRevision`/`Subscription` fixes & safe `[DEBUG]` diagnostics
+
+- **Real-time log streaming & performance**:
+  - `src/modules/Private-Storage.psm1` (`Open-ApimPrivateWriter -AllowReadShare`) & `src/modules/Logging.psm1`: enabled `[IO.FileShare]::Read` and `BaseStream.Flush($true)` on `migration-private.log` so operators can tail logs live (`Get-Content -Wait -Tail`) during execution.
+  - `src/modules/Inventory-APIm.psm1` (`Invoke-ApimInventory`): streamed `COLLECTION_FINISHED` records live per collection instead of buffering per role, and added per-run `$tokenCache` + `Clear-ApimTokenCache` in `finally`.
+- **Live APIM REST contract & `[DEBUG]` diagnostics**:
+  - `src/modules/Inventory-APIm.psm1` (`Read-ApiRevision`): accepted current-revision detail `id` matching `$Parent.ArmId` without `;rev=`.
+  - `src/modules/Inventory-Fields.psm1` (`Test-InventoryScalar`): accepted empty `properties.displayName` and trailing `/` on `properties.scope`.
+  - `src/modules/Inventory-Output.psm1` & `src/modules/Inventory-APIm.psm1`: added secret-safe `-OnErrorDetail` and `[DEBUG]` HTTP/projection failure diagnostics.
+- **Verification**: `Test-ResourceCatalog.ps1` (`9/9`), `PSScriptAnalyzer 1.25.0` (`0` findings), Pester `6.3.0` (`366/366` passed, `0` failed, `13` Linux-only skips, `99.49%` coverage).

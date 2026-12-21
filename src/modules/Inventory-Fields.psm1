@@ -17,7 +17,7 @@ function Test-InventoryScalar {
     if ($Value -isnot [string]) { return $false }
     if ($Path -eq 'properties.value') { return -not [string]::IsNullOrWhiteSpace($Value) }
     if ($Value.Length -gt 4096 -or $Value -match '[\p{Cc}\p{Cf}]' -or
-        ([string]::IsNullOrWhiteSpace($Value) -and -not ($Path -eq 'properties.path' -and $Value.Length -eq 0))) { return $false }
+        ([string]::IsNullOrWhiteSpace($Value) -and -not ($Path -in 'properties.path','properties.displayName' -and $Value.Length -eq 0))) { return $false }
     if ($Path -in 'apiRevision','properties.apiRevision') { return $Value -cmatch '\A[0-9]+\z' }
     if ($Path -eq 'properties.keyVault.secretIdentifier') {
         return $Value -match '\Ahttps://[a-z0-9-]+\.vault\.azure\.net/secrets/[a-z0-9-]+(/[a-z0-9-]+)?\z'
@@ -41,7 +41,7 @@ function Test-InventoryScalar {
             $relative = $Value.Substring($ServiceId.Length)
         }
         if ($Path -eq 'properties.scope' -and (
-            $relative -in '/apis','/' -or
+            $relative.TrimEnd('/') -in '/apis','' -or
             [string]::Equals($Value.TrimEnd('/'), $ServiceId.TrimEnd('/'), [StringComparison]::OrdinalIgnoreCase))) { return $true }
         $parts = $relative.Split('/')
         if ($parts[0] -ne '') { return $false }

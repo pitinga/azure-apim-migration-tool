@@ -351,6 +351,20 @@ Describe 'Inventory and GET transport integration' {
             $rev | Should -Not -BeNullOrEmpty
             $rev.ArmId | Should -BeExactly "$svc/apis/api-1;rev=1"
 
+            # Current revision detail may return parent ARM ID without ;rev=1
+            Mock -ModuleName Inventory-APIm Invoke-ApimInventoryRead {
+                $Data.Value = @(@{
+                    id = "$svc/apis/api-1"
+                    name = 'api-1'
+                    type = 'Microsoft.ApiManagement/service/apis'
+                    properties = @{ displayName = 'API 1'; path = 'api1'; apiRevision = '1'; isCurrent = $true }
+                })
+                return [pscustomobject]@{ Status = 'COMPLETE'; Code = $null; Pages = 1 }
+            }
+            $revCur = Read-ApiRevision -Record @{ apiId = '/apis/api-1;rev=1'; apiRevision = '1'; isCurrent = $true; isOnline = $true } -Parent $parentApi -Context $ctx -Failure ([ref]$fail)
+            $revCur | Should -Not -BeNullOrEmpty
+            $revCur.ArmId | Should -BeExactly "$svc/apis/api-1;rev=1"
+
             # 3. Policy Discovery vs Detail format/value override
             $discRec = @{ id = "$svc/policies/policy"; name = 'policy'; type = 'Microsoft.ApiManagement/service/policies'; properties = @{ format = 'xml'; value = '<policies />' } }
             $detRec  = @{ id = "$svc/policies/policy"; name = 'policy'; type = 'Microsoft.ApiManagement/service/policies'; properties = @{ format = 'rawxml'; value = '<policies><inbound /></policies>' } }
@@ -358,9 +372,11 @@ Describe 'Inventory and GET transport integration' {
             $polRes | Should -Not -BeNullOrEmpty
             $polRes.Metadata['properties.format'] | Should -BeExactly 'rawxml'
 
-            # 4. Built-in master Subscription root scope
+            # 4. Built-in master Subscription root scope, trailing slash, and empty displayName
             (Test-InventoryScalar -Path 'properties.scope' -Value "$svc/" -ServiceId $svc) | Should -BeTrue
+            (Test-InventoryScalar -Path 'properties.scope' -Value "$svc/apis/" -ServiceId $svc) | Should -BeTrue
             (Test-InventoryScalar -Path 'properties.scope' -Value '/' -ServiceId $svc) | Should -BeTrue
+            (Test-InventoryScalar -Path 'properties.displayName' -Value '' -ServiceId $svc) | Should -BeTrue
         }
     }
 
@@ -374,17 +390,27 @@ Describe 'Inventory and GET transport integration' {
                 $Data.Value = @(@{ id = $SourceResourceId; name = 'source-demo'; type = 'Microsoft.ApiManagement/service'; properties = @{ hostnameConfigurations = @() }; sku = @{ name = 'Developer'; capacity = 1 } })
                 return [pscustomobject]@{ Status = 'COMPLETE'; Code = $null; Pages = 1 }
             }
-            return [pscustomobject]@{ Status = 'PARTIAL'; Code = 'ACCESS_DENIED'; Pages = 0 }
+            if ($Role -ceq 'Source' -and $ResourceType -ceq 'User') {
+                $Data.Value = @(@{ id = "$SourceResourceId/users/u1"; name = 'u1'; type = 'Microsoft.ApiManagement/service/users'; properties = @{ firstName = 123 } })
+                return [pscustomobject]@{ Status = 'COMPLETE'; Code = $null; Pages = 1 }
+            }
+            return [pscustomobject]@{ Status = 'PARTIAL'; Code = 'ACCESS_DENIED'; HttpStatus = 403; Pages = 0 }
+        }
+        Mock -ModuleName Inventory-APIm Write-ApimInventoryPair {
+            param($OnErrorDetail)
+            if ($null -ne $OnErrorDetail) { $OnErrorDetail.Invoke('Synthetic detail.') }
+            throw 'OUTPUT_FAILED'
         }
         $eventsSeen = [Collections.Generic.List[string]]::new()
         $pair = $null
-        $null = Invoke-ApimInventory -SourceResourceId $service -TargetResourceId $targetSvc -Directory $outDir -Data ([ref]$pair) -OnProgress {
+        { Invoke-ApimInventory -SourceResourceId $service -TargetResourceId $targetSvc -Directory $outDir -Data ([ref]$pair) -OnProgress {
             param($lvl, $msg)
             $eventsSeen.Add("${lvl}:$msg")
-        }
+        } } | Should -Throw -ExpectedMessage 'OUTPUT_FAILED'
         @($eventsSeen | Where-Object { $_ -like 'INFO:*' }).Count | Should -BeGreaterThan 0
         @($eventsSeen | Where-Object { $_ -like 'OK:*' }).Count | Should -BeGreaterThan 0
         @($eventsSeen | Where-Object { $_ -like 'WARN:*' }).Count | Should -BeGreaterThan 0
         @($eventsSeen | Where-Object { $_ -like 'DEBUG:*' }).Count | Should -BeGreaterThan 0
+        @($eventsSeen | Where-Object { $_ -like 'ERROR:Output validation failed: Synthetic detail.' }).Count | Should -Be 1
     }
 }

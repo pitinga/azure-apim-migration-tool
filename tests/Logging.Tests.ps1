@@ -213,6 +213,13 @@ Describe 'Dual local diagnostics' {
         if (-not $IsWindows) { [IO.File]::SetUnixFileMode($execDir, [IO.UnixFileMode]448) }
         $session = Open-ApimDiagnosticSession -Directory $execDir -Phase 'Execute'
         Write-ApimDiagnosticRecord -Session $session -Record @{ Event = 'EXECUTION_STARTED' }
+        # Live tailing: migration-private.log must be readable and flushed while the session is still open
+        $liveStream = [IO.File]::Open((Join-Path $execDir 'migration-private.log'), [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
+        try {
+            $reader = [IO.StreamReader]::new($liveStream)
+            $liveText = $reader.ReadToEnd()
+        } finally { $liveStream.Dispose() }
+        $liveText | Should -Match 'EXECUTION_STARTED'
         Write-ApimDiagnosticRecord -Session $session -Record @{ Event = 'PREFLIGHT_FINISHED'; Status = 'READY' }
         Write-ApimDiagnosticRecord -Session $session -Record @{ Event = 'RESOURCE_CREATED'; Role = 'Target'; ResourceType = 'Subscription'; Identity = 'SyntheticCanarySub'; Status = 'CREATED' }
         Write-ApimDiagnosticRecord -Session $session -Record @{ Event = 'EXECUTION_FINISHED'; Status = 'COMPLETE' }

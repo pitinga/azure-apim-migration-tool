@@ -45,7 +45,7 @@ function Open-ApimDiagnosticSession {
         $privatePath = [IO.Path]::Combine($Directory,$settings.Files.PrivateLog)
         $privateHash = [Security.Cryptography.IncrementalHash]::CreateHash('SHA256')
         $aiHash = [Security.Cryptography.IncrementalHash]::CreateHash('SHA256')
-        $privateWriter = Open-ApimPrivateWriter $privatePath
+        $privateWriter = Open-ApimPrivateWriter $privatePath -AllowReadShare
         $aiWriter = Open-ApimPrivateWriter $pending
         $startEvent = switch ($Phase) {
             'Execute'  { $settings.Events.ExecutionStarted }
@@ -114,6 +114,7 @@ function Write-ApimDiagnosticRecord {
         $Session.AiHash.AppendData($Session.AiWriter.Encoding.GetBytes($line + $Session.AiWriter.NewLine))
         $Session.PrivateWriter.WriteLine($privateLine)
         $Session.PrivateWriter.Flush()
+        $Session.PrivateWriter.BaseStream.Flush($true)
         $Session.AiWriter.WriteLine($line)
         $Session.AiWriter.Flush()
     } catch { throw $failure }

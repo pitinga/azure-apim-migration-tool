@@ -70,11 +70,11 @@ function Open-ApimPrivateWriter {
     .SYNOPSIS
         Creates a new exclusive UTF-8 file and verifies permissions before writing.
     #>
-    param([string] $Path)
+    param([string] $Path, [switch] $AllowReadShare)
     $options = [IO.FileStreamOptions]::new()
     $options.Mode = [IO.FileMode]::CreateNew
     $options.Access = [IO.FileAccess]::Write
-    $options.Share = [IO.FileShare]::None
+    $options.Share = if ($AllowReadShare) { [IO.FileShare]::Read } else { [IO.FileShare]::None }
     if (-not $IsWindows) { $options.UnixCreateMode = [IO.UnixFileMode]'UserRead,UserWrite' }
     $stream = [IO.FileStream]::new($Path,$options)
     try {
