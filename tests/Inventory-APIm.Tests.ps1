@@ -379,6 +379,7 @@ Describe 'Inventory and GET transport integration' {
             (Test-InventoryScalar -Path 'properties.displayName' -Value '' -ServiceId $svc) | Should -BeTrue
             (Test-InventoryScalar -Path 'properties.displayName' -Value " `t`n`u{200B}Demo Name" -ServiceId $svc) | Should -BeTrue
             (Test-InventoryScalar -Path 'properties.displayName' -Value "bad$([char]0)name" -ServiceId $svc) | Should -BeFalse
+            (Test-InventoryScalar -Path 'properties.urlTemplate' -Value '' -ServiceId $svc) | Should -BeTrue
 
             # 5. GroupMember skips external groups
             Mock -ModuleName Inventory-APIm Invoke-ApimInventoryRead {
@@ -399,7 +400,7 @@ Describe 'Inventory and GET transport integration' {
             $gmRes.ItemCount | Should -Be 1
             $gmData[0].ParentId | Should -BeExactly "$svc/groups/g-cus"
 
-            # 6. Tag segments allow spaces/colons; safe DEBUG identity-mismatch reason (segment vs id-or-type)
+            # 6. Tag segments allow spaces/colons; safe DEBUG identity-mismatch reason (segment vs type vs id)
             Mock -ModuleName Inventory-APIm Invoke-ApimInventoryRead {
                 $Data.Value = @(@{ id = "$svc/tags/tag with spaces:v1"; name = 'tag with spaces:v1'; type = 'Microsoft.ApiManagement/service/tags'; properties = @{ displayName = 'Tag V1' } })
                 return [pscustomobject]@{ Status = 'COMPLETE'; Code = $null; Pages = 1 }
@@ -419,8 +420,31 @@ Describe 'Inventory and GET transport integration' {
                 return [pscustomobject]@{ Status = 'COMPLETE'; Code = $null; Pages = 1 }
             }
             (Read-InventoryScope -Context $ctx -Entry $entries['Tag'] -Data ([ref]$gmData)).Code | Should -BeExactly 'IDENTITY_MISMATCH'
+            Mock -ModuleName Inventory-APIm Invoke-ApimInventoryRead {
+                $Data.Value = @(@{ id = "$svc/tags/t1"; name = 't1'; type = 'Microsoft.ApiManagement/service/wrong' })
+                return [pscustomobject]@{ Status = 'COMPLETE'; Code = $null; Pages = 1 }
+            }
+            (Read-InventoryScope -Context $ctx -Entry $entries['Tag'] -Data ([ref]$gmData)).Code | Should -BeExactly 'IDENTITY_MISMATCH'
             ($dbgEvents -join "`n") | Should -Match 'identity-mismatch reason=segment'
-            ($dbgEvents -join "`n") | Should -Match 'identity-mismatch reason=id-or-type'
+            ($dbgEvents -join "`n") | Should -Match 'identity-mismatch reason=id'
+            ($dbgEvents -join "`n") | Should -Match 'identity-mismatch reason=type'
+
+            # 8. URL-encoded parent slot in TagOperationLink id is accepted and normalized to canonical ArmId
+            $tagParent = [pscustomobject]@{ ArmId = "$svc/tags/my tag"; Bindings = @{ tagId = 'my tag' } }
+            Mock -ModuleName Inventory-APIm Invoke-ApimInventoryRead {
+                $Data.Value = @(@{
+                    id = "$svc/tags/my%20tag/operationLinks/op-link-1"
+                    name = 'op-link-1'
+                    type = 'Microsoft.ApiManagement/service/tags/operationLinks'
+                    properties = @{ operationId = '/apis/a1/operations/op1' }
+                })
+                return [pscustomobject]@{ Status = 'COMPLETE'; Code = $null; Pages = 1 }
+            }
+            $linkData = $null
+            $linkRes = Read-InventoryScope -Context $ctx -Entry $entries['TagOperationLink'] -Parent $tagParent -Data ([ref]$linkData)
+            $linkRes.State | Should -BeExactly 'COMPLETE'
+            $linkData.Count | Should -Be 1
+            $linkData[0].ArmId | Should -BeExactly "$svc/tags/my tag/operationLinks/op-link-1"
 
             # 7. Gateway HTTP_FAILED on documented-unsupported SKU becomes COMPLETE (0), while ACCESS_DENIED fails closed
             $sideV2 = [ordered]@{ Resources = [ordered]@{ Service = @([pscustomobject]@{ Metadata = @{ 'sku.name' = 'StandardV2' } }) } }

@@ -475,3 +475,11 @@ License; remaining runtime/dependency compatibility and extended REST contracts;
   - `src/modules/Resource-Identity.psm1` (`Test-ApimResourceSegment`): allowed spaces/Unicode/punctuation in APIM segments (encoded via `EscapeDataString` on transport) while blocking empty/whitespace-only, `.`, `..`, `/`, `\`, `?`, `#`, `%`, `[\p{Cc}\p{Cf}]`, and `;` (except `;rev=[0-9]+` with `-AllowRevision`), resolving `IDENTITY_MISMATCH` on `Tag` and `ApiTagDescription`.
   - `src/modules/Inventory-APIm.psm1` (`Read-InventoryType`): treated `HTTP_FAILED` (e.g. HTTP 400) on a service-level feature resource whose observed `Service` SKU is listed in `Features[<Feature>].UnsupportedSkus` (such as `Gateway` on `StandardV2`) as verified empty (`COMPLETE`, `0`), while still failing closed on `ACCESS_DENIED`/`AUTHENTICATION_FAILED`.
 - **Verification**: `Test-ResourceCatalog.ps1` (`9/9`), `PSScriptAnalyzer 1.25.0` (`0` findings), Pester `6.3.0` (`366/366` passed across all 20 files, `0` failed, `13` Linux-only skips), and standalone `VerifyPackage` (`PACKAGE_VERIFIED`).
+
+## 2026-12-21 — Empty `properties.urlTemplate` & URL-encoded `TagOperationLink` identity normalization
+
+- **Live M3-8 inventory fixes**:
+  - `src/modules/Inventory-Fields.psm1` (`Test-InventoryScalar`): allowed empty string `""` for `properties.urlTemplate` (matching `properties.path`), resolving `INVALID_FIELD` on `Operation`.
+  - `src/modules/Inventory-APIm.psm1` (`Test-ResourceIdentity`, `Read-InventoryScope`): accepted URL-encoded (`[uri]::EscapeDataString`) parent slots and resource names in ARM `id`, normalized `ArmId` to canonical unencoded form for deduplication and output (`Assert-ScopedId`), and refined `identity-mismatch reason=` diagnostics into `segment`, `type`, or `id`, resolving `IDENTITY_MISMATCH` on `TagOperationLink`.
+  - `tests/Inventory-APIm.Tests.ps1`: added unit tests for empty `properties.urlTemplate`, `reason=segment|type|id`, and `%20`-encoded `TagOperationLink` normalization.
+- **Verification**: `Test-ResourceCatalog.ps1` (`9/9`), `PSScriptAnalyzer 1.25.0` (`0` findings), Pester `6.3.0` (`366/366` passed across all 20 files, `0` failed, `13` Linux-only skips, `99.57%` coverage).

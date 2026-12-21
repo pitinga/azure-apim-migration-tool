@@ -32,14 +32,22 @@ function Test-ResourceIdentity {
     if ($Entry.ResourceType -eq 'Gateway' -and $name -eq 'managed') { return $false }
     $suffix = $Entry.Discovery.Path
     $typeSuffix = $suffix -replace '/\{\w+\}', ''
-    foreach ($slot in $Bindings.Keys) { $suffix = $suffix.Replace("{$slot}",$Bindings[$slot]) }
+    $encodedSuffix = $suffix
+    foreach ($slot in $Bindings.Keys) {
+        $suffix = $suffix.Replace("{$slot}", $Bindings[$slot])
+        $encodedSuffix = $encodedSuffix.Replace("{$slot}", [uri]::EscapeDataString([string] $Bindings[$slot]))
+    }
     $expected = $ServiceId
+    $expectedEncoded = $ServiceId
     if ($suffix) {
         $expected += "$suffix/$name"
+        $expectedEncoded += "$encodedSuffix/$([uri]::EscapeDataString([string] $name))"
         if ($Entry.Detail -and $Entry.Detail.Path.EndsWith('/policies/policy') -and $name -cne 'policy') { return $false }
-    } elseif (-not $ServiceId.EndsWith("/$name",[StringComparison]::OrdinalIgnoreCase)) { return $false }
-    return [string]::Equals($id,$expected,[StringComparison]::OrdinalIgnoreCase) -and
-        [string]::Equals($type,"Microsoft.ApiManagement/service$typeSuffix",[StringComparison]::OrdinalIgnoreCase)
+    } elseif (-not $ServiceId.EndsWith("/$name", [StringComparison]::OrdinalIgnoreCase)) { return $false }
+    $idMatches = [string]::Equals($id, $expected, [StringComparison]::OrdinalIgnoreCase) -or
+        [string]::Equals($id, $expectedEncoded, [StringComparison]::OrdinalIgnoreCase)
+    return $idMatches -and
+        [string]::Equals($type, "Microsoft.ApiManagement/service$typeSuffix", [StringComparison]::OrdinalIgnoreCase)
 }
 
 function ConvertTo-InventoryResource {
@@ -250,10 +258,17 @@ function Read-InventoryScope {
                 $canonicalId = "$serviceId$($identityEntry.Discovery.Path)/$($item['name'])"
             } elseif (-not (Test-ResourceIdentity -Record $item -Entry $identityEntry -ServiceId $serviceId -Bindings $route)) {
                 if ($Context.ContainsKey('OnProgress') -and $null -ne $Context['OnProgress']) {
-                    $reason = if (-not (Test-ApimResourceSegment -Value $item['name'] -AllowRevision:($identityEntry.ResourceType -eq 'Api'))) { 'segment' } else { 'id-or-type' }
+                    $expectedType = "Microsoft.ApiManagement/service$($identityEntry.Discovery.Path -replace '/\{\w+\}', '')"
+                    $reason = if (-not (Test-ApimResourceSegment -Value $item['name'] -AllowRevision:($identityEntry.ResourceType -eq 'Api'))) { 'segment' }
+                        elseif (-not [string]::Equals([string] $item['type'], $expectedType, [StringComparison]::OrdinalIgnoreCase)) { 'type' }
+                        else { 'id' }
                     $Context['OnProgress'].Invoke('DEBUG', "[$($Context.Read.Role)] $($Entry.ResourceType) identity-mismatch reason=$reason")
                 }
                 return $result
+            } elseif ($item['id'].Contains('%') -and $identityEntry.Discovery.Path) {
+                $suffix = $identityEntry.Discovery.Path
+                foreach ($slot in $route.Keys) { $suffix = $suffix.Replace("{$slot}", $route[$slot]) }
+                $canonicalId = "$serviceId$suffix/$($item['name'])"
             }
             if (-not $seen.Add($canonicalId)) {
                 $result.Code = $errors.DuplicateIdentity
@@ -288,7 +303,7 @@ function Read-InventoryScope {
                 return $result
             }
             if ($Parent) { $resource.ParentId = $Parent.ArmId }
-            if ($Entry.IdentityKind -eq 'RelatedResource') { $resource.ArmId = $canonicalId }
+            if ($Entry.IdentityKind -eq 'RelatedResource' -or $canonicalId -cne $item['id']) { $resource.ArmId = $canonicalId }
             $projected.Add($resource)
         }
         $Data.Value = $projected.ToArray()
