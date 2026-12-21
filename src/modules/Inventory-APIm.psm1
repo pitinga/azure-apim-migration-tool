@@ -43,13 +43,14 @@ function Test-ResourceIdentity {
 }
 
 function ConvertTo-InventoryResource {
-    param($Entry, $Records, $ServiceId, $Settings, [ref] $Failure, $Hints)
+    param($Entry, $Records, $ServiceId, $Settings, [ref] $Failure, $Hints, $FailureField = $null)
     $metadata = [ordered]@{}
     $references = [ordered]@{}
     $availability = [ordered]@{}
     # A schema stub alone cannot establish that the detail body was available.
     if ($Entry.ResourceType -in 'ServiceSchema','ApiSchema') {
         $Failure.Value = $Settings.Errors.MissingField
+        if ($null -ne $FailureField) { $FailureField.Value = 'properties.document' }
         $document = Get-InventoryLeaf $Records[-1] 'properties.document'
         if ($Entry.ResourceType -eq 'ApiSchema' -and $null -eq $document) {
             $document = Get-InventoryLeaf $Records[-1] 'properties.value'
@@ -75,10 +76,14 @@ function ConvertTo-InventoryResource {
             $Failure.Value = $Settings.Errors.InvalidField
             $candidate = Get-InventoryLeaf $record $path
             if ($null -eq $candidate) { continue }
-            if (-not (Test-InventoryScalar -Path $path -Value $candidate -ServiceId $ServiceId)) { return }
+            if (-not (Test-InventoryScalar -Path $path -Value $candidate -ServiceId $ServiceId)) {
+                if ($null -ne $FailureField) { $FailureField.Value = $path }
+                return
+            }
             if ($null -ne $value -and -not [object]::Equals($candidate,$value)) {
                 if (-not $allowDetailOverride) {
                     $Failure.Value = $Settings.Errors.ConflictingField
+                    if ($null -ne $FailureField) { $FailureField.Value = $path }
                     return
                 }
             }
@@ -87,6 +92,7 @@ function ConvertTo-InventoryResource {
         if ($null -eq $value) {
             if ($path -in $Entry.RequiredFields) {
                 $Failure.Value = $Settings.Errors.MissingField
+                if ($null -ne $FailureField) { $FailureField.Value = $path }
                 return
             }
             $availability[$path] = $Settings.Availability.Missing
@@ -95,6 +101,7 @@ function ConvertTo-InventoryResource {
         if ($path -in $Entry.MemoryOnlyFields) {
             if ($path -eq 'properties.value') {
                 $Failure.Value = $Settings.Errors.InvalidPolicy
+                if ($null -ne $FailureField) { $FailureField.Value = $path }
                 foreach ($hint in Get-ApimPolicyReference -Xml $value) {
                     $hint.From = $Records[0]['id']
                     $hint.Evidence = 'Policy'
@@ -242,6 +249,10 @@ function Read-InventoryScope {
                 if (-not ($matchedTop -or $matchedParent)) { return $result }
                 $canonicalId = "$serviceId$($identityEntry.Discovery.Path)/$($item['name'])"
             } elseif (-not (Test-ResourceIdentity -Record $item -Entry $identityEntry -ServiceId $serviceId -Bindings $route)) {
+                if ($Context.ContainsKey('OnProgress') -and $null -ne $Context['OnProgress']) {
+                    $reason = if (-not (Test-ApimResourceSegment -Value $item['name'] -AllowRevision:($identityEntry.ResourceType -eq 'Api'))) { 'segment' } else { 'id-or-type' }
+                    $Context['OnProgress'].Invoke('DEBUG', "[$($Context.Read.Role)] $($Entry.ResourceType) identity-mismatch reason=$reason")
+                }
                 return $result
             }
             if (-not $seen.Add($canonicalId)) {
@@ -266,12 +277,13 @@ function Read-InventoryScope {
                 $records += $detail
             }
             $failure = $null
+            $failureField = $null
             $result.Code = $errors.InvalidField
-            $resource = ConvertTo-InventoryResource -Entry $entry -Records $records -ServiceId $serviceId -Settings $settings -Failure ([ref]$failure) -Hints $Context.Hints
+            $resource = ConvertTo-InventoryResource -Entry $entry -Records $records -ServiceId $serviceId -Settings $settings -Failure ([ref]$failure) -Hints $Context.Hints -FailureField ([ref]$failureField)
             if ($null -eq $resource) {
                 $result.Code = $failure
                 if ($Context.ContainsKey('OnProgress') -and $null -ne $Context['OnProgress']) {
-                    $Context['OnProgress'].Invoke('DEBUG', "[$($Context.Read.Role)] $($Entry.ResourceType) projection=$failure")
+                    $Context['OnProgress'].Invoke('DEBUG', "[$($Context.Read.Role)] $($Entry.ResourceType) projection=$failure field=$failureField")
                 }
                 return $result
             }
@@ -348,6 +360,9 @@ function Read-InventoryType {
     $result.Code = $errors.ParentIncomplete
     if (-not $Side.Resources.Contains($Entry.ParentType)) { return $result }
     $parents = $Side.Resources[$Entry.ParentType]
+    if ($Entry.ResourceType -eq 'GroupMember') {
+        $parents = @($parents | Where-Object { $_.Metadata['properties.type'] -cne 'external' })
+    }
     if ($Entry.ParentType -eq 'Api') {
         if ($Entry.ResourceType -eq 'ApiRevision') {
             $parents = @($parents | Where-Object { $_.LocalId -notlike '*;rev=*' })

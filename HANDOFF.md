@@ -459,3 +459,11 @@ License; remaining runtime/dependency compatibility and extended REST contracts;
   - `src/modules/Inventory-Fields.psm1` (`Test-InventoryScalar`): accepted empty `properties.displayName` and trailing `/` on `properties.scope`.
   - `src/modules/Inventory-Output.psm1` & `src/modules/Inventory-APIm.psm1`: added secret-safe `-OnErrorDetail` and `[DEBUG]` HTTP/projection failure diagnostics.
 - **Verification**: `Test-ResourceCatalog.ps1` (`9/9`), `PSScriptAnalyzer 1.25.0` (`0` findings), Pester `6.3.0` (`366/366` passed, `0` failed, `13` Linux-only skips, `99.49%` coverage).
+
+## 2026-12-21 — `OUTPUT_FAILED` root-scope edge fix, `GroupMember` external-group filter & `[DEBUG]` field/identity diagnostics
+
+- **Root-cause fixes from live M3-8 run**:
+  - `src/modules/Relationships.psm1` (`Resolve-ApimRelationship`): normalized root/trailing-slash `Subscription.properties.scope` (`/` and `$ServiceId/`) to `$ServiceId` (`AllApis`, `RESOLVED`), resolving `OUTPUT_FAILED: Invalid segment.` in `Assert-ScopedId`.
+  - `src/modules/Inventory-APIm.psm1` (`Read-InventoryType`): skipped `external` AAD groups (`properties.type -cne 'external'`) when listing `GroupMember`, preventing HTTP 400 on `GET /groups/{id}/users`.
+  - `src/modules/Inventory-APIm.psm1` (`ConvertTo-InventoryResource`, `Read-InventoryScope`): added secret-safe `[DEBUG]` `field=<path>` and `identity-mismatch reason=<segment|id-or-type>` diagnostics (zero values/IDs).
+- **Verification**: `Test-ResourceCatalog.ps1` (`9/9`), `PSScriptAnalyzer 1.25.0` (`0` findings), Pester `6.3.0` (`366/366` passed across all 20 files, `0` failed, `13` Linux-only skips, `100%` coverage on all 17 cross-platform modules).

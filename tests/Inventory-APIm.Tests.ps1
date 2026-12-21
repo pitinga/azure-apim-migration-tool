@@ -377,6 +377,41 @@ Describe 'Inventory and GET transport integration' {
             (Test-InventoryScalar -Path 'properties.scope' -Value "$svc/apis/" -ServiceId $svc) | Should -BeTrue
             (Test-InventoryScalar -Path 'properties.scope' -Value '/' -ServiceId $svc) | Should -BeTrue
             (Test-InventoryScalar -Path 'properties.displayName' -Value '' -ServiceId $svc) | Should -BeTrue
+
+            # 5. GroupMember skips external groups
+            Mock -ModuleName Inventory-APIm Invoke-ApimInventoryRead {
+                $Data.Value = @(@{ id = "$svc/users/u-1"; name = 'u-1'; type = 'Microsoft.ApiManagement/service/users' })
+                return [pscustomobject]@{ Status = 'COMPLETE'; Code = $null; Pages = 1 }
+            }
+            $sideGroups = [ordered]@{
+                Resources = [ordered]@{
+                    Group = @(
+                        [pscustomobject]@{ ArmId = "$svc/groups/g-ext"; LocalId = 'g-ext'; Metadata = @{ 'properties.type' = 'external' } }
+                        [pscustomobject]@{ ArmId = "$svc/groups/g-cus"; LocalId = 'g-cus'; Metadata = @{ 'properties.type' = 'custom' } }
+                    )
+                }
+            }
+            $gmData = $null
+            $gmRes = Read-InventoryType -Context $ctx -Entry $entries['GroupMember'] -Side $sideGroups -Data ([ref]$gmData)
+            $gmRes.State | Should -BeExactly 'COMPLETE'
+            $gmRes.ItemCount | Should -Be 1
+            $gmData[0].ParentId | Should -BeExactly "$svc/groups/g-cus"
+
+            # 6. Safe DEBUG identity-mismatch reason (segment vs id-or-type)
+            $dbgEvents = [Collections.Generic.List[string]]::new()
+            $ctx.OnProgress = { param($lvl, $msg) $dbgEvents.Add("${lvl}:$msg") }
+            Mock -ModuleName Inventory-APIm Invoke-ApimInventoryRead {
+                $Data.Value = @(@{ id = "$svc/tags/bad tag"; name = 'bad tag'; type = 'Microsoft.ApiManagement/service/tags' })
+                return [pscustomobject]@{ Status = 'COMPLETE'; Code = $null; Pages = 1 }
+            }
+            (Read-InventoryScope -Context $ctx -Entry $entries['Tag'] -Data ([ref]$gmData)).Code | Should -BeExactly 'IDENTITY_MISMATCH'
+            Mock -ModuleName Inventory-APIm Invoke-ApimInventoryRead {
+                $Data.Value = @(@{ id = "$svc/wrong/t1"; name = 't1'; type = 'Microsoft.ApiManagement/service/tags' })
+                return [pscustomobject]@{ Status = 'COMPLETE'; Code = $null; Pages = 1 }
+            }
+            (Read-InventoryScope -Context $ctx -Entry $entries['Tag'] -Data ([ref]$gmData)).Code | Should -BeExactly 'IDENTITY_MISMATCH'
+            ($dbgEvents -join "`n") | Should -Match 'identity-mismatch reason=segment'
+            ($dbgEvents -join "`n") | Should -Match 'identity-mismatch reason=id-or-type'
         }
     }
 
@@ -391,7 +426,7 @@ Describe 'Inventory and GET transport integration' {
                 return [pscustomobject]@{ Status = 'COMPLETE'; Code = $null; Pages = 1 }
             }
             if ($Role -ceq 'Source' -and $ResourceType -ceq 'User') {
-                $Data.Value = @(@{ id = "$SourceResourceId/users/u1"; name = 'u1'; type = 'Microsoft.ApiManagement/service/users'; properties = @{ firstName = 123 } })
+                $Data.Value = @(@{ id = "$SourceResourceId/users/u1"; name = 'u1'; type = 'Microsoft.ApiManagement/service/users'; properties = @{ state = 123 } })
                 return [pscustomobject]@{ Status = 'COMPLETE'; Code = $null; Pages = 1 }
             }
             return [pscustomobject]@{ Status = 'PARTIAL'; Code = 'ACCESS_DENIED'; HttpStatus = 403; Pages = 0 }
@@ -411,6 +446,7 @@ Describe 'Inventory and GET transport integration' {
         @($eventsSeen | Where-Object { $_ -like 'OK:*' }).Count | Should -BeGreaterThan 0
         @($eventsSeen | Where-Object { $_ -like 'WARN:*' }).Count | Should -BeGreaterThan 0
         @($eventsSeen | Where-Object { $_ -like 'DEBUG:*' }).Count | Should -BeGreaterThan 0
+        ($eventsSeen -join "`n") | Should -Match 'projection=INVALID_FIELD field=properties\.state'
         @($eventsSeen | Where-Object { $_ -like 'ERROR:Output validation failed: Synthetic detail.' }).Count | Should -Be 1
     }
 }
