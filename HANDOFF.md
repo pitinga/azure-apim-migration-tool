@@ -3,7 +3,7 @@
 # Handoff — Azure APIM Migration Tool
 
 ## Status
-M1 completed offline. M2-1 through M2-7 completed offline; M2-8 Copilot review gate pending. Repository initialized from a governance template. The read-only catalog, shared configuration, GET-only transport, dual logging modules, service inventory, relationship discovery, offline capability assessment, private inventory output and synthetic tests are present. No migration engine, cloud integration test or release exists yet. This document contains product-level planning only; never add real deployment information or operational evidence. License, remaining dependency versions and extended API contracts remain pending. The catalog pins the stable 2024-05-01 baseline.
+M1, M2, and M3 completed (M3-1 through M3-8, including operator-authorized non-production live POC across all 11 M3 resource types with zero deletions). Ready for M4 planning (interactive TUI selection + expanded write contracts). This document contains product-level planning only; never add real deployment information or operational evidence. License, remaining dependency versions and extended API contracts remain pending. The catalog pins the stable 2024-05-01 baseline.
 
 ## P0 — ZERO DELETIONS / NO EXCEPTIONS
 **RULE 1 — P0 / ZERO AZURE DELETIONS / NON-NEGOTIABLE.** NEVER DELETE, REMOVE, PURGE, REPLACE OR CAUSE THE LOSS OF ANY AZURE RESOURCE, APIM CONFIGURATION, DATA OR RELATIONSHIP IN EITHER INSTANCE, INCLUDING SERVICE-GENERATED RESOURCES AND ASSOCIATIONS. No exception, no override, no force flag, no cleanup, no destructive rollback, no cascade or indirect deletion, regardless of permissions, plan approval, retry, failure, or engine. Source is read-only; destination is strictly additive with approved, verified non-destructive creates or reuse of equivalent existing resources. When safety cannot be established and enforced before execution, BLOCK the affected operation. A migration may fail or remain incomplete; deletion is never an acceptable outcome.
@@ -556,3 +556,8 @@ License; remaining runtime/dependency compatibility and extended REST contracts;
   - `src/modules/Plan-Approval.psm1` (`Test-ApimRecordEquivalence`): allowed APIM service-generated `Subscription.displayName` on Target when Source `Subscription.displayName` is absent or whitespace-only, while still failing closed on any non-empty `displayName` mismatch.
   - `tests/Plan-Approval.Tests.ps1`: added unit assertions covering empty vs non-empty `Subscription.displayName`.
 - **Verification**: `Test-ResourceCatalog.ps1` (`9/9`), `PSScriptAnalyzer 1.25.0` (`0` findings), Pester `6.3.0` (`371/371` passed across all 20 files, `0` failed, `13` Linux-only skips, `99.10%` coverage).
+
+## 2026-12-22 — M3 milestone closed (`M3-8` live POC complete)
+
+- **Milestone M3-8**: Operator-authorized non-production live POC validated end-to-end across all 11 M3 resource types (`NamedValue`, `User` including preserved `Aad` identities and built-in `User/1`, `Group`, `GroupMember`, `Api`, `ApiPolicy`, `Operation`, `Product`, `ProductGroupLink`, `ProductApiLink`, and `Subscription` with dual-key preservation), including post-migration validation (`MATCH`), idempotent rerun (`0` new writes), and zero Azure deletions (Rule 1).
+- **Next**: Merge `feature/m3-execution-poc` into `main` and open `feature/m4-tui-and-extended-contracts` for M4 planning.
