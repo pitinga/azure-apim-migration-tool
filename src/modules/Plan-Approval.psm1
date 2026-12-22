@@ -541,6 +541,8 @@ function Invoke-ApimExecutionPreflight {
         $null -eq $Context['Review'] -or $null -eq $Context['ExecutionItems']) {
         throw $settings.Planning.ApprovalFailed
     }
+    $Context['PreflightPassed'] = $false
+    $Context['PlanItems'] = @()
     $review = $Context['Review']
     $srcSvc = $review.SourceServiceId
     $tgtSvc = $review.TargetServiceId
@@ -645,6 +647,13 @@ function Invoke-ApimExecutionPreflight {
                         if (-not [string]::IsNullOrWhiteSpace($srcEmail) -and $tgtUserEmails.ContainsKey($srcEmail) -and ($tgtUserEmails[$srcEmail] -cne $item.TargetId)) {
                             if ($null -ne $OnProgress) { $OnProgress.Invoke('ERROR', '[Preflight] User email conflict on Target (code=EMAIL_CONFLICT; another Target user already owns this email under a different userId)') }
                             return [pscustomobject]@{ Status = $settings.Execution.Blocked; Code = $codes.EmailConflict; Executable = $false; PreflightPassed = $false; CreateCount = 0; SkipCount = 0; PlanItems = @() }
+                        }
+                    }
+                    if ($item.Type -ceq 'User') {
+                        $blockCode = Get-ApimUserCreateBlockCode -SourceResourceId $srcSvc -TargetResourceId $tgtSvc -Properties $srcLive.Record['properties'] -TokenCache $TokenCache -Overrides $Overrides
+                        if ($blockCode) {
+                            if ($null -ne $OnProgress) { $OnProgress.Invoke('ERROR', "[Preflight] User creation blocked (code=$blockCode). Check source and target identity configuration.") }
+                            return [pscustomobject]@{ Status = $settings.Execution.Blocked; Code = $blockCode; Executable = $false; PreflightPassed = $false; CreateCount = 0; SkipCount = 0; PlanItems = @() }
                         }
                     }
                     $action = 'Create'

@@ -212,6 +212,11 @@ function Get-ApimConfiguration {
             UncertainWriteOutcome = 'UNCERTAIN_WRITE_OUTCOME'
             OverwriteSuspected = 'OVERWRITE_SUSPECTED'
             EmailConflict = 'EMAIL_CONFLICT'
+            UnsafeUserState = 'UNSAFE_USER_STATE'
+            InvalidUserIdentity = 'INVALID_USER_IDENTITY'
+            IdentityProviderUnsupported = 'IDENTITY_PROVIDER_UNSUPPORTED'
+            IdentityProviderUnverified = 'IDENTITY_PROVIDER_UNVERIFIED'
+            IdentityProviderMismatch = 'IDENTITY_PROVIDER_MISMATCH'
         }
     }
 }

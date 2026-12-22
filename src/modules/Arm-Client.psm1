@@ -232,11 +232,12 @@ function Invoke-ApimInventoryRead {
         $source = Resolve-ApimServiceIdentity $SourceResourceId
         $target = Resolve-ApimServiceIdentity $TargetResourceId
         if ($source.Path -eq $target.Path -or $Role -notmatch '\A(?:Source|Target)\z' -or
-            $Operation -cnotmatch '\A(?:Discovery|Detail)\z') { return $result }
+            $Operation -cnotmatch '\A(?:Discovery|Detail|Preflight)\z') { return $result }
         $selected, $peer = if ($Role -eq 'Source') { $source, $target } else { $target, $source }
         $catalog = Get-ApimResourceCatalog
         $requestedType = $ResourceType
-        $entry = $catalog.Resources.Where({ [string]::Equals($_.ResourceType,$requestedType,[StringComparison]::Ordinal) }, 'First') | Select-Object -First 1
+        $readEntries = @(if ($Operation -ceq 'Preflight') { $catalog.UserIdentityPreflight } else { $catalog.Resources })
+        $entry = $readEntries.Where({ [string]::Equals($_.ResourceType,$requestedType,[StringComparison]::Ordinal) }, 'First') | Select-Object -First 1
         if ($null -eq $entry -or $entry.AssessmentOnly -or $entry.ContractStatus -ne 'Documented' -or
             $null -eq $entry[$Operation] -or $catalog.Method -cne [Net.Http.HttpMethod]::Get.Method) {
             $result.Status = $states.NotImplemented
@@ -291,6 +292,88 @@ function Invoke-ApimInventoryRead {
     } finally {
         if ($null -ne $client) { $client.Dispose() }
         if ($null -ne $token) { $token.Dispose() }
+    }
+}
+
+function Test-AadTenantLabel {
+    param($Value)
+    if ($Value -isnot [string]) { return $false }
+    $id = [guid]::Empty
+    if ([guid]::TryParseExact($Value,'D',[ref]$id)) { return $id -ne [guid]::Empty }
+    return $Value -cmatch '\A(?i:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?i:[a-z]{2,63})\z'
+}
+
+function Get-AadProviderEvidence {
+    param($Record,[string] $ServiceId,$Contract,[switch] $Target)
+    if ($Record -isnot [System.Collections.IDictionary] -or
+        $Record['id'] -isnot [string] -or $Record['name'] -isnot [string] -or $Record['type'] -isnot [string] -or
+        -not [string]::Equals($Record['id'],($ServiceId + $Contract.Preflight.Path),[StringComparison]::OrdinalIgnoreCase) -or
+        -not [string]::Equals($Record['name'],$Contract.ProviderName,[StringComparison]::OrdinalIgnoreCase) -or
+        -not [string]::Equals($Record['type'],$Contract.ArmType,[StringComparison]::OrdinalIgnoreCase)) { return $null }
+    $props = $Record['properties']
+    if ($props -isnot [System.Collections.IDictionary] -or $props['type'] -isnot [string] -or
+        -not [string]::Equals($props['type'],$Contract.ProviderName,[StringComparison]::OrdinalIgnoreCase)) { return $null }
+    $appId = [guid]::Empty
+    if ($props['clientId'] -isnot [string] -or -not [guid]::TryParseExact($props['clientId'],'D',[ref]$appId) -or $appId -eq [guid]::Empty) { return $null }
+    $authority = $props['authority']
+    if ($authority -isnot [string] -or -not ([string[]]$Contract.AuthorityHosts).Contains($authority.ToLowerInvariant())) { return $null }
+    if ($Target -and ($props['clientLibrary'] -isnot [string] -or $Contract.TargetClientLibraries -cnotcontains $props['clientLibrary'])) { return $null }
+    # Without Graph or a trusted tenant mapping, do not resolve domain/GUID aliases
+    # or infer a user's tenant from an opaque identity ID.
+    $tenants = $props['allowedTenants']
+    if ($tenants -isnot [array] -or $tenants.Count -ne 1 -or -not (Test-AadTenantLabel $tenants[0])) { return $null }
+    $tenant = $tenants[0]
+    $signin = $props['signinTenant']
+    if ($null -ne $signin -and ($signin -isnot [string] -or
+        ($signin.Length -ne 0 -and -not [string]::Equals($signin,$tenant,[StringComparison]::OrdinalIgnoreCase)))) { return $null }
+    return @{ Tenant = $tenant.ToLowerInvariant(); Authority = $authority.ToLowerInvariant() }
+}
+
+function Get-ApimUserCreateBlockCode {
+    <#
+    .SYNOPSIS
+        Returns a fixed failure code or null for a candidate new user.
+    .DESCRIPTION
+        Reads only the cataloged Entra provider configuration on each side. Checks
+        configured single-tenant compatibility, not the user's actual tenant or login.
+        Never returns provider configuration, secrets or identifiers.
+    #>
+    [OutputType([string])]
+    param([string] $SourceResourceId,[string] $TargetResourceId,$Properties,[hashtable] $TokenCache = $null,[object] $Overrides = @{})
+    $settings = Get-ApimConfiguration -Overrides $Overrides
+    $codes = $settings.Errors
+    $contract = (Get-ApimResourceCatalog).UserIdentityPreflight
+    try {
+        if ($Properties -isnot [System.Collections.IDictionary]) { return $codes.InvalidUserIdentity }
+        if ($Properties.Contains('state') -and ($Properties['state'] -isnot [string] -or $contract.AllowedUserStates -cnotcontains $Properties['state'])) {
+            return $codes.UnsafeUserState
+        }
+        if (-not $Properties.Contains('identities')) { return $null }
+        $identities = $Properties['identities']
+        if ($identities -isnot [array]) { return $codes.InvalidUserIdentity }
+        $providers = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        foreach ($identity in $identities) {
+            if ($identity -isnot [System.Collections.IDictionary] -or $identity.psbase.Count -ne 2 -or
+                $identity['provider'] -isnot [string] -or $identity['id'] -isnot [string] -or
+                [string]::IsNullOrWhiteSpace($identity['id']) -or $identity['id'] -match '[\p{Cc}\p{Cf}]' -or
+                -not $providers.Add($identity['provider'])) { return $codes.InvalidUserIdentity }
+            if (-not [string]::Equals($identity['provider'],$contract.LocalProviderName,[StringComparison]::OrdinalIgnoreCase) -and
+                -not [string]::Equals($identity['provider'],$contract.ProviderName,[StringComparison]::OrdinalIgnoreCase)) { return $codes.IdentityProviderUnsupported }
+        }
+        if (-not $providers.Contains($contract.ProviderName)) { return $null }
+        $evidence = @{}
+        foreach ($role in 'Source','Target') {
+            $data = $null
+            $read = Invoke-ApimInventoryRead -SourceResourceId $SourceResourceId -TargetResourceId $TargetResourceId -Role $role -ResourceType $contract.ResourceType -Operation 'Preflight' -Data ([ref]$data) -TokenCache $TokenCache -Overrides $Overrides
+            if ($read.Status -cne $settings.CollectionStates.Complete -or @($data).Count -ne 1) { return $codes.IdentityProviderUnverified }
+            $serviceId = if ($role -ceq 'Source') { $SourceResourceId } else { $TargetResourceId }
+            $evidence[$role] = Get-AadProviderEvidence -Record $data[0] -ServiceId $serviceId -Contract $contract -Target:($role -ceq 'Target')
+            if ($null -eq $evidence[$role]) { return $codes.IdentityProviderUnverified }
+        }
+        if ($evidence.Source.Tenant -cne $evidence.Target.Tenant -or $evidence.Source.Authority -cne $evidence.Target.Authority) { return $codes.IdentityProviderMismatch }
+        return $null
+    } catch {
+        return $codes.IdentityProviderUnverified
     }
 }
 
@@ -473,6 +556,10 @@ function Invoke-ApimTargetCreate {
                     return $result
                 }
             }
+            if ($contract.ResourceType -ceq 'User') {
+                $blockCode = Get-ApimUserCreateBlockCode -SourceResourceId $SourceResourceId -TargetResourceId $TargetResourceId -Properties $Properties -TokenCache $TokenCache -Overrides $Overrides
+                if ($blockCode) { $result.Code = $blockCode; return $result }
+            }
             $bodyJson = ConvertTo-Json -InputObject @{ properties = $Properties } -Depth 16 -Compress -WarningAction Stop -ErrorAction Stop
         }
         $requestHeaders = @{}
@@ -552,4 +639,4 @@ function Invoke-ApimTargetCreate {
     }
 }
 
-Export-ModuleMember -Function Invoke-ApimInventoryRead,Invoke-ApimSecretRead,Invoke-ApimTargetCreate
+Export-ModuleMember -Function Get-ApimUserCreateBlockCode,Invoke-ApimInventoryRead,Invoke-ApimSecretRead,Invoke-ApimTargetCreate

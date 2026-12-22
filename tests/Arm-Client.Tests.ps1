@@ -691,3 +691,150 @@ public sealed class SyntheticLroArmHandler : System.Net.Http.HttpMessageHandler 
         }
     }
 }
+
+Describe 'M4-5 Entra configuration and user create safety' {
+    BeforeEach {
+        $script:src = '/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/demo/providers/Microsoft.ApiManagement/service/source-demo'
+        $script:dst = $src.Replace('11111111','22222222').Replace('source-demo','target-demo')
+        $script:requests = [Collections.Generic.List[hashtable]]::new()
+        $tenant = '33333333-3333-3333-3333-333333333333'
+        $script:policies = @{
+            Source = @{ id="$src/identityProviders/Aad"; name='Aad'; type='Microsoft.ApiManagement/service/identityProviders'; properties=@{ type='aad'; authority='login.microsoftonline.com'; clientId='44444444-4444-4444-4444-444444444444'; clientLibrary='ADAL'; allowedTenants=@($tenant) } }
+            Target = @{ id="$dst/identityProviders/Aad"; name='Aad'; type='Microsoft.ApiManagement/service/identityProviders'; properties=@{ type='aad'; authority='login.microsoftonline.com'; clientId='55555555-5555-5555-5555-555555555555'; clientLibrary='MSAL-2'; allowedTenants=@($tenant); signinTenant=$tenant; clientSecret='SyntheticSecretMustNotLeak' } }
+        }
+        $script:statusOverride = $null
+        $script:props = @{ email='synthetic@example.invalid'; firstName='Sample'; lastName='User'; state='active'; identities=@(@{ provider='Aad'; id='SyntheticOpaqueId' }) }
+        $script:writeArgs = @{ SourceResourceId=$src; TargetResourceId=$dst; ResourceType='User'; Identifiers=@{userId='u1'}; PlanItem=@{Approved=$true;PreflightVerified=$true;Decision='APPROVE_EXECUTION_ADDITIVE_ONLY';Action='Create';ResourceType='User';TargetArmId="$dst/users/u1"}; Properties=$props; Overrides=@{MaxRetries=0} }
+        Mock -ModuleName Arm-Client Get-ApimReadToken { [Net.NetworkCredential]::new('', 'SyntheticToken').SecurePassword }
+        Mock -ModuleName Arm-Client Invoke-ArmGuardedHttp {
+            $script:requests.Add(@{ Method=$Method; Address=$Address.ToString(); Body=$Body; Headers=$Headers })
+            if ($Method -ceq 'PUT') { return @{ Status=201; Body='{}' } }
+            if ($script:statusOverride) { return @{ Status=$script:statusOverride; Body='{}' } }
+            $role = if ($Address.AbsolutePath -match '/source-demo/') { 'Source' } else { 'Target' }
+            return @{ Status=200; Body=($script:policies[$role] | ConvertTo-Json -Depth 10 -Compress) }
+        }
+    }
+
+    It 'checks only pinned singleton GET routes on each side before a user PUT with unchanged identity' {
+        $result = Invoke-ApimTargetCreate @writeArgs
+        $result.Status | Should -BeExactly CREATED
+        $requests.Count | Should -Be 3
+        @($requests.Method) | Should -BeExactly @('GET','GET','PUT')
+        $requests[0].Address | Should -BeExactly "https://management.azure.com$src/identityProviders/aad?api-version=2024-05-01"
+        $requests[1].Address | Should -BeExactly "https://management.azure.com$dst/identityProviders/aad?api-version=2024-05-01"
+        $requests[2].Address | Should -BeExactly "https://management.azure.com$dst/users/u1?notify=false&api-version=2024-05-01"
+        $requests[2].Headers['If-None-Match'] | Should -BeExactly '*'
+        ($requests[2].Body | ConvertFrom-Json).properties.identities[0].id | Should -BeExactly 'SyntheticOpaqueId'
+        ($result | ConvertTo-Json) | Should -Not -Match 'Synthetic|33333333|44444444|55555555'
+        $requests[2].Body | Should -Not -Match 'SyntheticSecretMustNotLeak|33333333|55555555'
+    }
+
+    It 'allows a domain tenant label when both sides use the identical label' {
+        foreach ($role in 'Source','Target') {
+            $policies[$role].properties.allowedTenants = @('tenant.example.invalid')
+            $policies[$role].properties.signinTenant = 'TENANT.EXAMPLE.INVALID'
+        }
+        (Invoke-ApimTargetCreate @writeArgs).Status | Should -BeExactly CREATED
+    }
+
+    It 'does not extend inventory discovery or provider write/secret routes' {
+        $d = $null
+        $argsRead = @{ SourceResourceId=$src; TargetResourceId=$dst; Role='Target'; ResourceType='AadIdentityProvider'; Data=[ref]$d }
+        (Invoke-ApimInventoryRead @argsRead).Code | Should -Be UNVERIFIED_OPERATION
+        (Invoke-ApimInventoryRead @argsRead -Operation Preflight -Identifiers @{extra='aad'}).Code | Should -Be INVALID_INPUT
+        $argsRead.ResourceType = 'User'
+        (Invoke-ApimInventoryRead @argsRead -Operation Preflight).Code | Should -Be UNVERIFIED_OPERATION
+        $argsRead.ResourceType = 'AadIdentityProvider'
+        (Invoke-ApimInventoryRead @argsRead -Operation Preflight).Status | Should -Be COMPLETE
+        $requests.Count | Should -Be 1
+        $requests[0].Method | Should -BeExactly GET
+    }
+
+    It 'blocks destructive or unknown user states and malformed or unsupported identities before any transport' {
+        (Get-ApimUserCreateBlockCode -SourceResourceId $src -TargetResourceId $dst -Properties $null) | Should -BeExactly INVALID_USER_IDENTITY
+        foreach ($state in 'deleted','DELETED','unknown',42,$null) {
+            $props.state = $state
+            (Invoke-ApimTargetCreate @writeArgs).Code | Should -BeExactly UNSAFE_USER_STATE
+        }
+        $props.state = 'active'
+        foreach ($invalid in @(
+            @{ identities = $null }, @{ identities = 'Aad' }, @{ identities = @('Aad') },
+            @{ identities = @(@{provider='Aad';id=42}) }, @{ identities = @(@{provider='Aad';id=''}) },
+            @{ identities = @(@{provider='Aad';id='opaque';extra='bad'}) },
+            @{ identities = @(@{provider='Aad';id='opaque'},@{provider='aad';id='other'}) }
+        )) {
+            $props.identities = $invalid.identities
+            (Invoke-ApimTargetCreate @writeArgs).Code | Should -BeExactly INVALID_USER_IDENTITY
+        }
+        $props.identities = @(@{provider='AadB2C';id='opaque'})
+        (Invoke-ApimTargetCreate @writeArgs).Code | Should -BeExactly IDENTITY_PROVIDER_UNSUPPORTED
+        $requests.Count | Should -Be 0
+        Should -Invoke Get-ApimReadToken -ModuleName Arm-Client -Times 0 -Exactly
+    }
+
+    It 'allows Basic or absent identities and only the safe existing user states without provider reads' {
+        foreach ($state in 'active','blocked','pending') {
+            $props.state = $state
+            $props.identities = @(@{provider='Basic';id='opaque'})
+            (Invoke-ApimTargetCreate @writeArgs).Status | Should -BeExactly CREATED
+        }
+        $props.Remove('identities')
+        (Invoke-ApimTargetCreate @writeArgs).Status | Should -BeExactly CREATED
+        $props.identities = @()
+        (Invoke-ApimTargetCreate @writeArgs).Status | Should -BeExactly CREATED
+        @($requests | Where-Object Method -NE 'PUT').Count | Should -Be 0
+    }
+
+    It 'blocks absent, denied, throttled or failed provider GET before any PUT' {
+        foreach ($code in 401,403,404,429,502) {
+            $script:statusOverride = $code
+            $result = Invoke-ApimTargetCreate @writeArgs
+            $result.Status | Should -BeExactly BLOCKED
+            $result.Code | Should -BeExactly IDENTITY_PROVIDER_UNVERIFIED
+        }
+        $requests.Count | Should -Be 5
+        @($requests | Where-Object Method -NE 'GET').Count | Should -Be 0
+    }
+
+    It 'rejects provider metadata that is incomplete, mismatched or ambiguous before PUT' {
+        $original = $policies.Target | ConvertTo-Json -Depth 10 -Compress
+        foreach ($case in @(
+            @{ field='id'; value="$src/identityProviders/Aad"; outer=$true },
+            @{ field='name'; value='Google'; outer=$true },
+            @{ field='type'; value='Microsoft.ApiManagement/service/authorizationProviders'; outer=$true },
+            @{ field='properties'; value='invalid'; outer=$true },
+            @{ field='type'; value='aadB2C'; outer=$false },
+            @{ field='clientId'; value='invalid'; outer=$false },
+            @{ field='clientId'; value='00000000-0000-0000-0000-000000000000'; outer=$false },
+            @{ field='authority'; value='https://login.microsoftonline.com'; outer=$false },
+            @{ field='clientLibrary'; value='ADAL'; outer=$false },
+            @{ field='allowedTenants'; value=@(); outer=$false },
+            @{ field='allowedTenants'; value=@('common'); outer=$false },
+            @{ field='allowedTenants'; value=@(42); outer=$false },
+            @{ field='allowedTenants'; value=@('00000000-0000-0000-0000-000000000000'); outer=$false },
+            @{ field='allowedTenants'; value=@('a.example.invalid','b.example.invalid'); outer=$false },
+            @{ field='signinTenant'; value='different.example.invalid'; outer=$false },
+            @{ field='signinTenant'; value=42; outer=$false }
+        )) {
+            $policies.Target = ConvertFrom-Json $original -AsHashtable
+            if ($case.outer) { $policies.Target[$case.field] = $case.value } else { $policies.Target.properties[$case.field] = $case.value }
+            (Invoke-ApimTargetCreate @writeArgs).Code | Should -BeExactly IDENTITY_PROVIDER_UNVERIFIED
+        }
+        $policies.Target = ConvertFrom-Json $original -AsHashtable
+        $policies.Target.properties.allowedTenants = @('66666666-6666-6666-6666-666666666666')
+        $policies.Target.properties.signinTenant = $policies.Target.properties.allowedTenants[0]
+        (Invoke-ApimTargetCreate @writeArgs).Code | Should -BeExactly IDENTITY_PROVIDER_MISMATCH
+        $policies.Target = ConvertFrom-Json $original -AsHashtable
+        $policies.Target.properties.authority = 'login.windows.net'
+        (Invoke-ApimTargetCreate @writeArgs).Code | Should -BeExactly IDENTITY_PROVIDER_MISMATCH
+        @($requests | Where-Object Method -NE 'GET').Count | Should -Be 0
+    }
+
+    It 'fails closed on an unexpected provider read exception' {
+        Mock -ModuleName Arm-Client Invoke-ApimInventoryRead { throw 'SyntheticPrivateCanary' }
+        $result = Invoke-ApimTargetCreate @writeArgs
+        $result.Code | Should -BeExactly IDENTITY_PROVIDER_UNVERIFIED
+        ($result | ConvertTo-Json) | Should -Not -Match 'SyntheticPrivateCanary'
+        $requests.Count | Should -Be 0
+    }
+}

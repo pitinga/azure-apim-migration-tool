@@ -1910,6 +1910,18 @@ function Get-ApimResourceCatalog {
             "Documentation": "policy-fragment/create-or-update"
         }
     ],
+    "UserIdentityPreflight": {
+        "ResourceType": "AadIdentityProvider",
+        "ContractStatus": "Documented",
+        "AssessmentOnly": false,
+        "Preflight": {"Path":"/identityProviders/aad","Shape":"Singleton","Documentation":"identity-provider/get"},
+        "ArmType": "Microsoft.ApiManagement/service/identityProviders",
+        "ProviderName": "Aad",
+        "LocalProviderName": "Basic",
+        "AllowedUserStates": ["active","blocked","pending"],
+        "AuthorityHosts": ["login.microsoftonline.com","login.windows.net"],
+        "TargetClientLibraries": ["MSAL","MSAL-2"]
+    },
     "SecretReadContracts": [
         {
             "ActionId": "SubscriptionListSecrets",

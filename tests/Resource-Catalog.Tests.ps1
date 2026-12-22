@@ -333,3 +333,18 @@ Describe 'M3-1, M4-3 & M4-4 P0 create-only write and secret-read contracts' {
         $catalog.ForbiddenActions | Should -Contain 'regenerateSecondaryKey'
     }
 }
+
+Describe 'M4-5 user provider preflight catalog' {
+    It 'keeps only the fixed read-only Aad preflight route outside inventory and write contracts' {
+        $c = Get-ApimResourceCatalog
+        $spec = $c.UserIdentityPreflight
+        $spec.Preflight.Path | Should -BeExactly '/identityProviders/aad'
+        $spec.Preflight.Shape | Should -BeExactly 'Singleton'
+        $spec.Preflight.Documentation | Should -BeExactly 'identity-provider/get'
+        $c.Resources.ResourceType | Should -Not -Contain $spec.ResourceType
+        $c.WriteContracts.ResourceType | Should -Not -Contain $spec.ResourceType
+        $c.SecretReadContracts.ResourceType | Should -Not -Contain $spec.ResourceType
+        $spec.AllowedUserStates | Should -BeExactly @('active','blocked','pending')
+        $spec.AllowedUserStates | Should -Not -Contain 'deleted'
+    }
+}

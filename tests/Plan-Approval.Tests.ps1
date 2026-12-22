@@ -5,6 +5,7 @@ BeforeAll {
     Import-Module "$PSScriptRoot/../src/modules/Inventory-APIm.psm1" -Force
     Import-Module "$PSScriptRoot/../src/modules/Plan-Approval.psm1" -Force
     Import-Module "$PSScriptRoot/../src/modules/Configuration.psm1" -Force
+    Import-Module "$PSScriptRoot/../src/modules/Resource-Catalog.psm1" -Force
     $settings = Get-ApimConfiguration
     $source = "/subscriptions/$([guid]::NewGuid())/resourceGroups/demo/providers/Microsoft.ApiManagement/service/source-demo"
     $script:target = $source.Replace('source-demo','target-demo')
@@ -1409,5 +1410,74 @@ Describe 'M3-4 Execution approval and read-only preflight' {
         $res.Status | Should -BeExactly 'BLOCKED'
         $res.Code | Should -BeExactly 'PREFLIGHT_DRIFT'
         ($logs -join "`n") | Should -Match 'DEBUG:\[Preflight\] Drift on Tag reason=exception'
+    }
+}
+
+Describe 'M4-5 preflight rejects unsafe new users before any plan is executable' {
+    BeforeEach {
+        $script:src = "/subscriptions/$([guid]::NewGuid())/resourceGroups/demo/providers/Microsoft.ApiManagement/service/source-demo"
+        $script:dst = $src.Replace('source-demo','target-demo')
+        $script:userProps = @{email='synthetic@example.invalid'; firstName='Sample'; lastName='User'; state='active'; identities=@(@{provider='Aad';id='SyntheticOpaqueIdentity'})}
+        $script:item = [pscustomobject]@{ SourceId="$src/users/u1"; TargetId="$dst/users/u1"; Type='User'; TargetEvidence='NOT_OBSERVED' }
+        $script:ctx = @{
+            Decision=$settings.Execution.ApprovalDecision; PlanSha256=('a' * 64)
+            SourceServiceId=$src; TargetServiceId=$dst
+            Review=@{SourceServiceId=$src;TargetServiceId=$dst;Items=@($item)}
+            ExecutionItems=@($item); SourceIndex=@{}; PreflightPassed=$false
+        }
+        $script:exists = $false
+        Mock -ModuleName Plan-Approval Invoke-ApimInventoryRead {
+            $base = if ($Role -ceq 'Source') { $SourceResourceId } else { $TargetResourceId }
+            $Data.Value = @()
+            if ($ResourceType -ceq 'Service') {
+                $Data.Value = @(@{id=$base;sku=@{name='StandardV2'}})
+            } elseif ($ResourceType -ceq 'User') {
+                if ($Role -ceq 'Source' -or $script:exists) {
+                    $Data.Value = @(@{id="$base/users/u1";properties=$script:userProps})
+                } elseif ($Operation -ceq 'Detail') {
+                    return @{Status='NOT_FOUND';Code='MISSING_RESOURCE';Pages=0}
+                }
+            }
+            return @{Status='COMPLETE';Code=$null;Pages=1}
+        }
+    }
+
+    It 'propagates the static provider code, clears previously ready context and never exposes identity metadata' {
+        Mock -ModuleName Plan-Approval Get-ApimUserCreateBlockCode { return $null }
+        $pass = Invoke-ApimExecutionPreflight -Context $ctx
+        $pass.Status | Should -BeExactly READY
+        $pass.CreateCount | Should -Be 1
+        $ctx.PreflightPassed | Should -BeTrue
+        Mock -ModuleName Plan-Approval Get-ApimUserCreateBlockCode { 'IDENTITY_PROVIDER_UNVERIFIED' }
+        $logs = [Collections.Generic.List[string]]::new()
+        $fail = Invoke-ApimExecutionPreflight -Context $ctx -OnProgress {param($level,$message) $logs.Add("$level $message")}
+        $fail.Status | Should -BeExactly BLOCKED
+        $fail.Code | Should -BeExactly IDENTITY_PROVIDER_UNVERIFIED
+        $fail.Executable | Should -BeFalse
+        $fail.PlanItems.Count | Should -Be 0
+        $ctx.PreflightPassed | Should -BeFalse
+        $ctx.PlanItems.Count | Should -Be 0
+        ($logs -join ' ') | Should -Match 'IDENTITY_PROVIDER_UNVERIFIED'
+        ($logs -join ' ') | Should -Not -Match 'SyntheticOpaqueIdentity|synthetic@example.invalid|source-demo|target-demo'
+        Should -Invoke Get-ApimUserCreateBlockCode -ModuleName Plan-Approval -Times 2 -Exactly
+    }
+
+    It 'does not require provider readiness for an equivalent resource already present' {
+        $script:exists = $true
+        $item.TargetEvidence = 'ID_OCCUPIED'
+        Mock -ModuleName Plan-Approval Get-ApimUserCreateBlockCode { throw 'Unexpected provider check' }
+        $pass = Invoke-ApimExecutionPreflight -Context $ctx
+        $pass.Status | Should -BeExactly READY
+        $pass.SkipCount | Should -Be 1
+        $pass.CreateCount | Should -Be 0
+        Should -Invoke Get-ApimUserCreateBlockCode -ModuleName Plan-Approval -Times 0 -Exactly
+    }
+
+    It 'actually blocks a deleted user before checking providers' {
+        $userProps.state = 'deleted'
+        $res = Invoke-ApimExecutionPreflight -Context $ctx
+        $res.Code | Should -BeExactly UNSAFE_USER_STATE
+        $res.Executable | Should -BeFalse
+        $ctx.PlanItems.Count | Should -Be 0
     }
 }
