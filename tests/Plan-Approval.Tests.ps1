@@ -1255,6 +1255,16 @@ Describe 'M3-4 Execution approval and read-only preflight' {
         ($ecLogs -join "`n") | Should -Match 'ERROR:\[Preflight\] User email conflict on Target \(code=EMAIL_CONFLICT'
         ($ecLogs -join "`n") | Should -Not -Match 'shared@example\.invalid'
 
+        # User.identities equivalence allows Target service-generated Basic alongside preserved Aad, but rejects missing/wrong Aad
+        $userContract = (Get-ApimResourceCatalog).WriteContracts | Where-Object { $_.ResourceType -ceq 'User' } | Select-Object -First 1
+        $uSrc = @{ properties = @{ email = 'aad@example.invalid'; firstName = 'A'; lastName = 'B'; state = 'active'; identities = @(@{ provider = 'Aad'; id = 'oid-1' }) } }
+        $uTgtPlusBasic = @{ properties = @{ email = 'aad@example.invalid'; firstName = 'A'; lastName = 'B'; state = 'active'; identities = @(@{ provider = 'Aad'; id = 'oid-1' }, @{ provider = 'Basic'; id = 'oid-1' }) } }
+        $uTgtOnlyBasic = @{ properties = @{ email = 'aad@example.invalid'; firstName = 'A'; lastName = 'B'; state = 'active'; identities = @(@{ provider = 'Basic'; id = 'oid-1' }) } }
+        $uTgtWrongAad = @{ properties = @{ email = 'aad@example.invalid'; firstName = 'A'; lastName = 'B'; state = 'active'; identities = @(@{ provider = 'Aad'; id = 'oid-other' }, @{ provider = 'Basic'; id = 'oid-1' }) } }
+        (Test-ApimRecordEquivalence -SourceRecord $uSrc -TargetRecord $uTgtPlusBasic -Contract $userContract -SourceServiceId $source -TargetServiceId $script:target) | Should -BeTrue
+        (Test-ApimRecordEquivalence -SourceRecord $uSrc -TargetRecord $uTgtOnlyBasic -Contract $userContract -SourceServiceId $source -TargetServiceId $script:target) | Should -BeFalse
+        (Test-ApimRecordEquivalence -SourceRecord $uSrc -TargetRecord $uTgtWrongAad -Contract $userContract -SourceServiceId $source -TargetServiceId $script:target) | Should -BeFalse
+
         # Target User Discovery ACCESS_DENIED and exception fail closed cleanly
         Mock -ModuleName Plan-Approval Invoke-ApimInventoryRead {
             $base = if ($Role -eq 'Source') { $SourceResourceId } else { $TargetResourceId }

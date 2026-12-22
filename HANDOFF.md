@@ -541,3 +541,11 @@ License; remaining runtime/dependency compatibility and extended REST contracts;
   - `src/Azure-APIm-Migration-Tool.ps1`: replaced raw PowerShell exception stack trace on failure with a clean `[ERROR]` console log (`$failure ($detail)`), preserving stderr contract and exiting with code `1`.
   - `tests/Plan-Approval.Tests.ps1`: updated `[ERROR]` log assertions for stale inventory and unapproved execution state.
 - **Verification**: `Test-ResourceCatalog.ps1` (`9/9`), `PSScriptAnalyzer 1.25.0` (`0` findings), Pester `6.3.0` (`371/371` passed across all 20 files, `0` failed, `13` Linux-only skips, `99.09%` coverage).
+
+## 2026-12-22 — Validation/equivalence parity for built-in `User/1` & APIM `StandardV2` `User.identities` (`Aad,Basic`)
+
+- **Equivalence & validation fixes**:
+  - `src/modules/Plan-Approval.psm1` (`Test-ApimRecordEquivalence`): allowed Target `User.identities` to contain service-generated `Basic` entries alongside preserved non-`Basic` (`Aad`) identities when Source has no `Basic` identity, while still failing closed if any Source identity is missing or altered.
+  - `src/modules/Validate-Migration-APIm.psm1` (`Invoke-ApimMigrationValidation`): skipped `Test-ApimRecordEquivalence` for built-in system `User/1` (matching `Invoke-ApimExecutionPreflight`) and emitted `[WARN] [Validate] Drift on <Type>` on real drift.
+  - `tests/Plan-Approval.Tests.ps1` & `tests/Validate-Migration.Tests.ps1`: added unit tests for `User.identities` (`Aad` vs `Aad,Basic`, missing/wrong `Aad`), built-in `User/1` `MATCH`, and `[WARN]` drift progress output.
+- **Verification**: `Test-ResourceCatalog.ps1` (`9/9`), `PSScriptAnalyzer 1.25.0` (`0` findings), Pester `6.3.0` (`371/371` passed across all 20 files, `0` failed, `13` Linux-only skips, `99.10%` coverage).

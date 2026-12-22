@@ -139,8 +139,10 @@ function Invoke-ApimMigrationValidation {
                 $missing++
                 continue
             }
-            if (-not (Test-ApimRecordEquivalence -SourceRecord $srcLive.Record -TargetRecord $tgtLive.Record -Contract $wc -SourceServiceId $srcSvc -TargetServiceId $tgtSvc -IncludeApiType)) {
+            $isBuiltInAdminUser = ($item.Type -ceq 'User') -and ([string]$ids['userId'] -ceq '1')
+            if (-not $isBuiltInAdminUser -and -not (Test-ApimRecordEquivalence -SourceRecord $srcLive.Record -TargetRecord $tgtLive.Record -Contract $wc -SourceServiceId $srcSvc -TargetServiceId $tgtSvc -IncludeApiType)) {
                 $drift++
+                if ($null -ne $OnProgress) { $OnProgress.Invoke('WARN', "[Validate] Drift on $($item.Type)") }
                 continue
             }
             if ($item.Type -ceq 'Subscription') {

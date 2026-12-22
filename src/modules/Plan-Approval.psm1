@@ -455,7 +455,19 @@ function Test-ApimRecordEquivalence {
         if ($srcHas -ne $tgtHas) { return $false }
         $sNorm = ConvertTo-CanonicalEquivalenceValue -Value $srcProps[$key] -PropertyName $key -ResourceType $Contract.ResourceType -SourceServiceId $SourceServiceId -TargetServiceId $TargetServiceId
         $tNorm = ConvertTo-CanonicalEquivalenceValue -Value $tgtProps[$key] -PropertyName $key -ResourceType $Contract.ResourceType -SourceServiceId $SourceServiceId -TargetServiceId $TargetServiceId
-        if ($sNorm -cne $tNorm) { return $false }
+        if ($sNorm -cne $tNorm) {
+            if ($Contract.ResourceType -ceq 'User' -and $key -ceq 'identities') {
+                $srcHasBasic = @($srcProps[$key] | Where-Object { $_ -is [System.Collections.IDictionary] -and [string]$_['provider'] -ceq 'Basic' }).Count -gt 0
+                if (-not $srcHasBasic) {
+                    $tgtNonBasic = @($tgtProps[$key] | Where-Object { -not ($_ -is [System.Collections.IDictionary] -and [string]$_['provider'] -ceq 'Basic') })
+                    if ($tgtNonBasic.Count -gt 0) {
+                        $tNonBasicNorm = ConvertTo-CanonicalEquivalenceValue -Value $tgtNonBasic -PropertyName $key -ResourceType $Contract.ResourceType -SourceServiceId $SourceServiceId -TargetServiceId $TargetServiceId
+                        if ($sNorm -ceq $tNonBasicNorm) { continue }
+                    }
+                }
+            }
+            return $false
+        }
     }
     return $true
 }

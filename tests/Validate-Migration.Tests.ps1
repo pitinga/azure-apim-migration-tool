@@ -158,9 +158,11 @@ Describe 'M3-6 Validate-Migration-APIm read-only & secret-safe validation' {
         $script:tgtState = Get-MockLiveState 'Target'
         $script:tgtState.Api.properties.path = 'drifted-path'
         $script:tgtState.Product.properties.terms = 'Added only on target'
-        $rDrift = Invoke-ApimMigrationValidation -InventoryDirectory $invDir -LogDirectory (Get-TempValDir)
+        $valWarnMsgs = [System.Collections.Generic.List[string]]::new()
+        $rDrift = Invoke-ApimMigrationValidation -InventoryDirectory $invDir -LogDirectory (Get-TempValDir) -OnProgress { param($lvl, $msg) $valWarnMsgs.Add("$lvl`:$msg") }
         $rDrift.Status | Should -BeExactly 'DRIFT'
         $rDrift.Drift | Should -Be 2
+        ($valWarnMsgs -join "`n") | Should -Match 'WARN:\[Validate\] Drift on Api'
 
         # Key mismatch (empty or different key)
         $script:tgtState = Get-MockLiveState 'Target'
@@ -173,6 +175,23 @@ Describe 'M3-6 Validate-Migration-APIm read-only & secret-safe validation' {
         $rKeyEmpty = Invoke-ApimMigrationValidation -InventoryDirectory $invDir -LogDirectory (Get-TempValDir)
         $rKeyEmpty.Status | Should -BeExactly 'DRIFT'
         $rKeyEmpty.KeysMismatched | Should -Be 1
+
+        # Built-in User/1 with different email on Target still validates as MATCH
+        $script:tgtState = Get-MockLiveState 'Target'
+        $script:srcState.User.id = "$($script:sourceId)/users/1"
+        $script:srcState.User.name = '1'
+        $script:srcState.User.properties.email = 'src-admin@example.invalid'
+        $script:tgtState.User.id = "$($script:targetId)/users/1"
+        $script:tgtState.User.name = '1'
+        $script:tgtState.User.properties.email = 'tgt-admin@example.invalid'
+        Mock -ModuleName Validate-Migration-APIm Get-ApimSelectionReview {
+            if ($null -ne $Data) {
+                $Data.Value = [pscustomobject]@{ SourceServiceId = $script:sourceId; TargetServiceId = $script:targetId; Items = @([pscustomobject]@{ Type = 'User'; SourceId = "$($script:sourceId)/users/1"; TargetId = "$($script:targetId)/users/1" }) }
+            }
+            return [pscustomobject]@{ Status = 'APPROVED' }
+        }
+        $rBuiltinUser = Invoke-ApimMigrationValidation -InventoryDirectory $invDir -LogDirectory (Get-TempValDir)
+        $rBuiltinUser.Status | Should -BeExactly 'MATCH'
     }
 
     It 'returns INCOMPLETE on unsupported types, source/target read failures, and secret-read failures' {
