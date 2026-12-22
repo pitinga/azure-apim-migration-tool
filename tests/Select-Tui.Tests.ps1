@@ -376,9 +376,10 @@ Describe 'Select-Tui renderer and interactive loop' {
 
     It 'uses actual console defaults without sending Azure traffic and fails safely on redirected input' {
         InModuleScope Select-Tui {
-            $size = @(Get-TuiConsoleSize -Width 120 -Height 40)
+            $size = @(Get-TuiConsoleSize -ReadDimensions { @(120,40) })
             $size | Should -BeExactly @(120,40)
-            @(Get-TuiConsoleSize -Width 0 -Height 0) | Should -BeExactly @(100,30)
+            @(Get-TuiConsoleSize -ReadDimensions { @(0,0) }) | Should -BeExactly @(100,30)
+            @(Get-TuiConsoleSize -ReadDimensions { throw [IO.IOException]::new('Synthetic invalid console handle') }) | Should -BeExactly @(100,30)
         }
         $output = [IO.StringWriter]::new()
         $previous = [Console]::Out

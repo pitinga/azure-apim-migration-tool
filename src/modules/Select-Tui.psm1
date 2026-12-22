@@ -89,11 +89,13 @@ function Format-ApimTuiScreen {
 }
 
 function Get-TuiConsoleSize {
-    # The console may report zero dimensions for redirected streams. Use a
-    # bounded fallback only when the host cannot supply usable dimensions.
-    param([int] $Width = [Console]::WindowWidth, [int] $Height = [Console]::WindowHeight)
-    if ($width -le 0 -or $height -le 0) { return @(100,30) }
-    return @($width,$height)
+    # Redirected streams may report zero dimensions or throw when there is
+    # no valid console handle (notably on Windows CI).
+    param([scriptblock] $ReadDimensions = { @([Console]::WindowWidth, [Console]::WindowHeight) })
+    try { $size = @(& $ReadDimensions) }
+    catch { $size = @(0,0) }
+    if ($size[0] -le 0 -or $size[1] -le 0) { return @(100,30) }
+    return $size
 }
 
 function Invoke-ApimSelectionTui {
