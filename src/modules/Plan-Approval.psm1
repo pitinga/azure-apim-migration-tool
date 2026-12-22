@@ -431,11 +431,7 @@ function Invoke-ApimLiveResourceCheck {
 
 function ConvertTo-CanonicalEquivalenceValue {
     param([object] $Value, [string] $PropertyName, [string] $ResourceType, [string] $SourceServiceId, [string] $TargetServiceId)
-    $isServiceRelativeRef = (
-        ($ResourceType -ceq 'Subscription' -and ($PropertyName -cin 'scope','ownerId')) -or
-        ($ResourceType -ceq 'ApiRelease' -and $PropertyName -ceq 'apiId') -or
-        ($ResourceType -cin 'ServiceDiagnostic','ApiDiagnostic' -and $PropertyName -ceq 'loggerId')
-    )
+    $isServiceRelativeRef = ($ResourceType -ceq 'Subscription' -and ($PropertyName -cin 'scope','ownerId'))
     if ($isServiceRelativeRef -and $Value -is [string]) {
         foreach ($prefix in $SourceServiceId,$TargetServiceId) {
             if ($Value.StartsWith("$prefix/", [StringComparison]::OrdinalIgnoreCase)) {

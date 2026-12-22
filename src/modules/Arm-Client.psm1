@@ -456,7 +456,7 @@ function Invoke-ApimTargetCreate {
             if ($contract.ResourceType -ceq 'Group' -and $Properties.ContainsKey('type') -and [string]$Properties['type'] -ieq 'system') {
                 return $result
             }
-            if ($contract.ResourceType -cin 'ApiPolicy','OperationPolicy','ProductPolicy','PolicyFragment' -and (-not $Properties.ContainsKey('format') -or ([string]$Properties['format'] -cnotin 'rawxml','xml'))) {
+            if ($contract.ResourceType -cin 'ApiPolicy','OperationPolicy','ProductPolicy' -and (-not $Properties.ContainsKey('format') -or ([string]$Properties['format'] -cnotin 'rawxml','xml'))) {
                 return $result
             }
             if ($contract.ResourceType -ceq 'Api' -and $Properties.ContainsKey('apiType') -and [string]$Properties['apiType'] -ine 'http') {
@@ -472,12 +472,6 @@ function Invoke-ApimTargetCreate {
                 if ($Properties.ContainsKey('ownerId') -and [string]$Properties['ownerId'] -cnotmatch '\A/users/[A-Za-z0-9_.~@-]+\z') {
                     return $result
                 }
-            }
-            if ($contract.ResourceType -ceq 'ApiRelease' -and $Properties.ContainsKey('apiId') -and [string]$Properties['apiId'] -cnotmatch '\A/apis/[A-Za-z0-9_.~@;-]+\z') {
-                return $result
-            }
-            if ($contract.ResourceType -cin 'ServiceDiagnostic','ApiDiagnostic' -and $Properties.ContainsKey('loggerId') -and [string]$Properties['loggerId'] -cnotmatch '\A/loggers/[A-Za-z0-9_.~@-]+\z') {
-                return $result
             }
             $bodyJson = ConvertTo-Json -InputObject @{ properties = $Properties } -Depth 16 -Compress -WarningAction Stop -ErrorAction Stop
         }

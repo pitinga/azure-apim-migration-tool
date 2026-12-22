@@ -134,6 +134,7 @@ function Get-ApimTuiVisibleItem {
     .SYNOPSIS
         Returns the items currently matching the active type, eligibility, and text filters.
     #>
+    [OutputType([object[]])]
     [CmdletBinding()]
     param([Parameter(Mandatory)] $State)
     $list = [Collections.Generic.List[object]]::new()

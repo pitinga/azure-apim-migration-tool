@@ -220,7 +220,8 @@ Describe 'Select-TuiModel' {
         $byLocal['legacy-soap'].IneligibilityReason | Should -BeExactly 'NON_HTTP_API'
         $byLocal['sub-all'].Eligible | Should -BeFalse
         $byLocal['sub-all'].IneligibilityReason | Should -BeExactly 'ALL_APIS_SUBSCRIPTION'
-        $byLocal['be-1'].Eligible | Should -BeTrue
+        $byLocal['be-1'].Eligible | Should -BeFalse
+        $byLocal['be-1'].IneligibilityReason | Should -BeExactly 'NO_WRITE_CONTRACT'
         $byLocal['be-1'].TargetStatus | Should -BeExactly 'UNKNOWN'
         $byLocal['cert-1'].Eligible | Should -BeFalse
         $byLocal['cert-1'].IneligibilityReason | Should -BeExactly 'NO_WRITE_CONTRACT'

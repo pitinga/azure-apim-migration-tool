@@ -1,7 +1,7 @@
 #Requires -Version 7.6
 #Requires -Modules @{ ModuleName = 'Pester'; RequiredVersion = '6.3.0' }
 BeforeAll {
-    foreach ($module in 'Configuration','Resource-Catalog','Private-Storage','Azure-Authentication','Arm-Client','Inventory-APIm','Inventory-Output','Plan-Migration-APIm','Plan-Approval','Execute-Migration-APIm','Validate-Migration-APIm','Logging') {
+    foreach ($module in 'Configuration','Resource-Catalog','Private-Storage','Azure-Authentication','Arm-Client','Inventory-APIm','Inventory-Output','Plan-Migration-APIm','Plan-Approval','Execute-Migration-APIm','Validate-Migration-APIm','Logging','Select-TuiModel') {
         Import-Module "$PSScriptRoot/../src/modules/$module.psm1" -Force -ErrorAction Stop
     }
 
@@ -264,8 +264,8 @@ Describe 'M4-3 Policy and Tag additive contracts end-to-end' {
     }
 }
 
-Describe 'M4-4 Extended APIM resource write contracts end-to-end' {
-    It 'executes, validates, and idempotently reruns ApiVersionSet, ApiSchema, ApiRelease, Backend, Logger, ServiceDiagnostic, ApiDiagnostic, and PolicyFragment' {
+Describe 'M4-4 candidate contracts fail closed end-to-end' {
+    It 'inventories candidates but denies selection eligibility, execution approval and mutation' {
         $srcSub = [guid]::NewGuid().ToString('D')
         $tgtSub = [guid]::NewGuid().ToString('D')
         $tenantId = [guid]::NewGuid().ToString('D')
@@ -345,21 +345,10 @@ Describe 'M4-4 Extended APIM resource write contracts end-to-end' {
                 return ConvertTo-M4JsonResponse -Status 200 -Body @{ value = @() }
             }
 
+            # A provider may change the parent API even when the release ID is new.
             if ($req.Method.Method -ceq 'PUT' -and $role -ceq 'Target') {
-                if ($ifNoneMatch -cne '*') { return ConvertTo-M4JsonResponse -Status 400 -Body @{ error = @{ code = 'MissingIfNoneMatch' } } }
-                if ($store.Entities.ContainsKey($rel)) { return ConvertTo-M4JsonResponse -Status 412 -Body @{ error = @{ code = 'PreconditionFailed' } } }
-                $parsed = ConvertFrom-Json -InputObject $bodyText -AsHashtable -Depth 16
-                $props = @{}
-                foreach ($k in $parsed['properties'].Keys) { $props[$k] = $parsed['properties'][$k] }
-                if ($rel -match '^/apis/[^/]+$' -and $props.ContainsKey('apiType')) { $props['type'] = $props['apiType']; $props.Remove('apiType') }
-                if ($rel -match '^/apis/[^/]+/releases/[^/]+$' -and $props.ContainsKey('apiId') -and ([string]$props['apiId']).StartsWith('/')) {
-                    $props['apiId'] = "$base$($props['apiId'])"
-                }
-                if ($rel -match '(?:^/diagnostics/[^/]+$|^/apis/[^/]+/diagnostics/[^/]+$)' -and $props.ContainsKey('loggerId') -and ([string]$props['loggerId']).StartsWith('/')) {
-                    $props['loggerId'] = "$base$($props['loggerId'])"
-                }
-                $store.Entities[$rel] = @{ id = "$base$rel"; name = $rel.Split('/')[-1]; type = 'Microsoft.ApiManagement/service/resource'; properties = $props }
-                return ConvertTo-M4JsonResponse -Status 201 -Body $store.Entities[$rel]
+                $store.Entities['/apis/a1'] = @{ properties = @{ apiRevision = '2' } }
+                return ConvertTo-M4JsonResponse -Status 201 -Body @{}
             }
 
             return ConvertTo-M4JsonResponse -Status 405 -Body @{ error = @{ code = 'MethodNotAllowed' } }
@@ -381,7 +370,19 @@ Describe 'M4-4 Extended APIM resource write contracts end-to-end' {
         $invRes = $null
         $null = Invoke-ApimInventory -SourceResourceId $sourceId -TargetResourceId $targetId -Directory $invDir -Data ([ref]$invRes)
         $pairMeta = Get-Content -Raw -LiteralPath (Join-Path $invDir 'source.json') | ConvertFrom-Json
-        Write-M4PrivateJson -Path (Join-Path $invDir 'selection.json') -Value @{
+        $catalog = Get-ApimResourceCatalog
+        $candidateTypes = @($catalog.CandidateWriteContracts.ResourceType)
+        $tui = New-ApimTuiSelectionState -Directory $invDir
+        $candidateItems = @($tui.Items | Where-Object { $_.Type -in $candidateTypes })
+        @($candidateItems.Type | Sort-Object -Unique).Count | Should -Be 8
+        @($candidateItems | Where-Object Eligible).Count | Should -Be 0
+        $null = Export-ApimDefaultSelection -Directory $invDir
+        $selectionPath = Join-Path $invDir 'selection.json'
+        $defaultSelection = Get-Content -Raw -LiteralPath $selectionPath | ConvertFrom-Json
+        foreach ($candidateItem in $candidateItems) {
+            $defaultSelection.include | Should -Not -Contain $candidateItem.ArmId
+        }
+        $manualSelection = @{
             pairSha256 = $pairMeta.pairSha256
             include = @(
                 "$sourceId/apiVersionSets/vs1",
@@ -396,62 +397,42 @@ Describe 'M4-4 Extended APIM resource write contracts end-to-end' {
             exclude = @()
         }
 
+        Write-ApimPrivateFile -Path $selectionPath -Content (ConvertTo-Json -InputObject $manualSelection -Depth 6)
+
         $null = Export-ApimExecutionApproval -Directory $invDir
-        $execLog = Get-M4PrivateDirectory
-        $execRes = Invoke-ApimMigrationExecution -InventoryDirectory $invDir -LogDirectory $execLog
-        $execRes.Status | Should -BeExactly 'COMPLETE'
-        $execRes.Created | Should -Be 9
-        $execRes.Skipped | Should -Be 0
-
-        @($wireLog | Where-Object { $_.Method -cin 'DELETE','PATCH' }).Count | Should -Be 0
-        @($wireLog | Where-Object { $null -ne $_.IfMatch }).Count | Should -Be 0
-        @($wireLog | Where-Object { $_.Method -ceq 'PUT' }).Count | Should -Be 9
-
-        # Verify Backend never sends credentials/proxy and relative reference rewriting occurred
-        $bePut = $wireLog | Where-Object { $_.Method -ceq 'PUT' -and $_.Path -like '*/backends/be1' } | Select-Object -First 1
-        $beBody = ConvertFrom-Json -InputObject $bePut.Body -AsHashtable
-        $beBody.properties.ContainsKey('credentials') | Should -BeFalse
-        $beBody.properties.ContainsKey('proxy') | Should -BeFalse
-
-        $relPut = $wireLog | Where-Object { $_.Method -ceq 'PUT' -and $_.Path -like '*/releases/rel1' } | Select-Object -First 1
-        (ConvertFrom-Json -InputObject $relPut.Body -AsHashtable).properties.apiId | Should -BeExactly '/apis/a1'
-
-        $svcDiagPut = $wireLog | Where-Object { $_.Method -ceq 'PUT' -and $_.Path -like '*/service/tgt-m44/diagnostics/azuremonitor' } | Select-Object -First 1
-        (ConvertFrom-Json -InputObject $svcDiagPut.Body -AsHashtable).properties.loggerId | Should -BeExactly '/loggers/log1'
-
-        $valLog = Get-M4PrivateDirectory
-        $valRes = Invoke-ApimMigrationValidation -InventoryDirectory $invDir -LogDirectory $valLog
-        $valRes.Status | Should -BeExactly 'MATCH'
-        $valRes.Checked | Should -Be 9
-        $valRes.Matched | Should -Be 9
-        $valRes.Missing | Should -Be 0
-        $valRes.Drift | Should -Be 0
-
-        # Idempotent rerun
-        $rerunLog = Get-M4PrivateDirectory
-        $rerunRes = Invoke-ApimMigrationExecution -InventoryDirectory $invDir -LogDirectory $rerunLog
-        $rerunRes.Status | Should -BeExactly 'COMPLETE'
-        $rerunRes.Created | Should -Be 0
-        $rerunRes.Skipped | Should -Be 9
+        $context = $null
+        { Test-ApimExecutionApproval -Directory $invDir -Context ([ref]$context) } | Should -Throw -ExpectedMessage 'APPROVAL_FAILED'
+        $context | Should -BeNullOrEmpty
+        { Invoke-ApimMigrationExecution -InventoryDirectory $invDir -LogDirectory (Get-M4PrivateDirectory) } | Should -Throw -ExpectedMessage 'APPROVAL_FAILED'
+        @($wireLog | Where-Object { $_.Method -cne 'GET' }).Count | Should -Be 0
+        $state.Target.Entities.Count | Should -Be 0
     }
 
-    It 'blocks external policy fragment links and non-relative ApiRelease/Diagnostic references at last-mile guard' {
+    It 'blocks every candidate even with a valid-looking approved plan and payload before token or transport acquisition' {
         $srcId = "/subscriptions/$([guid]::NewGuid().ToString('D'))/resourceGroups/rg-s/providers/Microsoft.ApiManagement/service/s1"
         $tgtId = "/subscriptions/$([guid]::NewGuid().ToString('D'))/resourceGroups/rg-t/providers/Microsoft.ApiManagement/service/t1"
-        $dispatched = 0
-        Mock -ModuleName Arm-Client Get-ArmHandler {
-            [SyntheticM4ArmHandler]::new([Func[Net.Http.HttpRequestMessage, string, Net.Http.HttpResponseMessage]]{
-                param($r, $b)
-                $script:dispatched++
-                ConvertTo-M4JsonResponse -Status 201 -Body @{}
-            })
+        Mock -ModuleName Arm-Client Get-ApimReadToken { throw 'Unexpected token acquisition' }
+        Mock -ModuleName Arm-Client Get-ArmHandler { throw 'Unexpected transport acquisition' }
+        Mock -ModuleName Arm-Client Invoke-ArmGuardedHttp { throw 'Unexpected dispatch' }
+        $cases = @(
+            @{ Type = 'ApiVersionSet'; Ids = @{versionSetId = 'vs1'}; Path = '/apiVersionSets/vs1'; Properties = @{displayName = 'Version set'; versioningScheme = 'Segment'} }
+            @{ Type = 'ApiSchema'; Ids = @{apiId = 'a1'; schemaId = 'sc1'}; Path = '/apis/a1/schemas/sc1'; Properties = @{contentType = 'application/vnd.oai.openapi.components+json'; document = @{}} }
+            @{ Type = 'ApiRelease'; Ids = @{apiId = 'a1'; releaseId = 'r1'}; Path = '/apis/a1/releases/r1'; Properties = @{apiId = '/apis/a1;rev=2'; notes = 'Release'} }
+            @{ Type = 'Backend'; Ids = @{backendId = 'be1'}; Path = '/backends/be1'; Properties = @{url = 'https://backend.example.invalid'; protocol = 'http'} }
+            @{ Type = 'Logger'; Ids = @{loggerId = 'l1'}; Path = '/loggers/l1'; Properties = @{loggerType = 'azureMonitor'} }
+            @{ Type = 'ServiceDiagnostic'; Ids = @{diagnosticId = 'azuremonitor'}; Path = '/diagnostics/azuremonitor'; Properties = @{loggerId = '/loggers/l1'} }
+            @{ Type = 'ApiDiagnostic'; Ids = @{apiId = 'a1'; diagnosticId = 'azuremonitor'}; Path = '/apis/a1/diagnostics/azuremonitor'; Properties = @{loggerId = '/loggers/l1'} }
+            @{ Type = 'PolicyFragment'; Ids = @{id = 'pf1'}; Path = '/policyFragments/pf1'; Properties = @{format = 'rawxml'; value = '<fragment />'} }
+        )
+        foreach ($case in $cases) {
+            $planItem = @{ Approved = $true; PreflightVerified = $true; Decision = 'APPROVE_EXECUTION_ADDITIVE_ONLY'; Action = 'Create'; ResourceType = $case.Type; TargetArmId = ($tgtId + $case.Path) }
+            $result = Invoke-ApimTargetCreate -SourceResourceId $srcId -TargetResourceId $tgtId -ResourceType $case.Type -Identifiers $case.Ids -PlanItem $planItem -Properties $case.Properties
+            $result.Status | Should -BeExactly 'BLOCKED'
+            $result.Code | Should -BeExactly 'P0_GUARD_BLOCKED'
+            $result.HttpStatus | Should -BeNullOrEmpty
         }
-        $badPf = Invoke-ApimTargetCreate -SourceResourceId $srcId -TargetResourceId $tgtId -ResourceType 'PolicyFragment' -Identifiers @{ id = 'pf1' } -Properties @{ format = 'rawxml-link'; value = 'https://evil.example.invalid/pf.xml' }
-        $badPf.Status | Should -BeExactly 'BLOCKED'
-        $badRel = Invoke-ApimTargetCreate -SourceResourceId $srcId -TargetResourceId $tgtId -ResourceType 'ApiRelease' -Identifiers @{ apiId = 'a1'; releaseId = 'r1' } -Properties @{ apiId = "$srcId/apis/a1" }
-        $badRel.Status | Should -BeExactly 'BLOCKED'
-        $badDiag = Invoke-ApimTargetCreate -SourceResourceId $srcId -TargetResourceId $tgtId -ResourceType 'ServiceDiagnostic' -Identifiers @{ diagnosticId = 'azuremonitor' } -Properties @{ loggerId = "$srcId/loggers/l1" }
-        $badDiag.Status | Should -BeExactly 'BLOCKED'
-        $dispatched | Should -Be 0
+        Should -Invoke Get-ApimReadToken -ModuleName Arm-Client -Times 0 -Exactly
+        Should -Invoke Get-ArmHandler -ModuleName Arm-Client -Times 0 -Exactly
+        Should -Invoke Invoke-ArmGuardedHttp -ModuleName Arm-Client -Times 0 -Exactly
     }
 }

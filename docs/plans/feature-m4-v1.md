@@ -14,13 +14,71 @@ All M4 work preserves **Rule 0** (public-safe generic/synthetic artifacts only) 
 | Stage | Scope | Target Modules / Contracts | Acceptance Gate |
 |---|---|---|---|
 | **M4-1** | Pure offline TUI selection model (`New-ApimTuiSelectionState`, filtering, toggling, eligible quick-select, dependency closure preview via `Get-ApimSelectionReview`, atomic `selection.json` export bound to `pairSha256`) | `src/modules/Select-TuiModel.psm1`, `src/modules/Private-Storage.psm1` (`Write-ApimPrivateFile`), `src/modules/Plan-Migration-APIm.psm1` (`-SelectionOverride`) | Complete — zero Azure calls; unit-tested in `tests/Select-Tui.Tests.ps1` |
-| **M4-2** | Zero-dependency cross-platform PowerShell 7.6+ terminal UI (`-Mode Select`) with injectable I/O for headless testing | `src/modules/Select-Tui.psm1`, `src/Azure-APIm-Migration-Tool.ps1`, `scripts/Build-Distribution.ps1` | Complete — AST allowlist, `Distribution.Tests.ps1`, `PACKAGE_VERIFIED`, `>= 99.0%` coverage |
-| **M4-3** | Policy & Tag write contracts (`OperationPolicy`, `ProductPolicy`, `Tag`, `TagApiLink`, `TagProductLink`, `TagOperationLink`, `ApiTagDescription`) | `Resource-Catalog.psm1`, `Plan-Approval.psm1`, `Execute-Migration-APIm.psm1`, `Validate-Migration-APIm.psm1` | Complete — `Test-ResourceCatalog.ps1`, `Resource-Catalog.Tests.ps1`, `Plan-Approval.Tests.ps1`, `M4-ExtendedContracts.Tests.ps1` |
-| **M4-4** | Extended APIM resource write contracts (`ApiSchema`, `ApiVersionSet`, `ApiRelease`, `Backend`, `Logger`, `ServiceDiagnostic`, `ApiDiagnostic`, `PolicyFragment`) | `Resource-Catalog.psm1`, `Plan-Approval.psm1`, `Execute-Migration-APIm.psm1`, `Validate-Migration-APIm.psm1` | `Test-ResourceCatalog.ps1`, `P0-ZeroDeletion.Tests.ps1`, synthetic E2E |
-| **M4-5** | Operational hardening: preflight `IdentityProvider` verification before `User` writes with external identities; read-only `-Mode Inventory` performance improvements (`HttpClient` reuse / bounded safe parallelism) | `Plan-Approval.psm1`, `Arm-Client.psm1`, `Inventory-APIm.psm1` | `PSSA_FINDINGS=0`, Pester 0 failures, `>= 99.0%` coverage, CI green on `ubuntu-24.04` & `windows-latest` |
+| **M4-2** | Zero-dependency cross-platform PowerShell 7.6+ terminal UI (`-Mode Select`) with injectable I/O for headless testing | `src/modules/Select-Tui.psm1`, `src/Azure-APIm-Migration-Tool.ps1`, `scripts/Build-Distribution.ps1` | Implemented — AST allowlist, `Distribution.Tests.ps1`, `PACKAGE_VERIFIED`; exact coverage gate pending |
+| **M4-3** | Policy & Tag write contracts (`OperationPolicy`, `ProductPolicy`, `Tag`, `TagApiLink`, `TagProductLink`, `TagOperationLink`, `ApiTagDescription`) | `Resource-Catalog.psm1`, `Plan-Approval.psm1`, `Execute-Migration-APIm.psm1`, `Validate-Migration-APIm.psm1` | Implemented — `Test-ResourceCatalog.ps1`, `Resource-Catalog.Tests.ps1`, `Plan-Approval.Tests.ps1`, `M4-ExtendedContracts.Tests.ps1`; exact coverage gate pending |
+| **M4-4** | Extended APIM resource write contracts (`ApiSchema`, `ApiVersionSet`, `ApiRelease`, `Backend`, `Logger`, `ServiceDiagnostic`, `ApiDiagnostic`, `PolicyFragment`) | `Resource-Catalog.psm1`, `Plan-Approval.psm1`, `Execute-Migration-APIm.psm1`, `Validate-Migration-APIm.psm1` | `Test-ResourceCatalog.ps1`, `P0-ZeroDeletion.Tests.ps1`, synthetic E2E; **blocked pending individual P0 qualification** (see section 4) |
+| **M4-5** | Operational hardening: preflight `IdentityProvider` verification before `User` writes with external identities; read-only `-Mode Inventory` performance improvements (`HttpClient` reuse / bounded safe parallelism) | `Plan-Approval.psm1`, `Arm-Client.psm1`, `Inventory-APIm.psm1` | `PSSA_FINDINGS=0`, Pester 0 failures, `100%` command coverage (no skips), CI green on `ubuntu-24.04` & `windows-latest` |
 
 ## 3. P0 / Rule 1 & Security Invariants
 - **Offline selection**: `Select-TuiModel.psm1` and `Select-Tui.psm1` perform zero network or Azure CLI calls.
 - **Private storage**: `selection.json` writes go through `Private-Storage.psm1` (`Write-ApimPrivateFile`), enforcing `Assert-ApimPrivateDirectory` and `Assert-ApimPrivateAccess` before and after opening the target file, without expanding the pinned `.Delete`/`.Move`/`.ReplaceFile` AST allowlist in `tests/Security-Boundary.Tests.ps1`.
 - **Single-file packaging**: Every new module is explicitly listed in `scripts/Build-Distribution.ps1` and verified via `Distribution.Tests.ps1`.
 - **Zero Azure deletions**: Every M4-3/M4-4 write contract must enforce `If-None-Match: *`, `SkipExisting` on equivalence, and block-on-drift without overwrite or delete.
+
+## 4. M4-4 qualification gate (2026-12-22)
+
+**P0: NEVER DELETE, OVERWRITE, REPLACE, ACTIVATE, OR OTHERWISE CHANGE AN EXISTING AZURE RESOURCE AS AN INDIRECT EFFECT OF A MIGRATION.** A success response or a mocked HTTP 201 is not proof of safety.
+
+The eight M4-4 proposals are preserved in `CandidateWriteContracts` in the canonical resource catalog. They are **inventory/review only**, not members of the active `WriteContracts` allowlist. Default selection, TUI eligibility, execution approval and the last-mile ARM guard all continue to derive authority exclusively from `WriteContracts`. Manual selection or a forged approval cannot enable a candidate.
+
+| Candidate | Blocking issue / qualification required |
+|---|---|
+| ApiRelease | Making a revision current changes traffic behavior of an existing API. An absent release ID does not make this safe. Exclude activation from migration; retain release metadata in inventory. |
+| ApiVersionSet | Establish atomic create-only provider behavior and dependency ordering before API creation. |
+| ApiSchema | Establish atomic create-only behavior and parent revision isolation; distinguish schema creation from schema replacement or API import. |
+| Backend | Qualify credentials, proxy and nested external references; omission of confidential fields is not proof of equivalence. |
+| Logger | Qualify credentials and external destinations without transferring secrets into public artifacts or connecting to the original telemetry sink by accident. |
+| ServiceDiagnostic | A service-wide diagnostic can change telemetry for existing APIs. Do not enable it without proof of isolation and approved privacy constraints. |
+| ApiDiagnostic | Can alter logging or data exposure on an existing API; verify isolation and destination mapping. |
+| PolicyFragment | Verify references, secret-safe payloads and creation order ahead of dependent policies; no external policy links. |
+
+Official references (ARM 2024-05-01):
+- [API revisions and changing the current revision](https://learn.microsoft.com/en-us/azure/api-management/api-management-get-started-revise-api)
+- [API Release List By Service (revision activation and rollback semantics)](https://learn.microsoft.com/en-us/rest/api/apimanagement/api-release/list-by-service?view=rest-apimanagement-2024-05-01)
+- [API Release Create or Update](https://learn.microsoft.com/en-us/rest/api/apimanagement/api-release/create-or-update?view=rest-apimanagement-2024-05-01)
+- [API Schema Create or Update](https://learn.microsoft.com/en-us/rest/api/apimanagement/api-schema/create-or-update?view=rest-apimanagement-2024-05-01)
+- [API Version Set Create or Update](https://learn.microsoft.com/en-us/rest/api/apimanagement/api-version-set/create-or-update?view=rest-apimanagement-2024-05-01)
+- [Backend Create or Update](https://learn.microsoft.com/en-us/rest/api/apimanagement/backend/create-or-update?view=rest-apimanagement-2024-05-01)
+- [Logger Create or Update](https://learn.microsoft.com/en-us/rest/api/apimanagement/logger/create-or-update?view=rest-apimanagement-2024-05-01)
+- [Service Diagnostic Create or Update](https://learn.microsoft.com/en-us/rest/api/apimanagement/diagnostic/create-or-update?view=rest-apimanagement-2024-05-01)
+- [API Diagnostic Create or Update](https://learn.microsoft.com/en-us/rest/api/apimanagement/api-diagnostic/create-or-update?view=rest-apimanagement-2024-05-01)
+- [Policy Fragment Create or Update](https://learn.microsoft.com/en-us/rest/api/apimanagement/policy-fragment/create-or-update?view=rest-apimanagement-2024-05-01)
+
+The reviewed versioned create-or-update documentation describes `If-Match` for updates but does not establish atomic `If-None-Match: *` enforcement on these endpoints. Do not infer provider behavior from a mock, status-code check after dispatch, or a preceding GET.
+
+Next: qualify each candidate individually against P0 before moving it into the active list. A separate explicitly authorized isolated non-production validation is required if documentary evidence cannot establish safety; no live Azure access is authorized by this plan. The original 18 active M3/M4-3 contracts are unchanged by this checkpoint. This does not certify their behavior for every SKU or future provider version.
+
+### M4-4 continuation
+
+1. **M4-4.1 — Contract/risk review:** complete for the initial eight proposals; release activation disqualified.
+2. **M4-4.2 — Preventive gate:** separate candidate and active contracts; keep candidate operations unavailable to execution.
+3. **M4-4.3 — Offline regression:** validate the catalog, default selection, TUI, execution approval, direct boundary, existing M4-3 contracts and package.
+4. **M4-4.4 — Qualification and exact coverage:** pending. Qualify eligible candidates separately, restore 100% command coverage without excluding untested code, and verify both CI platforms. Leave unsafe candidates disabled.
+
+### M4-5 continuation (not implemented in this checkpoint)
+
+- **M4-5.1:** investigate target identity-provider read contracts and fail-closed preflight for external user identities.
+- **M4-5.2:** implement and test identity-provider verification without writing identity-provider configuration or exposing identity/tenant data.
+- **M4-5.3:** profile read-only inventory, then qualify safe client reuse and bounded concurrency without changing request scope or authorization.
+- **M4-5.4:** complete offline regression, exact coverage, CI matrix and independent review before milestone closure.
+
+#### M4-5.1 — Initial read-contract research
+
+The existing `CredentialProvider` (`/authorizationProviders`) and `OpenIdConnectProvider` catalog entries do not represent developer portal identity providers. The documented ARM 2024-05-01 identity-provider resources are:
+
+- [List By Service](https://learn.microsoft.com/en-us/rest/api/apimanagement/identity-provider/list-by-service?view=rest-apimanagement-2024-05-01): GET `/identityProviders`, paginated.
+- [Get](https://learn.microsoft.com/en-us/rest/api/apimanagement/identity-provider/get?view=rest-apimanagement-2024-05-01): GET `/identityProviders/{identityProviderName}`.
+- [User Create Or Update](https://learn.microsoft.com/en-us/rest/api/apimanagement/user/create-or-update?view=rest-apimanagement-2024-05-01): user identities expose an opaque provider identifier and a provider name, not a guaranteed tenant ID.
+- [Microsoft Entra ID developer portal configuration](https://learn.microsoft.com/en-us/azure/api-management/api-management-howto-aad): supports Standard v2 and uses MSAL; allowed tenant configuration matters.
+
+Proposed next implementation: read required provider configuration only for planned new external-identity users; reuse the existing guarded GET boundary; block unknown provider, absent/incomplete/denied reads, and unresolved tenant compatibility. Do not create or update identity providers, request `listSecrets`, infer tenants from email or opaque identity IDs, treat matching client IDs as mandatory, or persist provider secrets, client IDs or tenant identifiers in diagnostic logs. Existing equivalent users remain read-only skips. Provider configuration alone cannot prove that a user creation will succeed; an HTTP 502 must remain a fail-stop outcome, not trigger a fallback or identity conversion.

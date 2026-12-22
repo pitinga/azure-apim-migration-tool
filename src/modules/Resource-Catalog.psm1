@@ -11,7 +11,8 @@ function Get-ApimResourceCatalog {
         Documentation values are operation paths under DocumentationRoot.
         Feature evidence describes documented tier features, not observed access
         or migration compatibility. AssessmentOnly entries require further scope
-        review before an inventory client can execute them.
+        review before an inventory client can execute them. Only WriteContracts
+        authorizes execution. CandidateWriteContracts is research metadata only.
     .OUTPUTS
         System.Management.Automation.OrderedHashtable
     .EXAMPLE
@@ -1769,7 +1770,9 @@ function Get-ApimResourceCatalog {
             "BlockedIdentifiers": [],
             "PreservesSideEffects": false,
             "Documentation": "api-tag-description/create-or-update"
-        },
+        }
+    ],
+    "CandidateWriteContracts": [
         {
             "ResourceType": "ApiVersionSet",
             "Order": 19,
