@@ -519,17 +519,19 @@ Describe 'M3-4 Execution approval and read-only preflight' {
                 $sku = if ($Role -eq 'Source') { 'Developer' } else { 'StandardV2' }
                 $Data.Value = @(@{ id = $base; sku = @{ name = $sku } })
             } elseif ($ResourceType -eq 'Product') {
-                $disp = if ($Role -eq 'Source') { 'Prod 1' } else { 'Different' }
+                $disp = if ($Role -eq 'Source') { 'Demo Product' } else { 'Different' }
                 $Data.Value = @(@{ id = "$base/products/prod-1"; properties = @{ displayName = $disp; subscriptionRequired = $true; state = 'published' } })
             } else { $Data.Value = @() }
             return @{ Status = 'COMPLETE'; Pages = 1; Code = $null }
         }
         $ctxDriftDiff = $null
         $null = Test-ApimExecutionApproval -Directory $dDrift -Context ([ref]$ctxDriftDiff)
-        $preDrift = Invoke-ApimExecutionPreflight -Context $ctxDriftDiff
+        $diffMsgs = [System.Collections.Generic.List[string]]::new()
+        $preDrift = Invoke-ApimExecutionPreflight -Context $ctxDriftDiff -OnProgress { param($lvl, $msg) $diffMsgs.Add("$lvl`:$msg") }
         $preDrift.Status | Should -BeExactly 'BLOCKED'
         $preDrift.Code | Should -BeExactly 'PREFLIGHT_DRIFT'
         $preDrift.Executable | Should -BeFalse
+        ($diffMsgs -join "`n") | Should -Match 'DEBUG:\[Preflight\] Drift on Product reason=tgt-now-exists-not-equiv'
 
         # Case 3: Live source item disappeared -> PREFLIGHT_DRIFT.
         Mock -ModuleName Plan-Approval Invoke-ApimInventoryRead {
@@ -1242,5 +1244,37 @@ Describe 'M3-4 Execution approval and read-only preflight' {
         $resEc.Executable | Should -BeFalse
         ($ecLogs -join "`n") | Should -Match 'ERROR:\[Preflight\] User email conflict on Target \(code=EMAIL_CONFLICT'
         ($ecLogs -join "`n") | Should -Not -Match 'shared@example\.invalid'
+
+        # Target User Discovery ACCESS_DENIED and exception fail closed cleanly
+        Mock -ModuleName Plan-Approval Invoke-ApimInventoryRead {
+            $base = if ($Role -eq 'Source') { $SourceResourceId } else { $TargetResourceId }
+            if ($ResourceType -eq 'Service') {
+                $Data.Value = @(@{ id = $base; name = $base.Split('/')[-1]; type = 'Microsoft.ApiManagement/service'; sku = @{ name = 'StandardV2' } })
+                return @{ Status = 'COMPLETE'; Pages = 1; Code = $null }
+            }
+            if ($ResourceType -eq 'User' -and $Role -eq 'Target' -and $Operation -eq 'Discovery') {
+                $Data.Value = @()
+                return @{ Status = 'DENIED'; Pages = 0; Code = 'ACCESS_DENIED' }
+            }
+            $Data.Value = @()
+            return @{ Status = 'COMPLETE'; Pages = 1; Code = $null }
+        }
+        $resDenied = Invoke-ApimExecutionPreflight -Context $ctxEc
+        $resDenied.Status | Should -BeExactly 'BLOCKED'
+        $resDenied.Code | Should -BeExactly 'ACCESS_DENIED'
+
+        Mock -ModuleName Plan-Approval Invoke-ApimInventoryRead {
+            $base = if ($Role -eq 'Source') { $SourceResourceId } else { $TargetResourceId }
+            if ($ResourceType -eq 'Service') {
+                $Data.Value = @(@{ id = $base; name = $base.Split('/')[-1]; type = 'Microsoft.ApiManagement/service'; sku = @{ name = 'StandardV2' } })
+                return @{ Status = 'COMPLETE'; Pages = 1; Code = $null }
+            }
+            throw 'SyntheticUserDiscoveryBoom'
+        }
+        $exLogs = [Collections.Generic.List[string]]::new()
+        $resEx = Invoke-ApimExecutionPreflight -Context $ctxEc -OnProgress { param($l, $m) $exLogs.Add("${l}:$m") }
+        $resEx.Status | Should -BeExactly 'BLOCKED'
+        $resEx.Code | Should -BeExactly 'PREFLIGHT_DRIFT'
+        ($exLogs -join "`n") | Should -Match 'DEBUG:\[Preflight\] Drift on User reason=exception'
     }
 }
