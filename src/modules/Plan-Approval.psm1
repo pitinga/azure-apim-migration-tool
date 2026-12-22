@@ -451,6 +451,7 @@ function Test-ApimRecordEquivalence {
         if ($key -cin 'primaryKey','secondaryKey') { continue }
         $srcHas = $srcProps.ContainsKey($key) -and $null -ne $srcProps[$key]
         $tgtHas = $tgtProps.ContainsKey($key) -and $null -ne $tgtProps[$key]
+        if ($Contract.ResourceType -ceq 'Subscription' -and $key -ceq 'displayName' -and (-not $srcHas -or [string]::IsNullOrWhiteSpace([string]$srcProps[$key]))) { continue }
         if (-not $srcHas -and -not $tgtHas) { continue }
         if ($srcHas -ne $tgtHas) { return $false }
         $sNorm = ConvertTo-CanonicalEquivalenceValue -Value $srcProps[$key] -PropertyName $key -ResourceType $Contract.ResourceType -SourceServiceId $SourceServiceId -TargetServiceId $TargetServiceId

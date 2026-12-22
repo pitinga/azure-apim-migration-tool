@@ -1265,6 +1265,14 @@ Describe 'M3-4 Execution approval and read-only preflight' {
         (Test-ApimRecordEquivalence -SourceRecord $uSrc -TargetRecord $uTgtOnlyBasic -Contract $userContract -SourceServiceId $source -TargetServiceId $script:target) | Should -BeFalse
         (Test-ApimRecordEquivalence -SourceRecord $uSrc -TargetRecord $uTgtWrongAad -Contract $userContract -SourceServiceId $source -TargetServiceId $script:target) | Should -BeFalse
 
+        # Subscription equivalence allows Target auto-generated displayName when Source displayName is absent/empty, but rejects mismatch when Source displayName is set
+        $subContract = (Get-ApimResourceCatalog).WriteContracts | Where-Object { $_.ResourceType -ceq 'Subscription' } | Select-Object -First 1
+        $subSrcEmpty = @{ properties = @{ displayName = $null; scope = "$source/products/p1"; ownerId = "$source/users/1"; state = 'active' } }
+        $subTgtAuto = @{ properties = @{ displayName = 'Product p1 subscription'; scope = "$($script:target)/products/p1"; ownerId = "$($script:target)/users/1"; state = 'active' } }
+        $subSrcSet = @{ properties = @{ displayName = 'Custom Sub'; scope = "$source/products/p1"; ownerId = "$source/users/1"; state = 'active' } }
+        (Test-ApimRecordEquivalence -SourceRecord $subSrcEmpty -TargetRecord $subTgtAuto -Contract $subContract -SourceServiceId $source -TargetServiceId $script:target) | Should -BeTrue
+        (Test-ApimRecordEquivalence -SourceRecord $subSrcSet -TargetRecord $subTgtAuto -Contract $subContract -SourceServiceId $source -TargetServiceId $script:target) | Should -BeFalse
+
         # Target User Discovery ACCESS_DENIED and exception fail closed cleanly
         Mock -ModuleName Plan-Approval Invoke-ApimInventoryRead {
             $base = if ($Role -eq 'Source') { $SourceResourceId } else { $TargetResourceId }

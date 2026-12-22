@@ -549,3 +549,10 @@ License; remaining runtime/dependency compatibility and extended REST contracts;
   - `src/modules/Validate-Migration-APIm.psm1` (`Invoke-ApimMigrationValidation`): skipped `Test-ApimRecordEquivalence` for built-in system `User/1` (matching `Invoke-ApimExecutionPreflight`) and emitted `[WARN] [Validate] Drift on <Type>` on real drift.
   - `tests/Plan-Approval.Tests.ps1` & `tests/Validate-Migration.Tests.ps1`: added unit tests for `User.identities` (`Aad` vs `Aad,Basic`, missing/wrong `Aad`), built-in `User/1` `MATCH`, and `[WARN]` drift progress output.
 - **Verification**: `Test-ResourceCatalog.ps1` (`9/9`), `PSScriptAnalyzer 1.25.0` (`0` findings), Pester `6.3.0` (`371/371` passed across all 20 files, `0` failed, `13` Linux-only skips, `99.10%` coverage).
+
+## 2026-12-22 — Allow service-generated `Subscription.displayName` when Source `displayName` is empty
+
+- **Equivalence fix**:
+  - `src/modules/Plan-Approval.psm1` (`Test-ApimRecordEquivalence`): allowed APIM service-generated `Subscription.displayName` on Target when Source `Subscription.displayName` is absent or whitespace-only, while still failing closed on any non-empty `displayName` mismatch.
+  - `tests/Plan-Approval.Tests.ps1`: added unit assertions covering empty vs non-empty `Subscription.displayName`.
+- **Verification**: `Test-ResourceCatalog.ps1` (`9/9`), `PSScriptAnalyzer 1.25.0` (`0` findings), Pester `6.3.0` (`371/371` passed across all 20 files, `0` failed, `13` Linux-only skips, `99.10%` coverage).
