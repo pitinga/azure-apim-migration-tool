@@ -248,15 +248,16 @@ Describe 'Read-only APIM resource catalog' {
     }
 }
 
-Describe 'M3-1 P0 create-only write and secret-read contracts' {
-    It 'defines exactly the 11 ordered M3 POC create-only PUT contracts on 2024-05-01' {
+Describe 'M3-1 & M4-3 P0 create-only write and secret-read contracts' {
+    It 'defines the 18 ordered M3/M4-3 create-only PUT contracts on 2024-05-01' {
         $writes = @($catalog.WriteContracts)
-        $writes.Count | Should -Be 11
+        $writes.Count | Should -Be 18
         @($writes | ForEach-Object { $_.ResourceType }) | Should -BeExactly @(
             'NamedValue','User','Group','GroupMember','Api','ApiPolicy','Operation',
-            'Product','ProductGroupLink','ProductApiLink','Subscription'
+            'Product','ProductGroupLink','ProductApiLink','Subscription',
+            'OperationPolicy','ProductPolicy','Tag','TagApiLink','TagProductLink','TagOperationLink','ApiTagDescription'
         )
-        @($writes | ForEach-Object { $_.Order }) | Should -Be @(1..11)
+        @($writes | ForEach-Object { $_.Order }) | Should -Be @(1..18)
         foreach ($contract in $writes) {
             $contract.Method | Should -BeExactly 'PUT'
             $contract.ApiVersion | Should -BeExactly '2024-05-01'
@@ -272,12 +273,12 @@ Describe 'M3-1 P0 create-only write and secret-read contracts' {
         $writeByType = @{}
         foreach ($contract in $catalog.WriteContracts) { $writeByType[$contract.ResourceType] = $contract }
 
-        foreach ($entityType in @('NamedValue','User','Group','Api','Operation','ApiPolicy','Product','Subscription')) {
+        foreach ($entityType in @('NamedValue','User','Group','Api','Operation','ApiPolicy','Product','Subscription','OperationPolicy','ProductPolicy','Tag','ApiTagDescription')) {
             $writeByType[$entityType].Precondition | Should -BeExactly 'IfNoneMatchWildcard'
             $writeByType[$entityType].EmptyBodyRequired | Should -BeFalse
             $writeByType[$entityType].AllowedProperties.Count | Should -BeGreaterThan 0
         }
-        foreach ($linkType in @('GroupMember','ProductGroupLink','ProductApiLink')) {
+        foreach ($linkType in @('GroupMember','ProductGroupLink','ProductApiLink','TagApiLink','TagProductLink','TagOperationLink')) {
             $writeByType[$linkType].Precondition | Should -BeExactly 'LinkOnlyAdditive'
             $writeByType[$linkType].EmptyBodyRequired | Should -BeTrue
             $writeByType[$linkType].AllowedProperties.Count | Should -Be 0

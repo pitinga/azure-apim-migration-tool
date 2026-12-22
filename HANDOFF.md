@@ -3,7 +3,7 @@
 # Handoff — Azure APIM Migration Tool
 
 ## Status
-M1, M2, and M3 completed (M3-1 through M3-8, including operator-authorized non-production live POC across all 11 M3 resource types with zero deletions). M4 in progress on `feature/m4-tui-and-extended-contracts`: M4-1 (`Select-TuiModel.psm1`) and M4-2 (`Select-Tui.psm1`, `-Mode Select`) complete offline; M4-3 through M4-5 pending. This document contains product-level planning only; never add real deployment information or operational evidence. License, remaining dependency versions and extended API contracts remain pending. The catalog pins the stable 2024-05-01 baseline.
+M1, M2, and M3 completed (M3-1 through M3-8, including operator-authorized non-production live POC across all 11 M3 resource types with zero deletions). M4 in progress on `feature/m4-tui-and-extended-contracts`: M4-1 (`Select-TuiModel.psm1`), M4-2 (`Select-Tui.psm1`, `-Mode Select`), and M4-3 (Policy & Tag write contracts: `OperationPolicy`, `ProductPolicy`, `Tag`, `TagApiLink`, `TagProductLink`, `TagOperationLink`, `ApiTagDescription`) complete offline; M4-4 and M4-5 pending. This document contains product-level planning only; never add real deployment information or operational evidence. License, remaining dependency versions and extended API contracts remain pending. The catalog pins the stable 2024-05-01 baseline.
 
 ## P0 — ZERO DELETIONS / NO EXCEPTIONS
 **RULE 1 — P0 / ZERO AZURE DELETIONS / NON-NEGOTIABLE.** NEVER DELETE, REMOVE, PURGE, REPLACE OR CAUSE THE LOSS OF ANY AZURE RESOURCE, APIM CONFIGURATION, DATA OR RELATIONSHIP IN EITHER INSTANCE, INCLUDING SERVICE-GENERATED RESOURCES AND ASSOCIATIONS. No exception, no override, no force flag, no cleanup, no destructive rollback, no cascade or indirect deletion, regardless of permissions, plan approval, retry, failure, or engine. Source is read-only; destination is strictly additive with approved, verified non-destructive creates or reuse of equivalent existing resources. When safety cannot be established and enforced before execution, BLOCK the affected operation. A migration may fail or remain incomplete; deletion is never an acceptable outcome.
@@ -578,3 +578,20 @@ License; remaining runtime/dependency compatibility and extended REST contracts;
   - `Pester 6.3.0`: `377/377` passed across all 21 files (`0` failed, `13` Linux-only skips on Windows), `99.00%` coverage (`4937/4987`).
   - Standalone build (`Build-Distribution.ps1` + `-Mode VerifyPackage`): `PACKAGE_VERIFIED`.
 - **Next**: Push `feature/m4-tui-and-extended-contracts`, verify GitHub Actions CI matrix (`ubuntu-24.04` & `windows-latest`), then proceed to M4-3 (Policy & Tag write contracts).
+
+## 2026-12-22 — M4-3: Policy & Tag Strictly-Additive Write Contracts
+
+- **Contracts & Engine**:
+  - `src/modules/Resource-Catalog.psm1`: added `WriteContracts` Orders 12–18 (`OperationPolicy`, `ProductPolicy`, `Tag`, `TagApiLink`, `TagProductLink`, `TagOperationLink`, `ApiTagDescription`) on `2024-05-01` with `IfNoneMatchWildcard` on entities, `LinkOnlyAdditive` (empty-body PUT) on Tag links, and `If-Match` forbidden.
+  - `src/modules/Plan-Approval.psm1` (`Resolve-ApimExecutionIdentifier`, `Invoke-ApimLiveResourceCheck`): added identifier extraction and live link matching for `TagApiLink`, `TagProductLink`, and `TagOperationLink` (including full `apis/{apiId}/operations/{operationId}` path matching to avoid cross-API `operationId` collisions).
+  - `src/modules/Execute-Migration-APIm.psm1`: replaced the fixed `1..11` order loop with dynamic `$maxOrder` derived from `WriteContracts`.
+- **Tests**:
+  - `tests/Resource-Catalog.Tests.ps1`: updated contract count/order assertions (`18`, `1..18`).
+  - `tests/Plan-Approval.Tests.ps1`: added M4-3 identifier/link-matching tests and preflight item-loop exception coverage; updated `Export-ApimDefaultSelection` expected count (`5` -> `6`) now that `Tag` is eligible.
+  - `tests/M4-ExtendedContracts.Tests.ps1`: added transport-only E2E test covering all 7 M4-3 types (`COMPLETE` execution, `If-None-Match: *` and empty-body link verification, `MATCH` validation, and idempotent rerun).
+- **Verification**:
+  - `Test-ResourceCatalog.ps1`: `9/9` passed.
+  - `PSScriptAnalyzer 1.25.0`: `0` findings.
+  - `Pester 6.3.0`: `380/380` passed across all 22 files (`0` failed, `13` Linux-only skips on Windows), `99.20%` coverage (`4977/5017`).
+  - Standalone build (`Build-Distribution.ps1` + `-Mode VerifyPackage`): `PACKAGE_VERIFIED`.
+- **Next**: Push `feature/m4-tui-and-extended-contracts` and proceed to M4-4 (`ApiSchema`, `ApiVersionSet`, `ApiRelease`, `Backend`, `Logger`, `ServiceDiagnostic`, `ApiDiagnostic`, `PolicyFragment`).

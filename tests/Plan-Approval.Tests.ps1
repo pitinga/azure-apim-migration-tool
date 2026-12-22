@@ -1085,7 +1085,7 @@ Describe 'M3-4 Execution approval and read-only preflight' {
         $null = Invoke-ApimInventory -SourceResourceId $source -TargetResourceId $script:target -Directory $dAuto -Data ([ref]$pAuto)
         $selRes = Export-ApimDefaultSelection -Directory $dAuto
         $selRes.Created | Should -BeTrue
-        $selRes.IncludedCount | Should -Be 5
+        $selRes.IncludedCount | Should -Be 6
         $selBody = Get-Content -Raw -LiteralPath $selRes.SelectionPath | ConvertFrom-Json
         $selBody.include | Should -Contain "$source/groups/g1"
         $selBody.include | Should -Contain "$source/namedValues/nv-ok"
@@ -1304,5 +1304,104 @@ Describe 'M3-4 Execution approval and read-only preflight' {
         $resEx.Status | Should -BeExactly 'BLOCKED'
         $resEx.Code | Should -BeExactly 'PREFLIGHT_DRIFT'
         ($exLogs -join "`n") | Should -Match 'DEBUG:\[Preflight\] Drift on User reason=exception'
+    }
+
+    It 'resolves M4-3 Policy and Tag identifiers and matches Tag links without cross-API operationId collisions' {
+        $cat = Get-ApimResourceCatalog
+        $writeByType = @{}
+        foreach ($wc in $cat.WriteContracts) { $writeByType[$wc.ResourceType] = $wc }
+        $entryByType = @{}
+        foreach ($e in $cat.Resources) { $entryByType[$e.ResourceType] = $e }
+
+        $srcSvc = "/subscriptions/$([guid]::NewGuid())/resourceGroups/rg/providers/Microsoft.ApiManagement/service/src"
+        $tgtSvc = "/subscriptions/$([guid]::NewGuid())/resourceGroups/rg/providers/Microsoft.ApiManagement/service/tgt"
+
+        $sourceIndex = @{
+            "$srcSvc/tags/t1/apiLinks/l1"       = [pscustomobject]@{ ParentId = "$srcSvc/tags/t1"; References = @{ 'properties.apiId' = "$srcSvc/apis/a1" } }
+            "$srcSvc/tags/t1/productLinks/l2"   = [pscustomobject]@{ ParentId = "$srcSvc/tags/t1"; References = @{ 'properties.productId' = "$srcSvc/products/p1" } }
+            "$srcSvc/tags/t1/operationLinks/l3" = [pscustomobject]@{ ParentId = "$srcSvc/tags/t1"; References = @{ 'properties.operationId' = "$srcSvc/apis/a2/operations/op-shared" } }
+        }
+
+        $tagApiIds = Resolve-ApimExecutionIdentifier -WriteContract $writeByType['TagApiLink'] -Item ([pscustomobject]@{ SourceId = "$srcSvc/tags/t1/apiLinks/l1" }) -SourceIndex $sourceIndex -SourceServiceId $srcSvc
+        $tagApiIds['tagId'] | Should -BeExactly 't1'
+        $tagApiIds['apiId'] | Should -BeExactly 'a1'
+
+        $tagProdIds = Resolve-ApimExecutionIdentifier -WriteContract $writeByType['TagProductLink'] -Item ([pscustomobject]@{ SourceId = "$srcSvc/tags/t1/productLinks/l2" }) -SourceIndex $sourceIndex -SourceServiceId $srcSvc
+        $tagProdIds['tagId'] | Should -BeExactly 't1'
+        $tagProdIds['productId'] | Should -BeExactly 'p1'
+
+        $tagOpIds = Resolve-ApimExecutionIdentifier -WriteContract $writeByType['TagOperationLink'] -Item ([pscustomobject]@{ SourceId = "$srcSvc/tags/t1/operationLinks/l3" }) -SourceIndex $sourceIndex -SourceServiceId $srcSvc
+        $tagOpIds['tagId'] | Should -BeExactly 't1'
+        $tagOpIds['apiId'] | Should -BeExactly 'a2'
+        $tagOpIds['operationId'] | Should -BeExactly 'op-shared'
+
+        $opPolIds = Resolve-ApimExecutionIdentifier -WriteContract $writeByType['OperationPolicy'] -Item ([pscustomobject]@{ SourceId = "$srcSvc/apis/a2/operations/op-shared/policies/policy" }) -SourceIndex $sourceIndex -SourceServiceId $srcSvc
+        $opPolIds['apiId'] | Should -BeExactly 'a2'
+        $opPolIds['operationId'] | Should -BeExactly 'op-shared'
+
+        $prodPolIds = Resolve-ApimExecutionIdentifier -WriteContract $writeByType['ProductPolicy'] -Item ([pscustomobject]@{ SourceId = "$srcSvc/products/p1/policies/policy" }) -SourceIndex $sourceIndex -SourceServiceId $srcSvc
+        $prodPolIds['productId'] | Should -BeExactly 'p1'
+
+        $tagDescIds = Resolve-ApimExecutionIdentifier -WriteContract $writeByType['ApiTagDescription'] -Item ([pscustomobject]@{ SourceId = "$srcSvc/apis/a1/tagDescriptions/t1" }) -SourceIndex $sourceIndex -SourceServiceId $srcSvc
+        $tagDescIds['apiId'] | Should -BeExactly 'a1'
+        $tagDescIds['tagDescriptionId'] | Should -BeExactly 't1'
+
+        Mock -ModuleName Plan-Approval Invoke-ApimInventoryRead {
+            if ($ResourceType -ceq 'TagApiLink') {
+                $Data.Value = @(@{ id = "$TargetResourceId/tags/t1/apiLinks/x1"; properties = @{ apiId = "$TargetResourceId/apis/a1" } })
+                return @{ Status = 'COMPLETE'; Pages = 1; Code = $null }
+            }
+            if ($ResourceType -ceq 'TagProductLink') {
+                $Data.Value = @(@{ id = "$TargetResourceId/tags/t1/productLinks/x2"; properties = @{ productId = "$TargetResourceId/products/p1" } })
+                return @{ Status = 'COMPLETE'; Pages = 1; Code = $null }
+            }
+            if ($ResourceType -ceq 'TagOperationLink') {
+                # Only a1/op-shared exists, NOT a2/op-shared
+                $Data.Value = @(@{ id = "$TargetResourceId/tags/t1/operationLinks/x3"; properties = @{ operationId = "$TargetResourceId/apis/a1/operations/op-shared" } })
+                return @{ Status = 'COMPLETE'; Pages = 1; Code = $null }
+            }
+            $Data.Value = @()
+            return @{ Status = 'COMPLETE'; Pages = 1; Code = $null }
+        }
+
+        (Invoke-ApimLiveResourceCheck -SourceId $srcSvc -TargetId $tgtSvc -Role 'Target' -Entry $entryByType['TagApiLink'] -ExpectedArmId "$tgtSvc/tags/t1/apiLinks/l1" -WriteIds $tagApiIds -Overrides @{}).Exists | Should -BeTrue
+        (Invoke-ApimLiveResourceCheck -SourceId $srcSvc -TargetId $tgtSvc -Role 'Target' -Entry $entryByType['TagProductLink'] -ExpectedArmId "$tgtSvc/tags/t1/productLinks/l2" -WriteIds $tagProdIds -Overrides @{}).Exists | Should -BeTrue
+        (Invoke-ApimLiveResourceCheck -SourceId $srcSvc -TargetId $tgtSvc -Role 'Target' -Entry $entryByType['TagOperationLink'] -ExpectedArmId "$tgtSvc/tags/t1/operationLinks/l3" -WriteIds $tagOpIds -Overrides @{}).Exists | Should -BeFalse
+    }
+
+    It 'blocks with PREFLIGHT_DRIFT when an exception occurs inside the preflight item loop' {
+        $srcSvc = "/subscriptions/$([guid]::NewGuid())/resourceGroups/rg/providers/Microsoft.ApiManagement/service/src"
+        $tgtSvc = "/subscriptions/$([guid]::NewGuid())/resourceGroups/rg/providers/Microsoft.ApiManagement/service/tgt"
+        $itemObj = [pscustomobject]@{ SourceId = "$srcSvc/tags/t1"; TargetId = "$tgtSvc/tags/t1"; Type = 'Tag'; TargetEvidence = 'NOT_OBSERVED' }
+        $ctx = @{
+            Decision = (Get-ApimConfiguration).Execution.ApprovalDecision
+            PlanSha256 = ('a' * 64)
+            SourceServiceId = $srcSvc
+            TargetServiceId = $tgtSvc
+            Pair = @{
+                Source = @{ serviceIdentity = $srcSvc; capabilities = @{ Sku = 'Developer' }; collections = @{}; relationships = @() }
+                Target = @{ serviceIdentity = $tgtSvc; capabilities = @{ Sku = 'StandardV2' }; collections = @{}; relationships = @() }
+            }
+            SourceIndex = @{}
+            ExecutionItems = @($itemObj)
+            Review = @{
+                SourceServiceId = $srcSvc
+                TargetServiceId = $tgtSvc
+                Items = @($itemObj)
+            }
+        }
+        Mock -ModuleName Plan-Approval Invoke-ApimInventoryRead {
+            if ($ResourceType -ceq 'Service') {
+                $base = if ($Role -eq 'Source') { $SourceResourceId } else { $TargetResourceId }
+                $Data.Value = @(@{ id = $base; name = $base.Split('/')[-1]; type = 'Microsoft.ApiManagement/service'; sku = @{ name = if ($Role -eq 'Source') { 'Developer' } else { 'StandardV2' } } })
+                return @{ Status = 'COMPLETE'; Pages = 1; Code = $null }
+            }
+            throw 'SyntheticItemLoopBoom'
+        }
+        $logs = [Collections.Generic.List[string]]::new()
+        $res = Invoke-ApimExecutionPreflight -Context $ctx -OnProgress { param($l, $m) $logs.Add("${l}:$m") }
+        $res.Status | Should -BeExactly 'BLOCKED'
+        $res.Code | Should -BeExactly 'PREFLIGHT_DRIFT'
+        ($logs -join "`n") | Should -Match 'DEBUG:\[Preflight\] Drift on Tag reason=exception'
     }
 }

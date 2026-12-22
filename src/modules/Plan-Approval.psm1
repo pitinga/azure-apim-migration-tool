@@ -192,10 +192,24 @@ function Resolve-ApimExecutionIdentifier {
     if ($WriteContract.EmptyBodyRequired -and $WriteContract.ResourceType -cne 'GroupMember') {
         $src = $SourceIndex[$Item.SourceId]
         $parentSeg = ($src.ParentId.Split('/'))[-1]
-        $refField = if ($WriteContract.ResourceType -ceq 'ProductGroupLink') { 'properties.groupId' } else { 'properties.apiId' }
-        $targetSeg = ($src.References[$refField].Split('/'))[-1]
-        $key = if ($WriteContract.ResourceType -ceq 'ProductGroupLink') { 'groupId' } else { 'apiId' }
-        return @{ productId = $parentSeg; $key = $targetSeg }
+        switch ($WriteContract.ResourceType) {
+            'ProductGroupLink' {
+                return @{ productId = $parentSeg; groupId = ($src.References['properties.groupId'].Split('/'))[-1] }
+            }
+            'ProductApiLink' {
+                return @{ productId = $parentSeg; apiId = ($src.References['properties.apiId'].Split('/'))[-1] }
+            }
+            'TagApiLink' {
+                return @{ tagId = $parentSeg; apiId = ($src.References['properties.apiId'].Split('/'))[-1] }
+            }
+            'TagProductLink' {
+                return @{ tagId = $parentSeg; productId = ($src.References['properties.productId'].Split('/'))[-1] }
+            }
+            'TagOperationLink' {
+                $parts = ([string]$src.References['properties.operationId']).Split('/')
+                return @{ tagId = $parentSeg; apiId = $parts[-3]; operationId = $parts[-1] }
+            }
+        }
     }
     $rel = $Item.SourceId.Substring($SourceServiceId.Length)
     return Resolve-ContractIdentifier -Template $WriteContract.Path -RelativePath $rel
@@ -389,6 +403,9 @@ function Invoke-ApimLiveResourceCheck {
             'GroupMember'      { @{ Leaf = [string]$WriteIds['userId']; Prop = $null } }
             'ProductGroupLink' { @{ Leaf = [string]$WriteIds['groupId']; Prop = 'groupId' } }
             'ProductApiLink'   { @{ Leaf = [string]$WriteIds['apiId']; Prop = 'apiId' } }
+            'TagApiLink'       { @{ Leaf = [string]$WriteIds['apiId']; Prop = 'apiId' } }
+            'TagProductLink'   { @{ Leaf = [string]$WriteIds['productId']; Prop = 'productId' } }
+            'TagOperationLink' { @{ Leaf = [string]$WriteIds['operationId']; Prop = 'operationId'; ApiId = [string]$WriteIds['apiId'] } }
             default            { $null }
         }
         foreach ($candidate in @($data)) {
@@ -396,8 +413,12 @@ function Invoke-ApimLiveResourceCheck {
             if (-not $isMatch -and $null -ne $linkSpec) {
                 $candId = if ($candidate.ContainsKey('id')) { [string]$candidate['id'] } else { '' }
                 $propVal = if ($linkSpec.Prop -and $candidate.ContainsKey('properties') -and $candidate['properties'].ContainsKey($linkSpec.Prop)) { [string]$candidate['properties'][$linkSpec.Prop] } else { '' }
-                $targetLeaf = if ($propVal) { $propVal.Split('/')[-1] } elseif ($candId) { $candId.Split('/')[-1] } else { '' }
-                $isMatch = [string]::Equals($targetLeaf, $linkSpec.Leaf, [StringComparison]::OrdinalIgnoreCase)
+                if ($linkSpec.ContainsKey('ApiId') -and $propVal) {
+                    $isMatch = $propVal.EndsWith("/apis/$($linkSpec.ApiId)/operations/$($linkSpec.Leaf)", [StringComparison]::OrdinalIgnoreCase)
+                } else {
+                    $targetLeaf = if ($propVal) { $propVal.Split('/')[-1] } elseif ($candId) { $candId.Split('/')[-1] } else { '' }
+                    $isMatch = [string]::Equals($targetLeaf, $linkSpec.Leaf, [StringComparison]::OrdinalIgnoreCase)
+                }
             }
             if ($isMatch) {
                 $matched = $candidate
