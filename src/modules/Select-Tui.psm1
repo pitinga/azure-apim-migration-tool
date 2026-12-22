@@ -92,7 +92,7 @@ function Get-TuiConsoleSize {
     # Redirected streams may report zero dimensions or throw when there is
     # no valid console handle (notably on Windows CI).
     param([scriptblock] $ReadDimensions = { @([Console]::WindowWidth, [Console]::WindowHeight) })
-    try { $size = @(& $ReadDimensions) }
+    try { $size = $ReadDimensions.InvokeReturnAsIs() }
     catch { $size = @(0,0) }
     if ($size[0] -le 0 -or $size[1] -le 0) { return @(100,30) }
     return $size
