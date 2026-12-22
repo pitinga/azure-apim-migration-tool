@@ -533,3 +533,11 @@ License; remaining runtime/dependency compatibility and extended REST contracts;
   - `src/Azure-APIm-Migration-Tool.ps1` (`Resolve-DefaultInventoryDirectory`): resolved explicit `-InventoryDirectory` paths via `$ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath` so relative paths honor PowerShell's working directory instead of the process base directory.
   - `tests/Plan-Approval.Tests.ps1`: added unit test verifying `EMAIL_CONFLICT` blocking and zero email leakage.
 - **Verification**: `Test-ResourceCatalog.ps1` (`9/9`), `PSScriptAnalyzer 1.25.0` (`0` findings), Pester `6.3.0` (`371/371` passed across all 20 files, `0` failed, `13` Linux-only skips, `99.09%` coverage).
+
+## 2026-12-22 — Actionable `[ERROR]` approval/plan diagnostics & clean `exit 1` in launcher
+
+- **Diagnostics & CLI UX**:
+  - `src/modules/Plan-Approval.psm1` (`Export-ApimReviewPlan`, `Test-ApimExecutionApproval`) & `src/modules/Execute-Migration-APIm.psm1`: forwarded `-OnProgress` into `Test-ApimExecutionApproval`, emitted `[ERROR] [Plan] Failed: ...` and `[ERROR] [Approval] Rejected: ...` with actionable reasons (including expired inventory TTL, issue/cycle counts, and child scope gaps) before throwing.
+  - `src/Azure-APIm-Migration-Tool.ps1`: replaced raw PowerShell exception stack trace on failure with a clean `[ERROR]` console log (`$failure ($detail)`), preserving stderr contract and exiting with code `1`.
+  - `tests/Plan-Approval.Tests.ps1`: updated `[ERROR]` log assertions for stale inventory and unapproved execution state.
+- **Verification**: `Test-ResourceCatalog.ps1` (`9/9`), `PSScriptAnalyzer 1.25.0` (`0` findings), Pester `6.3.0` (`371/371` passed across all 20 files, `0` failed, `13` Linux-only skips, `99.09%` coverage).

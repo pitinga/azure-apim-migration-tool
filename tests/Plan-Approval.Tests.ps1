@@ -352,13 +352,23 @@ Describe 'M3-4 Execution approval and read-only preflight' {
         }
     }
 
-    It 'logs safe DEBUG detail when Export-ApimReviewPlan fails on stale inventory' {
+    It 'logs safe ERROR detail when Export-ApimReviewPlan or Test-ApimExecutionApproval fails on stale or unapproved state' {
         $dStale = Get-CompleteExecTestDir
+        $dApp = Get-CompleteExecTestDir
+        Write-TestExecutionApproval -Directory $dApp -Digest (Get-TestPlanDigest $dApp)
+        $msgs = [System.Collections.Generic.List[string]]::new()
+        { Test-ApimExecutionApproval -Directory $dStale -OnProgress { param($lvl, $msg) $msgs.Add("$lvl`:$msg") } } | Should -Throw -ExpectedMessage 'APPROVAL_FAILED'
+        ($msgs -join "`n") | Should -Match 'ERROR:\[Approval\] Rejected:'
+
         Remove-Item -LiteralPath (Join-Path $dStale 'plan.json') -Force
         Mock -ModuleName Plan-Approval Get-PlanClock { [datetime]::UtcNow.AddMinutes(481) }
-        $msgs = [System.Collections.Generic.List[string]]::new()
+        $msgs.Clear()
         { Export-ApimReviewPlan -Directory $dStale -OnProgress { param($lvl, $msg) $msgs.Add("$lvl`:$msg") } } | Should -Throw -ExpectedMessage 'PLAN_FAILED'
-        ($msgs -join "`n") | Should -Match 'DEBUG:\[Plan\] Stale inventory\.'
+        ($msgs -join "`n") | Should -Match 'ERROR:\[Plan\] Failed: Stale inventory\.'
+
+        $msgs.Clear()
+        { Test-ApimExecutionApproval -Directory $dApp -OnProgress { param($lvl, $msg) $msgs.Add("$lvl`:$msg") } } | Should -Throw -ExpectedMessage 'APPROVAL_FAILED'
+        ($msgs -join "`n") | Should -Match 'ERROR:\[Approval\] Rejected: Inventory expired'
     }
 
     It 'rejects REVIEW_ONLY decisions, missing execution approval, tampered plan and incomplete/blocked plans' {

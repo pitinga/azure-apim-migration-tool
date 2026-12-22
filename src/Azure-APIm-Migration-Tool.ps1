@@ -340,8 +340,14 @@ try {
     $status
     $completed = $true
 } catch {
-    if ($script:DebugMode) { Write-ConsoleLog -Level 'ERROR' -Message "Failure detail: $($_.Exception.Message)" }
-    throw $failure
+    $detail = $_.Exception.Message
+    if ([string]::IsNullOrWhiteSpace($detail) -or $detail -ceq $failure) {
+        Write-ConsoleLog -Level 'ERROR' -Message $failure
+    } else {
+        Write-ConsoleLog -Level 'ERROR' -Message "$failure ($detail)"
+    }
+    [Console]::Error.WriteLine($failure)
+    exit 1
 }
 finally {
     if ($null -ne $folder) {

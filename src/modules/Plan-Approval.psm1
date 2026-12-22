@@ -149,7 +149,7 @@ function Export-ApimReviewPlan {
         }
         return [pscustomobject]@{Status=$settings.Planning.Blocked;Executable=$false;PlanCreated=$published;ReviewApproved=$false}
     } catch {
-        if ($null -ne $OnProgress) { $OnProgress.Invoke('DEBUG', "[Plan] $($_.Exception.Message)") }
+        if ($null -ne $OnProgress) { $OnProgress.Invoke('ERROR', "[Plan] Failed: $($_.Exception.Message)") }
         throw $settings.Planning.PlanFailed
     }
 }
@@ -255,7 +255,8 @@ function Test-ApimExecutionApproval {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][string] $Directory,
-        [ref] $Context
+        [ref] $Context,
+        [scriptblock] $OnProgress = $null
     )
     if ($null -ne $Context) { $Context.Value = $null }
     $settings = Get-ApimConfiguration
@@ -273,7 +274,7 @@ function Test-ApimExecutionApproval {
         $null = Get-ApimSelectionReview -Directory $Directory -Data ([ref]$review)
         $expected = Get-PlanSnapshot -Directory $Directory -Settings $settings -ReviewData $review
         if ($digest -cne $expected.Digest) { throw 'Plan mismatch.' }
-        if ($review.Issues.Count -gt 0 -or $review.HasCycle) { throw 'Blocked review.' }
+        if ($review.Issues.Count -gt 0 -or $review.HasCycle) { throw "Blocked review ($($review.Issues.Count) issue(s), cycle=$($review.HasCycle) - edit selection.json to exclude blocked/dynamic items)." }
         $pair = $null
         $null = Test-ApimInventoryPair -Directory $Directory -Data ([ref]$pair)
         $catalog = Get-ApimResourceCatalog
@@ -298,12 +299,12 @@ function Test-ApimExecutionApproval {
             if ($child.Type -ceq 'ApiRevision') {
                 foreach ($revId in @($child.OutsideClosure)) {
                     if (-not $sourceIndex.ContainsKey($revId) -or ($sourceIndex[$revId].Metadata['isCurrent'] -ne $true)) {
-                        throw 'Child scope gap.'
+                        throw 'Child scope gap (unselected child resources outside M3 scope - edit selection.json).'
                     }
                 }
                 continue
             }
-            throw 'Child scope gap.'
+            throw 'Child scope gap (unselected child resources outside M3 scope - edit selection.json).'
         }
         foreach ($assoc in @($review.Scope.Source.Associations)) {
             if ($assoc.Evidence -cin 'INCONSISTENT','UNRESOLVED','MISSING_EDGE') { throw 'Association gap.' }
@@ -344,7 +345,17 @@ function Test-ApimExecutionApproval {
             }
         }
         return [pscustomobject]@{ Status = 'APPROVED_PREFLIGHT_REQUIRED'; Executable = $false; ExecutionApproved = $true }
-    } catch { throw $settings.Planning.ApprovalFailed }
+    } catch {
+        if ($null -ne $OnProgress) {
+            $reason = if ($_.Exception.Message -ceq 'Stale inventory.') {
+                "Inventory expired (older than $($settings.Planning.InventoryMaxAgeMinutes) min - run -Mode Inventory again)."
+            } else {
+                $_.Exception.Message
+            }
+            $OnProgress.Invoke('ERROR', "[Approval] Rejected: $reason")
+        }
+        throw $settings.Planning.ApprovalFailed
+    }
 }
 
 function Invoke-ApimLiveResourceCheck {

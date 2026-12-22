@@ -135,7 +135,7 @@ function Invoke-ApimMigrationExecution {
     $codes = $settings.Errors
     $events = $settings.Events
     $context = $null
-    $null = Test-ApimExecutionApproval -Directory $InventoryDirectory -Context ([ref]$context)
+    $null = Test-ApimExecutionApproval -Directory $InventoryDirectory -Context ([ref]$context) -OnProgress $OnProgress
     $total = if ($context.ContainsKey('ExecutionItems')) { @($context.ExecutionItems).Count } else { @($context.Review.Items).Count }
     $session = $null
     try {
