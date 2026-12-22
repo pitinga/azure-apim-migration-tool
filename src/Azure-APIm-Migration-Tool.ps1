@@ -5,7 +5,7 @@
 #>
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][ValidateSet('Inventory','VerifyPackage','AnalyzeSelection','CreatePlan','VerifyApproval','Execute','Validate')][string] $Mode,
+    [Parameter(Mandatory)][ValidateSet('Inventory','VerifyPackage','Select','AnalyzeSelection','CreatePlan','VerifyApproval','Execute','Validate')][string] $Mode,
     [string] $SourceResourceId,
     [string] $TargetResourceId,
     [string] $SubscriptionId,
@@ -92,7 +92,7 @@ function Write-InventorySummary {
     Write-ConsoleLog -Level 'INFO' -Message "Private log    : $([IO.Path]::Combine($WorkDir, 'migration-private.log'))"
     Write-ConsoleLog -Level 'INFO' -Message "AI log         : $([IO.Path]::Combine($WorkDir, 'migration-ai.jsonl'))"
     if ($SelectionPath) {
-        Write-ConsoleLog -Level 'INFO' -Message "Next step      : Review/edit selection.json if needed, then run -Mode Execute -ApproveExecution"
+        Write-ConsoleLog -Level 'INFO' -Message "Next step      : Run -Mode Select to adjust selection.json, then run -Mode Execute -ApproveExecution"
     }
 }
 
@@ -241,7 +241,13 @@ try {
     $planner = Import-Module -Name ([IO.Path]::Combine($folder.FullName,'Plan-Migration-APIm.psm1')) -Scope Local -PassThru -Force -Verbose:$false -Debug:$false
     $review = $planner.ExportedCommands['Get-ApimSelectionReview']
     if (-not $review) { throw 'Missing review entry point.' }
-    if ($Mode -eq 'AnalyzeSelection') {
+    if ($Mode -eq 'Select') {
+        $failure = 'SELECT_FAILED'
+        $invDir = Resolve-DefaultInventoryDirectory -ExplicitDirectory $InventoryDirectory
+        $tui = Import-Module -Name ([IO.Path]::Combine($folder.FullName,'Select-Tui.psm1')) -Scope Local -PassThru -Force -Verbose:$false -Debug:$false
+        $status = & $tui.ExportedCommands['Invoke-ApimSelectionTui'] -Directory $invDir
+        $incomplete = -not $status.Saved
+    } elseif ($Mode -eq 'AnalyzeSelection') {
         $failure = 'REVIEW_FAILED'
         $data = $null
         $status = & $review -Directory $InventoryDirectory -Data ([ref]$data)
@@ -334,7 +340,7 @@ try {
             Write-InventorySummary -Status $status -Data $data -Settings $settings -WorkDir $invOutDir -SelectionPath $selOut
         }
     }
-    if ($Mode -in 'AnalyzeSelection','CreatePlan','VerifyApproval','Execute','Validate') {
+    if ($Mode -in 'Select','AnalyzeSelection','CreatePlan','VerifyApproval','Execute','Validate') {
         $status = ConvertTo-Json -InputObject $status -Depth 8 -Compress -WarningAction Stop -ErrorAction Stop
     }
     $status

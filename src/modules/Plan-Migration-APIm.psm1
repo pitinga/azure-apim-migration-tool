@@ -135,13 +135,31 @@ function Get-ApimSelectionReview {
         Data receives private review details only on success. Pipeline output contains aggregate counts only.
     #>
     [CmdletBinding()]
-    param([Parameter(Mandatory)][string] $Directory,[Parameter(Mandatory)][ref] $Data)
+    param([Parameter(Mandatory)][string] $Directory,[Parameter(Mandatory)][ref] $Data,[hashtable] $SelectionOverride = $null)
     $Data.Value = $null
     $settings = Get-ApimConfiguration
     try {
         $pair = $null
         if (-not (Test-ApimInventoryPair -Directory $Directory -Data ([ref]$pair))) { throw 'Invalid inventory.' }
-        $request = Read-SelectionRequest -Directory $Directory -Settings $settings -Digest $pair.Digest
+        $request = if ($null -ne $SelectionOverride) {
+            $req = @{}
+            $unique = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+            foreach ($field in 'include','exclude') {
+                $ids = [Collections.Generic.List[string]]::new()
+                if ($SelectionOverride.ContainsKey($field) -and $null -ne $SelectionOverride[$field]) {
+                    foreach ($id in $SelectionOverride[$field]) {
+                        if ([string]::IsNullOrWhiteSpace([string]$id) -or -not $unique.Add([string]$id)) { throw 'Invalid selection.' }
+                        $ids.Add([string]$id)
+                    }
+                }
+                $req[$field] = $ids.ToArray()
+            }
+            if (-not $req.include.Count) { throw 'Empty selection.' }
+            $req.Sha256 = ''
+            $req
+        } else {
+            Read-SelectionRequest -Directory $Directory -Settings $settings -Digest $pair.Digest
+        }
         $review = Get-DependencyReview -Pair $pair -Request $request -Settings $settings
         $counts = @{UNKNOWN=0;ID_OCCUPIED=0;NOT_OBSERVED=0}
         foreach ($item in $review.Items) { $counts[$item.TargetEvidence]++ }

@@ -1,0 +1,177 @@
+#Requires -Version 7.6
+Set-StrictMode -Version Latest
+Import-Module "$PSScriptRoot/Select-TuiModel.psm1" -Scope Local -ErrorAction Stop
+
+function Format-TuiLine {
+    param([string] $Text, [int] $MaxWidth)
+    if ($Text.Length -le $MaxWidth) { return $Text }
+    return $Text.Substring(0, $MaxWidth - 3) + '...'
+}
+
+function Format-ApimTuiScreen {
+    <#
+    .SYNOPSIS
+        Renders the current TUI selection state into a plain-text terminal screen buffer.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)] $State,
+        [int] $Width = 100,
+        [int] $Height = 30,
+        [switch] $FilterMode,
+        [string] $StatusMessage = '',
+        $Preview = $null
+    )
+    $w = [Math]::Max(40, $Width)
+    $h = [Math]::Max(12, $Height)
+    $selectedCount = 0
+    foreach ($v in $State.SelectedMap.Values) { if ($v) { $selectedCount++ } }
+    $visible = Get-ApimTuiVisibleItem -State $State
+    if ($visible.Length -eq 0) {
+        $State.CursorIndex = 0
+        $State.ScrollOffset = 0
+    } else {
+        if ($State.CursorIndex -ge $visible.Length) { $State.CursorIndex = $visible.Length - 1 }
+        if ($State.CursorIndex -lt 0) { $State.CursorIndex = 0 }
+    }
+
+    $reserved = 6
+    if ($null -ne $Preview) { $reserved += 1 }
+    if (-not [string]::IsNullOrWhiteSpace($StatusMessage)) { $reserved += 1 }
+    $listRows = [Math]::Max(3, $h - $reserved)
+    if ($State.CursorIndex -lt $State.ScrollOffset) { $State.ScrollOffset = $State.CursorIndex }
+    if ($State.CursorIndex -ge ($State.ScrollOffset + $listRows)) { $State.ScrollOffset = $State.CursorIndex - $listRows + 1 }
+
+    $lines = [Collections.Generic.List[string]]::new()
+    $eligLabel = if ($State.EligibleOnly) { 'On' } else { 'Off' }
+    $lines.Add((Format-TuiLine "APIM Migration TUI | Selected: $selectedCount | Visible: $($visible.Length)/$($State.Items.Length) | Type: $($State.TypeFilter) | EligibleOnly: $eligLabel" $w))
+    $filterDisplay = if ($FilterMode) { "/$($State.FilterText)_" } elseif ([string]::IsNullOrWhiteSpace($State.FilterText)) { '(none)' } else { $State.FilterText }
+    $lines.Add((Format-TuiLine "Filter: $filterDisplay | Inventory: $($State.InventoryStatus)" $w))
+    $lines.Add(('-' * [Math]::Min($w, 100)))
+
+    if ($visible.Length -eq 0) {
+        $lines.Add('  (no matching resources)')
+    } else {
+        $end = [Math]::Min($visible.Length - 1, $State.ScrollOffset + $listRows - 1)
+        for ($i = $State.ScrollOffset; $i -le $end; $i++) {
+            $item = $visible[$i]
+            $cursor = if ($i -eq $State.CursorIndex) { '>' } else { ' ' }
+            $mark = if ($State.SelectedMap[$item.ArmId]) { '[x]' } else { '[ ]' }
+            $badges = [Collections.Generic.List[string]]::new()
+            $badges.Add($item.TargetStatus)
+            if ($item.HasDynamicPolicy) { $badges.Add('DYNAMIC') }
+            if (-not $item.Eligible) { $badges.Add($item.IneligibilityReason) }
+            $label = if ($item.DisplayName -and $item.DisplayName -ine $item.LocalId) { "$($item.DisplayName) ($($item.LocalId))" } else { $item.LocalId }
+            $row = "$cursor $mark [$($item.Type)] $label [$($badges -join ', ')]"
+            $lines.Add((Format-TuiLine $row $w))
+        }
+    }
+
+    $lines.Add(('-' * [Math]::Min($w, 100)))
+    if ($null -ne $Preview) {
+        $lines.Add((Format-TuiLine "Preview: Selected=$($Preview.Selected) Deps=$($Preview.Dependencies) Total=$($Preview.Total) Issues=$($Preview.Issues) Occupied=$($Preview.TargetOccupied) New=$($Preview.TargetNotObserved) Unknown=$($Preview.TargetUnknown) Ready=$($Preview.Ready)" $w))
+    }
+    if (-not [string]::IsNullOrWhiteSpace($StatusMessage)) {
+        $lines.Add((Format-TuiLine "Status: $StatusMessage" $w))
+    }
+    $lines.Add((Format-TuiLine '[Space] Toggle  [/] Filter  [t] Type  [e] Eligible  [a] SelectVis  [c] ClearVis  [p] Preview  [s] Save  [q] Quit' $w))
+    return ($lines -join [Environment]::NewLine)
+}
+
+function Invoke-ApimSelectionTui {
+    <#
+    .SYNOPSIS
+        Runs the interactive offline terminal selection UI over a private APIM inventory directory.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string] $Directory,
+        [scriptblock] $ReadKey = { [Console]::ReadKey($true) },
+        [scriptblock] $WriteScreen = { param([string] $Text) [Console]::Out.Write(([char]27 + '[H' + [char]27 + '[J' + $Text)) },
+        [scriptblock] $GetWindowSize = { if ([Console]::IsOutputRedirected) { @(100, 30) } else { @([Console]::WindowWidth, [Console]::WindowHeight) } },
+        [object] $Overrides = @{}
+    )
+    $state = New-ApimTuiSelectionState -Directory $Directory -Overrides $Overrides
+    $filterMode = $false
+    $statusMsg = ''
+    $preview = $null
+
+    while ($true) {
+        $size = $GetWindowSize.InvokeReturnAsIs()
+        $screen = Format-ApimTuiScreen -State $state -Width ([int]$size[0]) -Height ([int]$size[1]) -FilterMode:$filterMode -StatusMessage $statusMsg -Preview $preview
+        $null = $WriteScreen.Invoke($screen)
+        $key = $ReadKey.InvokeReturnAsIs()
+        $visible = Get-ApimTuiVisibleItem -State $state
+
+        if ($filterMode) {
+            if ($key.Key -eq [ConsoleKey]::Enter) {
+                $filterMode = $false
+                $statusMsg = ''
+            } elseif ($key.Key -eq [ConsoleKey]::Escape) {
+                $filterMode = $false
+                $null = Set-ApimTuiFilter -State $state -FilterText ''
+                $statusMsg = 'Filter cleared.'
+            } elseif ($key.Key -eq [ConsoleKey]::Backspace) {
+                if ($state.FilterText.Length -gt 0) {
+                    $null = Set-ApimTuiFilter -State $state -FilterText ($state.FilterText.Substring(0, $state.FilterText.Length - 1))
+                }
+            } elseif (-not [char]::IsControl($key.KeyChar)) {
+                $null = Set-ApimTuiFilter -State $state -FilterText ($state.FilterText + $key.KeyChar)
+            }
+            continue
+        }
+
+        $preview = $null
+        if ($key.Key -eq [ConsoleKey]::UpArrow -or $key.KeyChar -ceq 'k') {
+            if ($state.CursorIndex -gt 0) { $state.CursorIndex-- }
+        } elseif ($key.Key -eq [ConsoleKey]::DownArrow -or $key.KeyChar -ceq 'j') {
+            if ($state.CursorIndex -lt ($visible.Length - 1)) { $state.CursorIndex++ }
+        } elseif ($key.Key -eq [ConsoleKey]::PageUp) {
+            $state.CursorIndex = [Math]::Max(0, $state.CursorIndex - 10)
+        } elseif ($key.Key -eq [ConsoleKey]::PageDown) {
+            if ($visible.Length -gt 0) { $state.CursorIndex = [Math]::Min($visible.Length - 1, $state.CursorIndex + 10) }
+        } elseif ($key.Key -eq [ConsoleKey]::Spacebar) {
+            if ($visible.Length -gt 0) {
+                $null = Switch-ApimTuiSelection -State $state -ArmId $visible[$state.CursorIndex].ArmId
+                $statusMsg = ''
+            }
+        } elseif ($key.KeyChar -ceq 't') {
+            $idx = [Array]::IndexOf($state.AvailableTypes, $state.TypeFilter)
+            $nextIdx = ($idx + 1) % $state.AvailableTypes.Length
+            $null = Set-ApimTuiFilter -State $state -TypeFilter $state.AvailableTypes[$nextIdx]
+            $statusMsg = "Type filter: $($state.TypeFilter)"
+        } elseif ($key.KeyChar -ceq 'e') {
+            $null = Set-ApimTuiFilter -State $state -EligibleOnly (-not $state.EligibleOnly)
+            $statusMsg = if ($state.EligibleOnly) { 'Showing eligible items only.' } else { 'Showing all items.' }
+        } elseif ($key.KeyChar -ceq 'a') {
+            $added = Select-ApimTuiEligible -State $state -VisibleOnly
+            $statusMsg = "Selected $added eligible item(s)."
+        } elseif ($key.KeyChar -ceq 'c') {
+            $cleared = Clear-ApimTuiSelection -State $state -VisibleOnly
+            $statusMsg = "Cleared $cleared item(s)."
+        } elseif ($key.KeyChar -ceq '/') {
+            $filterMode = $true
+            $statusMsg = 'Type to filter, Enter to apply, Esc to clear.'
+        } elseif ($key.KeyChar -ceq 'p') {
+            $preview = Get-ApimTuiPreview -State $state
+            $statusMsg = if ($preview.Selected -eq 0) { 'No items selected.' } else { 'Preview updated.' }
+        } elseif ($key.KeyChar -ceq 's') {
+            try {
+                return (Save-ApimTuiSelection -State $state -Overrides $Overrides)
+            } catch {
+                $statusMsg = $_.Exception.Message
+            }
+        } elseif ($key.KeyChar -ceq 'q' -or $key.Key -eq [ConsoleKey]::Escape) {
+            return [pscustomobject]@{
+                Saved           = $false
+                SelectionPath   = $null
+                IncludedCount   = 0
+                PairSha256      = $state.PairSha256
+                HasExistingPlan = $false
+            }
+        }
+    }
+}
+
+Export-ModuleMember -Function Format-ApimTuiScreen,Invoke-ApimSelectionTui

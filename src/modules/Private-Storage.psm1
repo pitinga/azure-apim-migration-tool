@@ -127,4 +127,30 @@ function Get-ApimByteDigest {
     return [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData($Bytes))
 }
 
-Export-ModuleMember -Function Assert-ApimFileDigest,Assert-ApimPrivateAccess,Assert-ApimPrivateDirectory,Open-ApimPrivateWriter,Read-ApimPrivateSnapshot,Get-ApimByteDigest
+function Write-ApimPrivateFile {
+    <#
+    .SYNOPSIS
+        Writes a UTF-8 file in a verified private directory, safely creating or replacing an existing file.
+    #>
+    param([Parameter(Mandatory)][string] $Path, [Parameter(Mandatory)][string] $Content)
+    Assert-ApimPrivateDirectory ([IO.Path]::GetDirectoryName($Path))
+    $info = [IO.FileInfo]::new($Path)
+    if ($info.Exists -or $null -ne $info.LinkTarget) {
+        Assert-ApimPrivateAccess $info
+    }
+    $options = [IO.FileStreamOptions]::new()
+    $options.Mode = [IO.FileMode]::Create
+    $options.Access = [IO.FileAccess]::Write
+    $options.Share = [IO.FileShare]::None
+    if (-not $IsWindows) { $options.UnixCreateMode = [IO.UnixFileMode]'UserRead,UserWrite' }
+    $stream = [IO.FileStream]::new($Path,$options)
+    try {
+        Assert-ApimPrivateAccess ([IO.FileInfo]::new($Path))
+        $writer = [IO.StreamWriter]::new($stream,[Text.UTF8Encoding]::new($false,$true))
+        try {
+            $writer.Write($Content)
+        } finally { $writer.Dispose() }
+    } finally { $stream.Dispose() }
+}
+
+Export-ModuleMember -Function Assert-ApimFileDigest,Assert-ApimPrivateAccess,Assert-ApimPrivateDirectory,Open-ApimPrivateWriter,Read-ApimPrivateSnapshot,Get-ApimByteDigest,Write-ApimPrivateFile

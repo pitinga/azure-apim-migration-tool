@@ -7,3 +7,4 @@ Detalhe implementações complexas e autorizadas: requisitos, fases atômicas, d
 - [M1-13 offline security review](inventory-security-review-v1.md) — synthetic findings, command coverage, acceptance evidence and open gates.
 - [M2 offline planning](feature-selection-v1.md) — selection format, stages and limitations.
 - [M3 execution POC and P0 gate](feature-execution-v1.md) — P0 zero-deletion guard, strictly additive POC slice (Developer Classic to Standard v2) and qualification stages.
+- [M4 selective engine & TUI](feature-m4-v1.md) — offline interactive TUI selection (`-Mode Select`), expanded strictly-additive write contracts, and preflight/inventory hardening.

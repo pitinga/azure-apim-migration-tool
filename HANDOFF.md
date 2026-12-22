@@ -3,7 +3,7 @@
 # Handoff — Azure APIM Migration Tool
 
 ## Status
-M1, M2, and M3 completed (M3-1 through M3-8, including operator-authorized non-production live POC across all 11 M3 resource types with zero deletions). Ready for M4 planning (interactive TUI selection + expanded write contracts). This document contains product-level planning only; never add real deployment information or operational evidence. License, remaining dependency versions and extended API contracts remain pending. The catalog pins the stable 2024-05-01 baseline.
+M1, M2, and M3 completed (M3-1 through M3-8, including operator-authorized non-production live POC across all 11 M3 resource types with zero deletions). M4 in progress on `feature/m4-tui-and-extended-contracts`: M4-1 (`Select-TuiModel.psm1`) and M4-2 (`Select-Tui.psm1`, `-Mode Select`) complete offline; M4-3 through M4-5 pending. This document contains product-level planning only; never add real deployment information or operational evidence. License, remaining dependency versions and extended API contracts remain pending. The catalog pins the stable 2024-05-01 baseline.
 
 ## P0 — ZERO DELETIONS / NO EXCEPTIONS
 **RULE 1 — P0 / ZERO AZURE DELETIONS / NON-NEGOTIABLE.** NEVER DELETE, REMOVE, PURGE, REPLACE OR CAUSE THE LOSS OF ANY AZURE RESOURCE, APIM CONFIGURATION, DATA OR RELATIONSHIP IN EITHER INSTANCE, INCLUDING SERVICE-GENERATED RESOURCES AND ASSOCIATIONS. No exception, no override, no force flag, no cleanup, no destructive rollback, no cascade or indirect deletion, regardless of permissions, plan approval, retry, failure, or engine. Source is read-only; destination is strictly additive with approved, verified non-destructive creates or reuse of equivalent existing resources. When safety cannot be established and enforced before execution, BLOCK the affected operation. A migration may fail or remain incomplete; deletion is never an acceptable outcome.
@@ -561,3 +561,20 @@ License; remaining runtime/dependency compatibility and extended REST contracts;
 
 - **Milestone M3-8**: Operator-authorized non-production live POC validated end-to-end across all 11 M3 resource types (`NamedValue`, `User` including preserved `Aad` identities and built-in `User/1`, `Group`, `GroupMember`, `Api`, `ApiPolicy`, `Operation`, `Product`, `ProductGroupLink`, `ProductApiLink`, and `Subscription` with dual-key preservation), including post-migration validation (`MATCH`), idempotent rerun (`0` new writes), and zero Azure deletions (Rule 1).
 - **Next**: Merge `feature/m3-execution-poc` into `main` and open `feature/m4-tui-and-extended-contracts` for M4 planning.
+
+## 2026-12-22 — M4-1 & M4-2: Offline Interactive TUI Selection (`-Mode Select`)
+
+- **Plan & Governance**:
+  - Added [M4 plan](docs/plans/feature-m4-v1.md) (Rule 0 header, M4-1 through M4-5 stages, P0/Rule 1 invariants) and linked it in [docs/plans/README.md](docs/plans/README.md) and [ROADMAP.md](ROADMAP.md).
+- **Implementation**:
+  - `src/modules/Private-Storage.psm1`: added `Write-ApimPrivateFile` (enforces `Assert-ApimPrivateDirectory` and `Assert-ApimPrivateAccess` before/after opening, zero `Delete`/`Move`/`ReplaceFile` calls).
+  - `src/modules/Plan-Migration-APIm.psm1`: added optional `-SelectionOverride` to `Get-ApimSelectionReview` for offline dependency-closure previews without reading `selection.json` from disk.
+  - `src/modules/Select-TuiModel.psm1`: implemented pure offline TUI state model (`New-ApimTuiSelectionState`, `Get-ApimTuiVisibleItem`, `Set-ApimTuiFilter`, `Switch-ApimTuiSelection`, `Select-ApimTuiEligible`, `Clear-ApimTuiSelection`, `Get-ApimTuiPreview`, `Save-ApimTuiSelection`).
+  - `src/modules/Select-Tui.psm1`, `src/Azure-APIm-Migration-Tool.ps1`, `scripts/Build-Distribution.ps1`: implemented zero-dependency cross-platform PowerShell 7.6+ terminal UI (`Format-ApimTuiScreen`, `Invoke-ApimSelectionTui`), wired `-Mode Select`, and added `Select-Tui` & `Select-TuiModel` to the single-file distribution allowlist (21 modules).
+  - `tests/Select-Tui.Tests.ps1`, `tests/Security-Boundary.Tests.ps1`, `tests/Distribution.Tests.ps1`: added synthetic offline TUI model/screen/keybinding tests and updated module count checks to 21.
+- **Verification**:
+  - `Test-ResourceCatalog.ps1`: `9/9` passed.
+  - `PSScriptAnalyzer 1.25.0`: `0` findings.
+  - `Pester 6.3.0`: `377/377` passed across all 21 files (`0` failed, `13` Linux-only skips on Windows), `99.00%` coverage (`4937/4987`).
+  - Standalone build (`Build-Distribution.ps1` + `-Mode VerifyPackage`): `PACKAGE_VERIFIED`.
+- **Next**: Push `feature/m4-tui-and-extended-contracts`, verify GitHub Actions CI matrix (`ubuntu-24.04` & `windows-latest`), then proceed to M4-3 (Policy & Tag write contracts).
