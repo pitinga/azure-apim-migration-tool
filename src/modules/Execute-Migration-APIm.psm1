@@ -59,6 +59,12 @@ function Resolve-ExecutionPayload {
         $payload['secondaryKey'] = $secret['secondaryKey']
         $secret = $null
     }
+    if ($Contract.ResourceType -ceq 'ApiRelease' -and $payload.ContainsKey('apiId')) {
+        $payload['apiId'] = ConvertTo-TargetRelativePath -Value ([string]$payload['apiId']) -SourceServiceId $SourceServiceId
+    }
+    if ($Contract.ResourceType -cin 'ServiceDiagnostic','ApiDiagnostic' -and $payload.ContainsKey('loggerId')) {
+        $payload['loggerId'] = ConvertTo-TargetRelativePath -Value ([string]$payload['loggerId']) -SourceServiceId $SourceServiceId
+    }
     return @{ Ok = $true; Properties = $payload }
 }
 

@@ -3,9 +3,13 @@ Set-StrictMode -Version Latest
 Import-Module "$PSScriptRoot/Select-TuiModel.psm1" -Scope Local -ErrorAction Stop
 
 function Format-TuiLine {
-    param([string] $Text, [int] $MaxWidth)
-    if ($Text.Length -le $MaxWidth) { return $Text }
-    return $Text.Substring(0, $MaxWidth - 3) + '...'
+    param([AllowNull()][string] $Text, [int] $MaxWidth)
+    if ([string]::IsNullOrEmpty($Text)) { return '' }
+    $clean = [regex]::Replace($Text, '[\x00-\x1F\x7F]+', ' ')
+    if ($MaxWidth -lt 1) { return '' }
+    if ($clean.Length -le $MaxWidth) { return $clean }
+    if ($MaxWidth -lt 4) { return $clean.Substring(0, $MaxWidth) }
+    return $clean.Substring(0, $MaxWidth - 3) + '...'
 }
 
 function Format-ApimTuiScreen {

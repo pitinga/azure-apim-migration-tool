@@ -248,16 +248,17 @@ Describe 'Read-only APIM resource catalog' {
     }
 }
 
-Describe 'M3-1 & M4-3 P0 create-only write and secret-read contracts' {
-    It 'defines the 18 ordered M3/M4-3 create-only PUT contracts on 2024-05-01' {
+Describe 'M3-1, M4-3 & M4-4 P0 create-only write and secret-read contracts' {
+    It 'defines the 26 ordered M3/M4-3/M4-4 create-only PUT contracts on 2024-05-01' {
         $writes = @($catalog.WriteContracts)
-        $writes.Count | Should -Be 18
+        $writes.Count | Should -Be 26
         @($writes | ForEach-Object { $_.ResourceType }) | Should -BeExactly @(
             'NamedValue','User','Group','GroupMember','Api','ApiPolicy','Operation',
             'Product','ProductGroupLink','ProductApiLink','Subscription',
-            'OperationPolicy','ProductPolicy','Tag','TagApiLink','TagProductLink','TagOperationLink','ApiTagDescription'
+            'OperationPolicy','ProductPolicy','Tag','TagApiLink','TagProductLink','TagOperationLink','ApiTagDescription',
+            'ApiVersionSet','ApiSchema','ApiRelease','Backend','Logger','ServiceDiagnostic','ApiDiagnostic','PolicyFragment'
         )
-        @($writes | ForEach-Object { $_.Order }) | Should -Be @(1..18)
+        @($writes | ForEach-Object { $_.Order }) | Should -Be @(1..26)
         foreach ($contract in $writes) {
             $contract.Method | Should -BeExactly 'PUT'
             $contract.ApiVersion | Should -BeExactly '2024-05-01'
@@ -273,7 +274,7 @@ Describe 'M3-1 & M4-3 P0 create-only write and secret-read contracts' {
         $writeByType = @{}
         foreach ($contract in $catalog.WriteContracts) { $writeByType[$contract.ResourceType] = $contract }
 
-        foreach ($entityType in @('NamedValue','User','Group','Api','Operation','ApiPolicy','Product','Subscription','OperationPolicy','ProductPolicy','Tag','ApiTagDescription')) {
+        foreach ($entityType in @('NamedValue','User','Group','Api','Operation','ApiPolicy','Product','Subscription','OperationPolicy','ProductPolicy','Tag','ApiTagDescription','ApiVersionSet','ApiSchema','ApiRelease','Backend','Logger','ServiceDiagnostic','ApiDiagnostic','PolicyFragment')) {
             $writeByType[$entityType].Precondition | Should -BeExactly 'IfNoneMatchWildcard'
             $writeByType[$entityType].EmptyBodyRequired | Should -BeFalse
             $writeByType[$entityType].AllowedProperties.Count | Should -BeGreaterThan 0
@@ -286,6 +287,10 @@ Describe 'M3-1 & M4-3 P0 create-only write and secret-read contracts' {
         $writeByType.NamedValue.SupportsLro | Should -BeTrue
         $writeByType.NamedValue.ForbiddenProperties | Should -Contain 'keyVault'
         $writeByType.Api.SupportsLro | Should -BeTrue
+        $writeByType.ApiSchema.SupportsLro | Should -BeTrue
+        $writeByType.PolicyFragment.SupportsLro | Should -BeTrue
+        $writeByType.Backend.ForbiddenProperties | Should -Contain 'credentials'
+        $writeByType.Backend.ForbiddenProperties | Should -Contain 'proxy'
         foreach ($importField in @('format','value','wsdlSelector','import')) {
             $writeByType.Api.ForbiddenProperties | Should -Contain $importField
         }

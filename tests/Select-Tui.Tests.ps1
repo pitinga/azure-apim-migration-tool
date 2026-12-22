@@ -82,6 +82,7 @@ public sealed class SyntheticTuiArmHandler : HttpMessageHandler {
                 $entities['/policies/policy'] = @{ id = "$svcId/policies/policy"; name = 'policy'; type = 'Microsoft.ApiManagement/service/policies'; properties = @{ format = 'rawxml'; value = '<policies><inbound><set-backend-service base-url="@(context.Variables[''dyn''])" /></inbound></policies>' } }
                 $entities['/subscriptions/sub-all'] = @{ id = "$svcId/subscriptions/sub-all"; name = 'sub-all'; type = 'Microsoft.ApiManagement/service/subscriptions'; properties = @{ displayName = 'All APIs'; scope = '/apis'; state = 'active' } }
                 $entities['/backends/be-1'] = @{ id = "$svcId/backends/be-1"; name = 'be-1'; type = 'Microsoft.ApiManagement/service/backends'; properties = @{ url = 'https://be.example.invalid'; protocol = 'http' } }
+                $entities['/certificates/cert-1'] = @{ id = "$svcId/certificates/cert-1"; name = 'cert-1'; type = 'Microsoft.ApiManagement/service/certificates'; properties = @{ subject = 'CN=example.invalid'; thumbprint = 'AABBCCDD' } }
             }
 
             if ($rel -eq '') {
@@ -138,6 +139,11 @@ public sealed class SyntheticTuiArmHandler : HttpMessageHandler {
             if ($rel -eq '/backends') {
                 if (-not $isSource) { return ConvertTo-TuiJsonResponse -Status 500 -Body @{ error = @{ code = 'InternalServerError' } } }
                 $vals = @($entities.Keys | Where-Object { $_ -like '/backends/*' } | ForEach-Object { $entities[$_] })
+                return ConvertTo-TuiJsonResponse -Status 200 -Body @{ value = @($vals) }
+            }
+            if ($rel -eq '/certificates') {
+                if (-not $isSource) { return ConvertTo-TuiJsonResponse -Status 500 -Body @{ error = @{ code = 'InternalServerError' } } }
+                $vals = @($entities.Keys | Where-Object { $_ -like '/certificates/*' } | ForEach-Object { $entities[$_] })
                 return ConvertTo-TuiJsonResponse -Status 200 -Body @{ value = @($vals) }
             }
             return ConvertTo-TuiJsonResponse -Status 200 -Body @{ value = @() }
@@ -214,9 +220,11 @@ Describe 'Select-TuiModel' {
         $byLocal['legacy-soap'].IneligibilityReason | Should -BeExactly 'NON_HTTP_API'
         $byLocal['sub-all'].Eligible | Should -BeFalse
         $byLocal['sub-all'].IneligibilityReason | Should -BeExactly 'ALL_APIS_SUBSCRIPTION'
-        $byLocal['be-1'].Eligible | Should -BeFalse
-        $byLocal['be-1'].IneligibilityReason | Should -BeExactly 'NO_WRITE_CONTRACT'
+        $byLocal['be-1'].Eligible | Should -BeTrue
         $byLocal['be-1'].TargetStatus | Should -BeExactly 'UNKNOWN'
+        $byLocal['cert-1'].Eligible | Should -BeFalse
+        $byLocal['cert-1'].IneligibilityReason | Should -BeExactly 'NO_WRITE_CONTRACT'
+        $byLocal['cert-1'].TargetStatus | Should -BeExactly 'UNKNOWN'
         $polItem = $state.Items | Where-Object { $_.Type -ceq 'ServicePolicy' } | Select-Object -First 1
         $polItem | Should -Not -BeNullOrEmpty -Because "Items: $(($state.Items | ForEach-Object { "$($_.Type):$($_.LocalId)" }) -join ', ')"
         $polItem.HasDynamicPolicy | Should -BeTrue
@@ -270,11 +278,16 @@ Describe 'Select-Tui renderer and interactive loop' {
     It 'renders normal, filter-mode, preview, narrow, and empty screens' {
         $state = New-ApimTuiSelectionState -Directory $script:tuiDir
         $preview = Get-ApimTuiPreview -State $state
-        $screen = Format-ApimTuiScreen -State $state -Width 60 -Height 14 -FilterMode -StatusMessage 'Testing' -Preview $preview
+        $screen = Format-ApimTuiScreen -State $state -Width 60 -Height 14 -FilterMode -StatusMessage "Testing`nLine" -Preview $preview
         $screen | Should -Match 'APIM Migration TUI'
         $screen | Should -Match 'Filter: /_'
         $screen | Should -Match 'Preview: Selected=0'
-        $screen | Should -Match 'Status: Testing'
+        $screen | Should -Match 'Status: Testing Line'
+        InModuleScope Select-Tui {
+            Format-TuiLine -Text $null -MaxWidth 10 | Should -BeExactly ''
+            Format-TuiLine -Text 'abcdef' -MaxWidth 0 | Should -BeExactly ''
+            Format-TuiLine -Text 'abcdef' -MaxWidth 3 | Should -BeExactly 'abc'
+        }
 
         $state.CursorIndex = 999
         $null = Format-ApimTuiScreen -State $state -Width 60 -Height 12
