@@ -213,15 +213,15 @@ Describe 'Service inventory projections' {
         $dir = [IO.Directory]::CreateDirectory((Join-Path $TestDrive 'pair')).FullName
         if (-not $IsWindows) { [IO.File]::SetUnixFileMode($dir,[IO.UnixFileMode]448) }
         $pair = $null
-        Invoke-ApimInventory -SourceResourceId $source -TargetResourceId $target -Directory $dir -Data ([ref]$pair) | Should -Be PARTIAL
+        Invoke-ApimInventory -SourceResourceId $source -TargetResourceId $target -Directory $dir -Data ([ref]$pair) | Should -Be COMPLETE
         $pair.Source.Resources.Service[0].Metadata['sku.name'] | Should -Be Developer
         $pair.Target.Resources.Service[0].Metadata['sku.name'] | Should -Be StandardV2
         $pair.Source.Capabilities.Sku | Should -Be Developer
         $pair.Target.Capabilities.Sku | Should -Be StandardV2
         $pair.Target.Capabilities.Collections.WorkspaceApi.ReadState | Should -Be NOT_IMPLEMENTED
         $pair.Target.Capabilities.Collections.WorkspaceApi.Presence | Should -Be UNKNOWN
-        $pair.Target.Issues.Code | Should -Contain INCOMPLETE_COLLECTION
-        $pair.Comparison.HasGaps | Should -BeTrue
+        $pair.Target.Issues.Code | Should -Not -Contain INCOMPLETE_COLLECTION
+        $pair.Comparison.HasGaps | Should -BeFalse
         $pair.Comparison.WriteSupport | Should -Be UNKNOWN
         $pair.Source.Collections.Count | Should -Be 76
         $pair.Target.Collections.WorkspaceApi.State | Should -Be NOT_IMPLEMENTED
@@ -298,5 +298,231 @@ Describe 'Inventory and GET transport integration' {
         { Invoke-ApimInventory -SourceResourceId $service -TargetResourceId ($service.ToUpperInvariant()+'/') -Directory $TestDrive -Data ([ref]$pair) } | Should -Throw -ExpectedMessage 'INVALID_INPUT'
         $pair | Should -BeNullOrEmpty
         Should -Invoke Get-ApimReadToken -ModuleName Arm-Client -Times 0 -Exactly
+    }
+
+    It 'accepts parent-scoped RelatedResource identities, service-relative ApiRevision ids, policy detail overrides, and root Subscription scope' {
+        InModuleScope Inventory-APIm -Parameters @{ svc = $service } {
+            param($svc)
+            $catalog = Get-ApimResourceCatalog
+            $entries = @{}
+            foreach ($d in $catalog.Resources) { $entries[$d.ResourceType] = $d }
+            $settings = Get-ApimConfiguration
+            $ctx = @{
+                Read = @{ SourceResourceId = $svc; TargetResourceId = $svc; Role = 'Source'; Overrides = @{} }
+                Settings = $settings
+                Entries = $entries
+                Hints = [Collections.Generic.List[object]]::new()
+            }
+            # 1. RelatedResource with parent-scoped id and type
+            Mock -ModuleName Inventory-APIm Invoke-ApimInventoryRead {
+                $Data.Value = @(@{
+                    id = "$svc/products/prod-1/apis/api-1"
+                    name = 'api-1'
+                    type = 'Microsoft.ApiManagement/service/products/apis'
+                    properties = @{ displayName = 'API 1'; path = 'api1' }
+                })
+                return [pscustomobject]@{ Status = 'COMPLETE'; Code = $null; Pages = 1 }
+            }
+            $parentProd = [pscustomobject]@{ ArmId = "$svc/products/prod-1"; LocalId = 'prod-1' }
+            $relItems = $null
+            $relRes = Read-InventoryScope -Context $ctx -Entry $entries['ProductApi'] -Parent $parentProd -Data ([ref]$relItems)
+            $relRes.State | Should -BeExactly 'COMPLETE'
+            $relItems[0].ArmId | Should -BeExactly "$svc/apis/api-1"
+
+            Mock -ModuleName Inventory-APIm Invoke-ApimInventoryRead {
+                $Data.Value = @(@{ id = "$svc/wrong/api-1"; name = 'api-1'; type = 'Microsoft.ApiManagement/service/apis' })
+                return [pscustomobject]@{ Status = 'COMPLETE'; Code = $null; Pages = 1 }
+            }
+            (Read-InventoryScope -Context $ctx -Entry $entries['ProductApi'] -Parent $parentProd -Data ([ref]$relItems)).Code | Should -BeExactly 'IDENTITY_MISMATCH'
+
+            # 2. ApiRevision with service-relative apiId
+            Mock -ModuleName Inventory-APIm Invoke-ApimInventoryRead {
+                $Data.Value = @(@{
+                    id = "$svc/apis/api-1;rev=1"
+                    name = 'api-1;rev=1'
+                    type = 'Microsoft.ApiManagement/service/apis'
+                    properties = @{ displayName = 'API 1'; path = 'api1'; apiRevision = '1'; isCurrent = $true }
+                })
+                return [pscustomobject]@{ Status = 'COMPLETE'; Code = $null; Pages = 1 }
+            }
+            $parentApi = [pscustomobject]@{ ArmId = "$svc/apis/api-1"; LocalId = 'api-1'; Metadata = @{ 'properties.apiRevision' = '1' } }
+            $fail = $null
+            $rev = Read-ApiRevision -Record @{ apiId = '/apis/api-1;rev=1'; apiRevision = '1'; isCurrent = $true; isOnline = $true } -Parent $parentApi -Context $ctx -Failure ([ref]$fail)
+            $rev | Should -Not -BeNullOrEmpty
+            $rev.ArmId | Should -BeExactly "$svc/apis/api-1;rev=1"
+
+            # Current revision detail may return parent ARM ID without ;rev=1
+            Mock -ModuleName Inventory-APIm Invoke-ApimInventoryRead {
+                $Data.Value = @(@{
+                    id = "$svc/apis/api-1"
+                    name = 'api-1'
+                    type = 'Microsoft.ApiManagement/service/apis'
+                    properties = @{ displayName = 'API 1'; path = 'api1'; apiRevision = '1'; isCurrent = $true }
+                })
+                return [pscustomobject]@{ Status = 'COMPLETE'; Code = $null; Pages = 1 }
+            }
+            $revCur = Read-ApiRevision -Record @{ apiId = '/apis/api-1;rev=1'; apiRevision = '1'; isCurrent = $true; isOnline = $true } -Parent $parentApi -Context $ctx -Failure ([ref]$fail)
+            $revCur | Should -Not -BeNullOrEmpty
+            $revCur.ArmId | Should -BeExactly "$svc/apis/api-1;rev=1"
+
+            # 3. Policy Discovery vs Detail format/value override
+            $discRec = @{ id = "$svc/policies/policy"; name = 'policy'; type = 'Microsoft.ApiManagement/service/policies'; properties = @{ format = 'xml'; value = '<policies />' } }
+            $detRec  = @{ id = "$svc/policies/policy"; name = 'policy'; type = 'Microsoft.ApiManagement/service/policies'; properties = @{ format = 'rawxml'; value = '<policies><inbound /></policies>' } }
+            $polRes = ConvertTo-InventoryResource -Entry $entries['ServicePolicy'] -Records @($discRec, $detRec) -ServiceId $svc -Settings $settings -Failure ([ref]$fail) -Hints $ctx.Hints
+            $polRes | Should -Not -BeNullOrEmpty
+            $polRes.Metadata['properties.format'] | Should -BeExactly 'rawxml'
+
+            # 4. Built-in master Subscription root scope, trailing slash, and displayName whitespace/formatting
+            (Test-InventoryScalar -Path 'properties.scope' -Value "$svc/" -ServiceId $svc) | Should -BeTrue
+            (Test-InventoryScalar -Path 'properties.scope' -Value "$svc/apis/" -ServiceId $svc) | Should -BeTrue
+            (Test-InventoryScalar -Path 'properties.scope' -Value '/' -ServiceId $svc) | Should -BeTrue
+            (Test-InventoryScalar -Path 'properties.displayName' -Value '' -ServiceId $svc) | Should -BeTrue
+            (Test-InventoryScalar -Path 'properties.displayName' -Value " `t`n`u{200B}Demo Name" -ServiceId $svc) | Should -BeTrue
+            (Test-InventoryScalar -Path 'properties.displayName' -Value "bad$([char]0)name" -ServiceId $svc) | Should -BeFalse
+            (Test-InventoryScalar -Path 'properties.urlTemplate' -Value '' -ServiceId $svc) | Should -BeTrue
+
+            # 5. GroupMember skips external groups
+            Mock -ModuleName Inventory-APIm Invoke-ApimInventoryRead {
+                $Data.Value = @(@{ id = "$svc/users/u-1"; name = 'u-1'; type = 'Microsoft.ApiManagement/service/users' })
+                return [pscustomobject]@{ Status = 'COMPLETE'; Code = $null; Pages = 1 }
+            }
+            $sideGroups = [ordered]@{
+                Resources = [ordered]@{
+                    Group = @(
+                        [pscustomobject]@{ ArmId = "$svc/groups/g-ext"; LocalId = 'g-ext'; Metadata = @{ 'properties.type' = 'external' } }
+                        [pscustomobject]@{ ArmId = "$svc/groups/g-cus"; LocalId = 'g-cus'; Metadata = @{ 'properties.type' = 'custom' } }
+                    )
+                }
+            }
+            $gmData = $null
+            $gmRes = Read-InventoryType -Context $ctx -Entry $entries['GroupMember'] -Side $sideGroups -Data ([ref]$gmData)
+            $gmRes.State | Should -BeExactly 'COMPLETE'
+            $gmRes.ItemCount | Should -Be 1
+            $gmData[0].ParentId | Should -BeExactly "$svc/groups/g-cus"
+
+            # 6. Tag segments allow spaces/colons; safe DEBUG identity-mismatch reason (segment vs type vs id)
+            Mock -ModuleName Inventory-APIm Invoke-ApimInventoryRead {
+                $Data.Value = @(@{ id = "$svc/tags/tag with spaces:v1"; name = 'tag with spaces:v1'; type = 'Microsoft.ApiManagement/service/tags'; properties = @{ displayName = 'Tag V1' } })
+                return [pscustomobject]@{ Status = 'COMPLETE'; Code = $null; Pages = 1 }
+            }
+            $tagOk = Read-InventoryScope -Context $ctx -Entry $entries['Tag'] -Data ([ref]$gmData)
+            $tagOk.State | Should -BeExactly 'COMPLETE'
+
+            $dbgEvents = [Collections.Generic.List[string]]::new()
+            $ctx.OnProgress = { param($lvl, $msg) $dbgEvents.Add("${lvl}:$msg") }
+            Mock -ModuleName Inventory-APIm Invoke-ApimInventoryRead {
+                $Data.Value = @(@{ id = "$svc/tags/bad/tag"; name = 'bad/tag'; type = 'Microsoft.ApiManagement/service/tags' })
+                return [pscustomobject]@{ Status = 'COMPLETE'; Code = $null; Pages = 1 }
+            }
+            (Read-InventoryScope -Context $ctx -Entry $entries['Tag'] -Data ([ref]$gmData)).Code | Should -BeExactly 'IDENTITY_MISMATCH'
+            Mock -ModuleName Inventory-APIm Invoke-ApimInventoryRead {
+                $Data.Value = @(@{ id = "$svc/wrong/t1"; name = 't1'; type = 'Microsoft.ApiManagement/service/tags' })
+                return [pscustomobject]@{ Status = 'COMPLETE'; Code = $null; Pages = 1 }
+            }
+            (Read-InventoryScope -Context $ctx -Entry $entries['Tag'] -Data ([ref]$gmData)).Code | Should -BeExactly 'IDENTITY_MISMATCH'
+            Mock -ModuleName Inventory-APIm Invoke-ApimInventoryRead {
+                $Data.Value = @(@{ id = "$svc/tags/t1"; name = 't1'; type = 'Microsoft.ApiManagement/service/wrong' })
+                return [pscustomobject]@{ Status = 'COMPLETE'; Code = $null; Pages = 1 }
+            }
+            (Read-InventoryScope -Context $ctx -Entry $entries['Tag'] -Data ([ref]$gmData)).Code | Should -BeExactly 'IDENTITY_MISMATCH'
+            ($dbgEvents -join "`n") | Should -Match 'identity-mismatch reason=segment'
+            ($dbgEvents -join "`n") | Should -Match 'identity-mismatch reason=id'
+            ($dbgEvents -join "`n") | Should -Match 'identity-mismatch reason=type'
+
+            # 8. URL-encoded parent slot in TagOperationLink id is accepted and normalized to canonical ArmId
+            $tagParent = [pscustomobject]@{ ArmId = "$svc/tags/my tag"; Bindings = @{ tagId = 'my tag' } }
+            Mock -ModuleName Inventory-APIm Invoke-ApimInventoryRead {
+                $Data.Value = @(@{
+                    id = "$svc/tags/my%20tag/operationLinks/op-link-1"
+                    name = 'op-link-1'
+                    type = 'Microsoft.ApiManagement/service/tags/operationLinks'
+                    properties = @{ operationId = '/apis/a1/operations/op1' }
+                })
+                return [pscustomobject]@{ Status = 'COMPLETE'; Code = $null; Pages = 1 }
+            }
+            $linkData = $null
+            $linkRes = Read-InventoryScope -Context $ctx -Entry $entries['TagOperationLink'] -Parent $tagParent -Data ([ref]$linkData)
+            $linkRes.State | Should -BeExactly 'COMPLETE'
+            $linkData.Count | Should -Be 1
+            $linkData[0].ArmId | Should -BeExactly "$svc/tags/my tag/operationLinks/op-link-1"
+
+            # 7. Gateway HTTP_FAILED on documented-unsupported SKU becomes COMPLETE (0), while ACCESS_DENIED fails closed
+            $sideV2 = [ordered]@{ Resources = [ordered]@{ Service = @([pscustomobject]@{ Metadata = @{ 'sku.name' = 'StandardV2' } }) } }
+            Mock -ModuleName Inventory-APIm Invoke-ApimInventoryRead {
+                return [pscustomobject]@{ Status = 'ERROR'; Code = 'HTTP_FAILED'; HttpStatus = 400; Pages = 0 }
+            }
+            $gwData = $null
+            $gwRes = Read-InventoryType -Context $ctx -Entry $entries['Gateway'] -Side $sideV2 -Data ([ref]$gwData)
+            $gwRes.State | Should -BeExactly 'COMPLETE'
+            $gwRes.ItemCount | Should -Be 0
+            $gwData.Count | Should -Be 0
+
+            Mock -ModuleName Inventory-APIm Invoke-ApimInventoryRead {
+                return [pscustomobject]@{ Status = 'DENIED'; Code = 'ACCESS_DENIED'; HttpStatus = 403; Pages = 0 }
+            }
+            (Read-InventoryType -Context $ctx -Entry $entries['Gateway'] -Side $sideV2 -Data ([ref]$gwData)).Code | Should -BeExactly 'ACCESS_DENIED'
+        }
+    }
+
+    It 'invokes OnProgress callback with INFO, OK, WARN, and DEBUG milestones during Invoke-ApimInventory' {
+        $targetSvc = $service.Replace('source-demo', 'target-demo')
+        $outDir = Join-Path $TestDrive 'progress-inv'
+        [void][IO.Directory]::CreateDirectory($outDir)
+        if (-not $IsWindows) { [IO.File]::SetUnixFileMode($outDir, [IO.UnixFileMode]448) }
+        Mock -ModuleName Inventory-APIm Invoke-ApimInventoryRead {
+            if ($Role -ceq 'Source' -and $ResourceType -ceq 'Service') {
+                $Data.Value = @(@{ id = $SourceResourceId; name = 'source-demo'; type = 'Microsoft.ApiManagement/service'; properties = @{ hostnameConfigurations = @() }; sku = @{ name = 'Developer'; capacity = 1 } })
+                return [pscustomobject]@{ Status = 'COMPLETE'; Code = $null; Pages = 1 }
+            }
+            if ($Role -ceq 'Source' -and $ResourceType -ceq 'User') {
+                $Data.Value = @(@{ id = "$SourceResourceId/users/u1"; name = 'u1'; type = 'Microsoft.ApiManagement/service/users'; properties = @{ state = 123 } })
+                return [pscustomobject]@{ Status = 'COMPLETE'; Code = $null; Pages = 1 }
+            }
+            return [pscustomobject]@{ Status = 'PARTIAL'; Code = 'ACCESS_DENIED'; HttpStatus = 403; Pages = 0 }
+        }
+        Mock -ModuleName Inventory-APIm Write-ApimInventoryPair {
+            param($OnErrorDetail)
+            if ($null -ne $OnErrorDetail) { $OnErrorDetail.Invoke('Synthetic detail.') }
+            throw 'OUTPUT_FAILED'
+        }
+        $eventsSeen = [Collections.Generic.List[string]]::new()
+        $pair = $null
+        { Invoke-ApimInventory -SourceResourceId $service -TargetResourceId $targetSvc -Directory $outDir -Data ([ref]$pair) -OnProgress {
+            param($lvl, $msg)
+            $eventsSeen.Add("${lvl}:$msg")
+        } } | Should -Throw -ExpectedMessage 'OUTPUT_FAILED'
+        @($eventsSeen | Where-Object { $_ -like 'INFO:*' }).Count | Should -BeGreaterThan 0
+        @($eventsSeen | Where-Object { $_ -like 'OK:*' }).Count | Should -BeGreaterThan 0
+        @($eventsSeen | Where-Object { $_ -like 'WARN:*' }).Count | Should -BeGreaterThan 0
+        @($eventsSeen | Where-Object { $_ -like 'DEBUG:*' }).Count | Should -BeGreaterThan 0
+        ($eventsSeen -join "`n") | Should -Match 'projection=INVALID_FIELD field=properties\.state'
+        @($eventsSeen | Where-Object { $_ -like 'ERROR:Output validation failed: Synthetic detail.' }).Count | Should -Be 1
+    }
+
+    It 'treats dynamic policy expressions as WARN without downgrading inventory status to PARTIAL' {
+        $targetSvc = $service.Replace('source-demo', 'target-demo')
+        $outDir = Join-Path $TestDrive 'dynamic-warn-only'
+        [void][IO.Directory]::CreateDirectory($outDir)
+        if (-not $IsWindows) { [IO.File]::SetUnixFileMode($outDir, [IO.UnixFileMode]448) }
+        Mock -ModuleName Inventory-APIm Invoke-ApimInventoryRead {
+            $id = if ($Role -ceq 'Source') { $SourceResourceId } else { $TargetResourceId }
+            $Data.Value = @()
+            if ($ResourceType -ceq 'Service') {
+                $Data.Value = @(@{ id = $id; name = $id.Split('/')[-1]; type = 'Microsoft.ApiManagement/service'; sku = @{ name = 'StandardV2'; capacity = 1 }; properties = @{ hostnameConfigurations = @() } })
+            } elseif ($Role -ceq 'Source' -and $ResourceType -ceq 'ServicePolicy') {
+                $Data.Value = @(@{ id = "$id/policies/policy"; name = 'policy'; type = 'Microsoft.ApiManagement/service/policies'; properties = @{ format = 'xml'; value = '<policies><set-backend-service backend-id="@(SyntheticCanary)"/></policies>' } })
+            }
+            return [pscustomobject]@{ Status = 'COMPLETE'; Code = $null; Pages = 1 }
+        }
+        $eventsSeen = [Collections.Generic.List[string]]::new()
+        $pair = $null
+        $status = Invoke-ApimInventory -SourceResourceId $service -TargetResourceId $targetSvc -Directory $outDir -Data ([ref]$pair) -OnProgress {
+            param($lvl, $msg)
+            $eventsSeen.Add("${lvl}:$msg")
+        }
+        $status | Should -BeExactly 'COMPLETE'
+        $pair.Source.RelationshipState | Should -BeExactly 'COMPLETE'
+        $pair.Source.Relationships.Resolution | Should -Contain 'DYNAMIC'
+        ($eventsSeen -join "`n") | Should -Match 'WARN:\[Source\] Found \d+ dynamic policy expression\(s\)'
     }
 }

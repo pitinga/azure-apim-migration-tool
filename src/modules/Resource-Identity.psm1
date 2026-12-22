@@ -24,7 +24,9 @@ function Test-ApimResourceSegment {
         Checks a single APIM route identifier with optional API revision syntax.
     #>
     param($Value, [switch] $AllowRevision)
-    return $Value -is [string] -and $Value -cmatch '\A[A-Za-z0-9_~@.-]+(?:;rev=[0-9]+)?\z' -and
+    return $Value -is [string] -and -not [string]::IsNullOrWhiteSpace($Value) -and
+        $Value -notmatch '[\p{Cc}\p{Cf}]' -and
+        $Value -cmatch '\A[^/\\?#%;]+(?:;rev=[0-9]+)?\z' -and
         $Value -notin '.', '..' -and ($AllowRevision -or -not $Value.Contains(';'))
 }
 

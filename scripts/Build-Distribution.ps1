@@ -11,9 +11,9 @@ $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $git = (Get-Command git -CommandType Application | Select-Object -First 1).Source
 $launcher = 'Azure-APIm-Migration-Tool.ps1'
 $names = @(
-    'Anonymization','Arm-Client','Azure-Authentication','Capabilities','Configuration',
+    'Anonymization','Arm-Client','Azure-Authentication','Capabilities','Configuration','Execute-Migration-APIm',
     'Inventory-APIm','Inventory-Fields','Inventory-Output','Logging','Plan-Approval','Plan-Migration-APIm','Private-Storage',
-    'Relationships','Resource-Catalog','Resource-Identity','Selection-Compatibility','Selection-Scope'
+    'Relationships','Resource-Catalog','Resource-Identity','Selection-Compatibility','Selection-Scope','Validate-Migration-APIm'
 )
 
 function Get-TrackedBlob {
@@ -57,11 +57,11 @@ try {
                 if ($parseErrors.Count) { throw 'Invalid storage module.' }
                 $functions = foreach ($fn in $ast.EndBlock.Statements) {
                     if ($fn -is [Management.Automation.Language.FunctionDefinitionAst] -and
-                        $fn.Name -in 'Test-WindowsStorage','Assert-ApimPrivateAccess','Get-WindowsOwnerId','Get-WindowsAccessList','Assert-WindowsPrivateAccess') {
+                        $fn.Name -in 'Test-WindowsStorage','Assert-ApimPrivateAccess','Get-WindowsOwnerId','Test-WindowsElevated','Get-WindowsAccessList','Assert-WindowsPrivateAccess') {
                         $fn.Extent.Text
                     }
                 }
-                if ($functions.Count -ne 5) { throw 'Incomplete storage bootstrap.' }
+                if ($functions.Count -ne 6) { throw 'Incomplete storage bootstrap.' }
                 $template = $template.Replace('# STORAGE_BOOTSTRAP',($functions -join "`n"))
             }
             $hash = [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData($bytes))

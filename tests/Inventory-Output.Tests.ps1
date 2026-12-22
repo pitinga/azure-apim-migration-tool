@@ -29,7 +29,7 @@ Describe 'Private inventory output' {
     }
 
     It 'publishes both role-bound envelopes with shared integrity and explicit gaps' {
-        Invoke-ApimInventory @run | Should -Be PARTIAL
+        Invoke-ApimInventory @run | Should -Be COMPLETE
         Test-ApimInventoryPair -Directory $dir | Should -BeTrue
         $a = Get-Content -LiteralPath $left -Raw | ConvertFrom-Json -AsHashtable
         $b = Get-Content -LiteralPath $right -Raw | ConvertFrom-Json -AsHashtable
@@ -41,11 +41,11 @@ Describe 'Private inventory output' {
         $a.runId | Should -BeExactly $b.runId
         $a.pairSha256 | Should -Match '^[a-f0-9]{64}$'
         $a.pairSha256 | Should -BeExactly $b.pairSha256
-        $a.status | Should -Be PARTIAL
+        $a.status | Should -Be COMPLETE
         $a.collections.psbase.Count | Should -Be 76
         $a.collections.WorkspaceApi.State | Should -Be NOT_IMPLEMENTED
         $a.resources.Contains('WorkspaceApi') | Should -BeFalse
-        $b.comparison.HasGaps | Should -BeTrue
+        $b.comparison.HasGaps | Should -BeFalse
         foreach ($path in $left,$right) {
             [IO.File]::ReadAllBytes($path)[0] | Should -Be 123
             [IO.File]::ReadAllText($path) | Should -Not -Match 'SyntheticCanary'
@@ -88,7 +88,7 @@ Describe 'Private inventory output' {
     }
 
     It 'rejects a modified body, invalid UTF-8, a pending file and swapped roles' {
-        Invoke-ApimInventory @run | Should -Be PARTIAL
+        Invoke-ApimInventory @run | Should -Be COMPLETE
         $a = [IO.File]::ReadAllText($left)
         $b = [IO.File]::ReadAllText($right)
         [IO.File]::WriteAllText($left,$a.Replace('source-demo','foreign-demo'))
@@ -106,16 +106,16 @@ Describe 'Private inventory output' {
     }
 
     It 'rejects cross-run pairing of individually valid envelopes' {
-        Invoke-ApimInventory @run | Should -Be PARTIAL
+        Invoke-ApimInventory @run | Should -Be COMPLETE
         $run.Directory = Get-TestDirectory
-        Invoke-ApimInventory @run | Should -Be PARTIAL
+        Invoke-ApimInventory @run | Should -Be COMPLETE
         Test-ApimInventoryPair $run.Directory | Should -BeTrue
         [IO.File]::WriteAllBytes($left,[IO.File]::ReadAllBytes((Join-Path $run.Directory 'source.json')))
         Test-ApimInventoryPair $dir | Should -BeFalse
     }
 
     It 'rejects file permissions weakened after publication' -Skip:$IsWindows {
-        Invoke-ApimInventory @run | Should -Be PARTIAL
+        Invoke-ApimInventory @run | Should -Be COMPLETE
         [IO.File]::SetUnixFileMode($right,[IO.UnixFileMode]420)
         Test-ApimInventoryPair $dir | Should -BeFalse
     }
@@ -149,7 +149,7 @@ Describe 'Private inventory output' {
     }
 
     It 'blocks <_> before staging either file' -ForEach 'metadata','payload','count','identity','evidence','status','edge' {
-        Invoke-ApimInventory @run | Should -Be PARTIAL
+        Invoke-ApimInventory @run | Should -Be COMPLETE
         $other = Get-TestDirectory
         switch ($_) {
             metadata { $pair.Target.Resources.Service[0].Metadata['properties.value'] = 'SyntheticCanary' }
@@ -157,7 +157,17 @@ Describe 'Private inventory output' {
             count { $pair.Target.Collections.Service.ItemCount = 0 }
             identity { $pair.Target.Resources.Service[0].ArmId = $sourceId }
             evidence { $pair.Source.Capabilities.Extra = 'SyntheticCanary' }
-            status { $pair.Status = 'COMPLETE' }
+            status {
+                $pair.Target.Collections.Gateway.State = 'DENIED'
+                $pair.Target.Collections.Gateway.Completeness = $false
+                $pair.Target.Collections.Gateway.ItemCount = $null
+                $pair.Target.Capabilities.Collections.Gateway.ReadState = 'DENIED'
+                $pair.Target.Capabilities.Collections.Gateway.Presence = 'UNKNOWN'
+                $pair.Target.Capabilities.Collections.Gateway.Count = $null
+                $pair.Target.Issues += @{Code='INCOMPLETE_COLLECTION';ResourceType='Gateway'}
+                $pair.Comparison.HasGaps = $true
+                $pair.Status = 'COMPLETE'
+            }
             edge { $pair.Source.Relationships = @(@{secret='SyntheticCanary'}) }
         }
         { Write-ApimInventoryPair -Inventory $pair -Directory $other -SourceId $sourceId -TargetId $targetId } | Should -Throw -ExpectedMessage 'OUTPUT_FAILED'
@@ -177,7 +187,7 @@ Describe 'Private inventory output' {
     }
 
     It 'does not accept a future schema even with a matching checksum' {
-        Invoke-ApimInventory @run | Should -Be PARTIAL
+        Invoke-ApimInventory @run | Should -Be COMPLETE
         $bodies = @{}
         foreach ($role in 'Source','Target') {
             $file = Join-Path $dir ($role.ToLowerInvariant()+'.json')
@@ -214,7 +224,7 @@ Describe 'Private inventory output' {
     }
 
     It 'rejects mixed runs even with individually valid bodies' {
-        Invoke-ApimInventory @run | Should -Be PARTIAL
+        Invoke-ApimInventory @run | Should -Be COMPLETE
         $bodies = @{}
         foreach ($role in 'Source','Target') {
             $path = Join-Path $dir ($role.ToLowerInvariant()+'.json')
@@ -231,7 +241,7 @@ Describe 'Private inventory output' {
     }
 
     It 'rejects inconsistent collection and dependency evidence' {
-        Invoke-ApimInventory @run | Should -Be PARTIAL
+        Invoke-ApimInventory @run | Should -Be COMPLETE
         $body = Get-Content -LiteralPath $left -Raw | ConvertFrom-Json -AsHashtable -DateKind String
         $body.Remove('pairSha256')
         InModuleScope Inventory-Output -Parameters @{Envelope=$body} {
@@ -259,6 +269,11 @@ Describe 'Private inventory output' {
             $edge.Provenance = @('Hierarchy')
             $check | Should -Not -Throw
         }
+        $detailMsg = $null
+        $svcA = '/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg/providers/Microsoft.ApiManagement/service/src-demo'
+        $svcB = '/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg/providers/Microsoft.ApiManagement/service/tgt-demo'
+        { Write-ApimInventoryPair -Inventory @{ Source = @{}; Target = @{} } -Directory $TestDrive -SourceId $svcA -TargetId $svcB -OnErrorDetail { param($m) $script:detailMsg = $m } } | Should -Throw -ExpectedMessage 'OUTPUT_FAILED'
+        $script:detailMsg | Should -Not -BeNullOrEmpty
     }
 
 }

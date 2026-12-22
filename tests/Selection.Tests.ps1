@@ -30,7 +30,7 @@ Describe 'Pair-bound offline selection' {
         }
         $pair = $null
         $result = Invoke-ApimInventory -SourceResourceId $source -TargetResourceId $script:target -Directory $dir -Data ([ref]$pair)
-        $result | Should -Be PARTIAL
+        $result | Should -Be COMPLETE
         $digest = (Get-Content -LiteralPath (Join-Path $dir 'source.json') -Raw | ConvertFrom-Json).pairSha256
         $script:request = @{pairSha256=$digest;include=@($script:id);exclude=@()}
     }
@@ -51,7 +51,7 @@ Describe 'Pair-bound offline selection' {
         $summary.Dependencies | Should -Be 0
         $summary.Status | Should -Be BLOCKED
         $summary.Executable | Should -BeFalse
-        $summary.InventoryStatus | Should -Be PARTIAL
+        $summary.InventoryStatus | Should -Be COMPLETE
         ($summary | ConvertTo-Json) | Should -Not -Match 'source-demo|target-demo|groups|subscriptions|pairSha256'
         $script:details.Items[0].TargetEvidence | Should -Be ID_OCCUPIED
         $script:details.Compatibility.Items[0].ReuseAuthorized | Should -BeFalse

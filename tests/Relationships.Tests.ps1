@@ -385,5 +385,17 @@ Describe 'Additional graph evidence' {
         ($edges | Where-Object Kind -eq AllApis).Resolution | Should -Be RESOLVED
         ($edges | Where-Object Kind -eq ProductApi).Resolution | Should -Be MISSING
         @($edges | Where-Object Kind -eq Parent).Resolution | Should -Be @('MISSING','MISSING')
+
+        $rootResources = @{
+            Subscription = @(
+                @{ LocalId = 'master'; ArmId = '/demo/subscriptions/master'; ParentId = '/demo'; Metadata = @{ 'properties.scope' = '/demo/' }; References = @{} }
+                @{ LocalId = 'sub-root'; ArmId = '/demo/subscriptions/sub-root'; ParentId = '/demo'; Metadata = @{ 'properties.scope' = '/' }; References = @{} }
+                @{ LocalId = 'sub-apis'; ArmId = '/demo/subscriptions/sub-apis'; ParentId = '/demo'; Metadata = @{ 'properties.scope' = '/demo/apis/' }; References = @{ 'properties.ownerId' = '/users/u1' } }
+            )
+        }
+        $rootEdges = @(Resolve-ApimRelationship $rootResources @{ Subscription = @{ IdentityKind = 'ArmResource' } } @() '/demo')
+        @($rootEdges | Where-Object Kind -eq AllApis).Count | Should -Be 3
+        @($rootEdges | Where-Object { $_.Kind -eq 'AllApis' -and $_.Resolution -eq 'RESOLVED' }).Count | Should -Be 3
+        @($rootEdges | Where-Object { $_.To -eq '/demo' -and $_.Kind -eq 'AllApis' }).Count | Should -Be 2
     }
 }

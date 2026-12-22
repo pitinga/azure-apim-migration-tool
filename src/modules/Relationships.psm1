@@ -146,7 +146,18 @@ function Resolve-ApimRelationship {
             if ($type -eq 'Subscription') { $refs['properties.scope'] = $item.Metadata['properties.scope'] }
             foreach ($field in $refs.Keys) {
                 $to = $refs[$field]
-                if (-not $to.StartsWith("$ServiceId/",[StringComparison]::OrdinalIgnoreCase)) { $to = $ServiceId + $to }
+                if ($field -eq 'properties.scope') {
+                    $trimmed = $to.TrimEnd('/')
+                    if ($trimmed -eq '' -or [string]::Equals($trimmed, $ServiceId.TrimEnd('/'), [StringComparison]::OrdinalIgnoreCase)) {
+                        $to = $ServiceId
+                    } elseif ($to.StartsWith("$ServiceId/", [StringComparison]::OrdinalIgnoreCase)) {
+                        $to = $trimmed
+                    } else {
+                        $to = $ServiceId + $trimmed
+                    }
+                } elseif (-not $to.StartsWith("$ServiceId/", [StringComparison]::OrdinalIgnoreCase)) {
+                    $to = $ServiceId + $to
+                }
                 $resolution = if ($index.ContainsKey("Arm|$to")) { 'RESOLVED' } else { 'MISSING' }
                 $kind = $field
                 $origin = $from
@@ -159,7 +170,7 @@ function Resolve-ApimRelationship {
                         $origin,$to = $to,$origin
                         $kind = $entry.ReferenceFields[$field] + 'Tag'
                     }
-                } elseif ($field -eq 'properties.scope' -and $to -eq "$ServiceId/apis") {
+                } elseif ($field -eq 'properties.scope' -and ($to -ieq "$ServiceId/apis" -or $to -ieq $ServiceId)) {
                     $kind = 'AllApis'
                     $resolution = 'RESOLVED'
                 }

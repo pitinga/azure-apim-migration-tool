@@ -57,7 +57,9 @@ function Get-SideCapability {
             $features[$feature] = $observation.Documented
         }
         if ($null -eq $observation.Count) {
-            $issues.Add(@{Code=$codes.Incomplete;ResourceType=$type})
+            if ($observation.ReadState -cne $states.NotImplemented) {
+                $issues.Add(@{Code=$codes.Incomplete;ResourceType=$type})
+            }
         } elseif ($observation.Count -gt 0) {
             if ($observation.Documented -eq $states.Unsupported) {
                 $issues.Add(@{Code=$codes.Conflict;ResourceType=$type})
@@ -149,7 +151,9 @@ function Get-ApimCapabilityAssessment {
     $left = Get-SideCapability -Side $Source -Catalog $catalog -Config $config
     $right = Get-SideCapability -Side $Target -Catalog $catalog -Config $config
     $comparison = Compare-TierEvidence -Left $left.Capabilities -Right $right.Capabilities -Config $config
-    $comparison.HasGaps = ($left.Issues.Count + $right.Issues.Count + $comparison.Issues.Count) -gt 0
+    $blockingLeft = @($left.Issues | Where-Object { $_.Code -cne $config.CapabilityIssues.Unmapped })
+    $blockingRight = @($right.Issues | Where-Object { $_.Code -cne $config.CapabilityIssues.Unmapped })
+    $comparison.HasGaps = ($blockingLeft.Count + $blockingRight.Count + $comparison.Issues.Count) -gt 0
     return @{Source=$left; Target=$right; Comparison=$comparison}
 }
 

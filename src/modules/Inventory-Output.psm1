@@ -247,7 +247,8 @@ function Write-ApimInventoryPair {
     #>
     [CmdletBinding()]
     param([Parameter(Mandatory)] $Inventory, [Parameter(Mandatory)][string] $Directory,
-        [Parameter(Mandatory)][string] $SourceId, [Parameter(Mandatory)][string] $TargetId)
+        [Parameter(Mandatory)][string] $SourceId, [Parameter(Mandatory)][string] $TargetId,
+        [scriptblock] $OnErrorDetail = $null)
     $config = Get-ApimConfiguration
     try {
         Assert-ApimInventoryDestination $Directory
@@ -293,7 +294,10 @@ function Write-ApimInventoryPair {
             Assert-ApimFileDigest -Path $paths[$role] -Digest $digests[$role]
             if ([IO.Path]::Exists($paths[$role] + $config.Files.PendingSuffix)) { throw 'Pending output.' }
         }
-    } catch { throw $config.Errors.OutputFailed }
+    } catch {
+        if ($null -ne $OnErrorDetail) { $OnErrorDetail.Invoke($_.Exception.Message) }
+        throw $config.Errors.OutputFailed
+    }
 }
 
 function Test-ApimInventoryPair {

@@ -247,3 +247,70 @@ Describe 'Read-only APIM resource catalog' {
         $second.Features.Workspaces.SupportedSkus | Should -Not -Contain 'SyntheticMutation'
     }
 }
+
+Describe 'M3-1 P0 create-only write and secret-read contracts' {
+    It 'defines exactly the 11 ordered M3 POC create-only PUT contracts on 2024-05-01' {
+        $writes = @($catalog.WriteContracts)
+        $writes.Count | Should -Be 11
+        @($writes | ForEach-Object { $_.ResourceType }) | Should -BeExactly @(
+            'NamedValue','User','Group','GroupMember','Api','ApiPolicy','Operation',
+            'Product','ProductGroupLink','ProductApiLink','Subscription'
+        )
+        @($writes | ForEach-Object { $_.Order }) | Should -Be @(1..11)
+        foreach ($contract in $writes) {
+            $contract.Method | Should -BeExactly 'PUT'
+            $contract.ApiVersion | Should -BeExactly '2024-05-01'
+            $contract.ForbiddenHeaders | Should -Contain 'If-Match'
+            $contract.AllowedQueryParameters['api-version'] | Should -BeExactly '2024-05-01'
+            $contract.Path | Should -Match '^/(?:[A-Za-z][A-Za-z0-9]*|\{[A-Za-z][A-Za-z0-9]*\})(?:/(?:[A-Za-z][A-Za-z0-9]*|\{[A-Za-z][A-Za-z0-9]*\}))*$'
+            $contract.Documentation | Should -Match '^[a-z-]+/[a-z-]+$'
+            $byType.ContainsKey($contract.ResourceType) | Should -BeTrue
+        }
+    }
+
+    It 'enforces entity preconditions, link empty-body semantics, notify=false, and P0 exclusions' {
+        $writeByType = @{}
+        foreach ($contract in $catalog.WriteContracts) { $writeByType[$contract.ResourceType] = $contract }
+
+        foreach ($entityType in @('NamedValue','User','Group','Api','Operation','ApiPolicy','Product','Subscription')) {
+            $writeByType[$entityType].Precondition | Should -BeExactly 'IfNoneMatchWildcard'
+            $writeByType[$entityType].EmptyBodyRequired | Should -BeFalse
+            $writeByType[$entityType].AllowedProperties.Count | Should -BeGreaterThan 0
+        }
+        foreach ($linkType in @('GroupMember','ProductGroupLink','ProductApiLink')) {
+            $writeByType[$linkType].Precondition | Should -BeExactly 'LinkOnlyAdditive'
+            $writeByType[$linkType].EmptyBodyRequired | Should -BeTrue
+            $writeByType[$linkType].AllowedProperties.Count | Should -Be 0
+        }
+        $writeByType.NamedValue.SupportsLro | Should -BeTrue
+        $writeByType.NamedValue.ForbiddenProperties | Should -Contain 'keyVault'
+        $writeByType.Api.SupportsLro | Should -BeTrue
+        foreach ($importField in @('format','value','wsdlSelector','import')) {
+            $writeByType.Api.ForbiddenProperties | Should -Contain $importField
+        }
+        $writeByType.User.AllowedQueryParameters['notify'] | Should -BeExactly 'false'
+        $writeByType.Subscription.AllowedQueryParameters['notify'] | Should -BeExactly 'false'
+        $writeByType.Group.BlockedIdentifiers | Should -BeExactly @('administrators','developers','guests')
+        $writeByType.Subscription.BlockedIdentifiers | Should -Contain 'master'
+        $writeByType.Product.PreservesSideEffects | Should -BeTrue
+        $writeByType.ApiPolicy.Path | Should -BeExactly '/apis/{apiId}/policies/policy'
+    }
+
+    It 'allowlists only read-only listSecrets and listValue POST actions and blocks key regeneration' {
+        $secrets = @($catalog.SecretReadContracts)
+        $secrets.Count | Should -Be 2
+        @($secrets | ForEach-Object { $_.ActionId }) | Should -BeExactly @('SubscriptionListSecrets','NamedValueListValue')
+        foreach ($action in $secrets) {
+            $action.Method | Should -BeExactly 'POST'
+            $action.ApiVersion | Should -BeExactly '2024-05-01'
+            $action.EmptyBodyRequired | Should -BeTrue
+            $action.Documentation | Should -Match '^[a-z-]+/[a-z-]+$'
+        }
+        $secrets[0].Path | Should -BeExactly '/subscriptions/{sid}/listSecrets'
+        $secrets[0].ResponseFields | Should -BeExactly @('primaryKey','secondaryKey')
+        $secrets[1].Path | Should -BeExactly '/namedValues/{namedValueId}/listValue'
+        $secrets[1].ResponseFields | Should -BeExactly @('value')
+        $catalog.ForbiddenActions | Should -Contain 'regeneratePrimaryKey'
+        $catalog.ForbiddenActions | Should -Contain 'regenerateSecondaryKey'
+    }
+}

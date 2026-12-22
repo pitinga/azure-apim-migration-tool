@@ -208,4 +208,81 @@ Describe 'Dual local diagnostics' {
         Test-Path -LiteralPath $ai | Should -BeFalse
     }
 
+    It 'supports streaming Execute and Validate audit sessions without leaking identities' {
+        $execDir = [IO.Directory]::CreateDirectory((Join-Path $TestDrive ([guid]::NewGuid().ToString()))).FullName
+        if (-not $IsWindows) { [IO.File]::SetUnixFileMode($execDir, [IO.UnixFileMode]448) }
+        $session = Open-ApimDiagnosticSession -Directory $execDir -Phase 'Execute'
+        Write-ApimDiagnosticRecord -Session $session -Record @{ Event = 'EXECUTION_STARTED' }
+        # Live tailing: migration-private.log must be readable and flushed while the session is still open
+        $liveStream = [IO.File]::Open((Join-Path $execDir 'migration-private.log'), [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
+        try {
+            $reader = [IO.StreamReader]::new($liveStream)
+            $liveText = $reader.ReadToEnd()
+        } finally { $liveStream.Dispose() }
+        $liveText | Should -Match 'EXECUTION_STARTED'
+        Write-ApimDiagnosticRecord -Session $session -Record @{ Event = 'PREFLIGHT_FINISHED'; Status = 'READY' }
+        Write-ApimDiagnosticRecord -Session $session -Record @{ Event = 'RESOURCE_CREATED'; Role = 'Target'; ResourceType = 'Subscription'; Identity = 'SyntheticCanarySub'; Status = 'CREATED' }
+        Write-ApimDiagnosticRecord -Session $session -Record @{ Event = 'EXECUTION_FINISHED'; Status = 'COMPLETE' }
+        Close-ApimDiagnosticSession -Session $session
+
+        $aiRows = Get-Content -LiteralPath (Join-Path $execDir 'migration-ai.jsonl') | ForEach-Object { $_ | ConvertFrom-Json }
+        $aiRows.Count | Should -Be 4
+        $aiRows[0].phase | Should -BeExactly 'Execute'
+        $aiRows[2].event | Should -BeExactly 'RESOURCE_CREATED'
+        $aiRows[2].status | Should -BeExactly 'CREATED'
+        (Get-Content -LiteralPath (Join-Path $execDir 'migration-private.log') -Raw) | Should -Not -Match 'SyntheticCanarySub'
+
+        $valDir = [IO.Directory]::CreateDirectory((Join-Path $TestDrive ([guid]::NewGuid().ToString()))).FullName
+        if (-not $IsWindows) { [IO.File]::SetUnixFileMode($valDir, [IO.UnixFileMode]448) }
+        $valSession = Open-ApimDiagnosticSession -Directory $valDir -Phase 'Validate'
+        Write-ApimDiagnosticRecord -Session $valSession -Record @{ Event = 'VALIDATION_STARTED' }
+        Write-ApimDiagnosticRecord -Session $valSession -Record @{ Event = 'VALIDATION_FINISHED'; Status = 'MATCH' }
+        Close-ApimDiagnosticSession -Session $valSession
+        ((Get-Content -LiteralPath (Join-Path $valDir 'migration-ai.jsonl') | Select-Object -First 1) | ConvertFrom-Json).phase | Should -BeExactly 'Validate'
+
+        $abortDir = [IO.Directory]::CreateDirectory((Join-Path $TestDrive ([guid]::NewGuid().ToString()))).FullName
+        if (-not $IsWindows) { [IO.File]::SetUnixFileMode($abortDir, [IO.UnixFileMode]448) }
+        $abortSession = Open-ApimDiagnosticSession -Directory $abortDir -Phase 'Execute'
+        Write-ApimDiagnosticRecord -Session $abortSession -Record @{ Event = 'EXECUTION_STARTED' }
+        Close-ApimDiagnosticSession -Session $abortSession -Abort
+        Test-Path -LiteralPath (Join-Path $abortDir 'migration-ai.jsonl') | Should -BeFalse
+    }
+
+    It 'enforces Anonymization schema fallbacks and strict invariants on malformed diagnostic events' {
+        $cfgMod = Import-Module "$PSScriptRoot/../src/modules/Configuration.psm1" -PassThru -ErrorAction Stop
+        $cfgObj = & $cfgMod { Get-ApimConfiguration }
+        InModuleScope Logging -Parameters @{ Cfg = $cfgObj } {
+            param($Cfg)
+            InModuleScope Anonymization -Parameters @{ Cfg = $Cfg } {
+                param($Cfg)
+                Mock Get-RandomAlias { 'bad-alias' }
+                $badCtx = @{ Map = @{}; Used = [Collections.Generic.HashSet[string]]::new() }
+                { Resolve-ResourceAlias $badCtx 'k1' } | Should -Throw -ExpectedMessage 'Alias allocation failed.'
+
+                $ctx = @{
+                    Settings = $Cfg
+                    Types    = @('Product')
+                    Map      = @{}
+                    Used     = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+                }
+                $diag = ConvertTo-ApimDiagnostic -Record @{ Event = 'PREFLIGHT_FINISHED'; Status = 'READY' } -Context $ctx
+                $diag.Row.phase | Should -BeExactly $ctx.Settings.Mode
+                { ConvertTo-ApimDiagnostic -Record 'not-a-dict' -Context $ctx } | Should -Throw -ExpectedMessage 'Expected event dictionary.'
+                { ConvertTo-ApimDiagnostic -Record @{ 1 = 'PREFLIGHT_FINISHED' } -Context $ctx } | Should -Throw -ExpectedMessage 'Invalid field.'
+                { ConvertTo-ApimDiagnostic -Record @{ Event = 'PREFLIGHT_FINISHED'; Retry = 1 } -Context $ctx } | Should -Throw -ExpectedMessage 'Missing field.'
+                { ConvertTo-ApimDiagnostic -Record @{ Event = 'PREFLIGHT_FINISHED'; Status = 'READY'; Code = 'OUTPUT_FAILED' } -Context $ctx } | Should -Throw -ExpectedMessage 'Contradictory status.'
+                { ConvertTo-ApimDiagnostic -Record @{ Event = 'PREFLIGHT_FINISHED'; Unused = 'x' } -Context $ctx } | Should -Throw -ExpectedMessage 'Missing field.'
+                { ConvertTo-ApimDiagnostic -Record @{ Event = 'PREFLIGHT_FINISHED'; Status = 'READY'; Unused = 'x' } -Context $ctx } | Should -Throw -ExpectedMessage 'Unexpected field count.'
+                $badReady = [ordered]@{ Event = 'RESOURCE_CREATED'; Role = 'Target'; ResourceType = 'Product'; Identity = '/p/1'; Status = 'COMPLETE'; Code = 'OUTPUT_FAILED' }
+                $ctxReady = @{
+                    Settings = $Cfg
+                    Types    = @('Product')
+                    Phase    = 'Execute'
+                    Map      = @{ 'Target/Product//p/1' = ('b' * 32) }
+                    Used     = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+                }
+                { ConvertTo-ApimDiagnostic -Record $badReady -Context $ctxReady } | Should -Throw -ExpectedMessage 'Contradictory status.'
+            }
+        }
+    }
 }

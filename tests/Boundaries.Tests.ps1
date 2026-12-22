@@ -53,6 +53,7 @@ Describe 'Private storage boundaries' {
             if ($IsWindows) {
                 Get-WindowsOwnerId | Should -Match '^S-'
                 Get-WindowsAccessList $Folder | Should -Not -BeNullOrEmpty
+                Test-WindowsElevated | Should -BeOfType [bool]
             } else {
                 ({ Get-WindowsOwnerId } | Should -Throw -PassThru).Exception.GetBaseException() | Should -BeOfType ([PlatformNotSupportedException])
                 ({ Get-WindowsAccessList $Folder } | Should -Throw -PassThru).Exception.GetBaseException() | Should -BeOfType ([PlatformNotSupportedException])
@@ -66,6 +67,7 @@ Describe 'Private storage boundaries' {
             $Folder.Exists | Should -BeTrue
             Mock Test-WindowsStorage { $true }
             Mock Get-WindowsOwnerId { 'owner' }
+            Mock Test-WindowsElevated { $false }
             $script:acl = [pscustomobject]@{Owner='owner';Rules=@()}
             $script:acl | Add-Member ScriptMethod GetOwner { @{Value=$this.Owner} }
             $script:acl | Add-Member ScriptMethod GetAccessRules {
@@ -78,6 +80,12 @@ Describe 'Private storage boundaries' {
                 $script:acl.Rules += @{AccessControlType='Allow';IdentityReference=@{Value=$id}}
             }
             { Assert-ApimPrivateAccess $Folder } | Should -Not -Throw
+            $script:acl.Owner = 'S-1-5-32-544'
+            { Assert-ApimPrivateAccess $Folder } | Should -Throw -ExpectedMessage 'Unexpected owner.'
+            Mock Test-WindowsElevated { $true }
+            { Assert-ApimPrivateAccess $Folder } | Should -Not -Throw
+            $script:acl.Owner = 'owner'
+            Mock Test-WindowsElevated { $false }
             $script:acl.Rules += @{AccessControlType='Allow';IdentityReference=@{Value='other'}}
             { Assert-ApimPrivateAccess $Folder } | Should -Throw -ExpectedMessage 'Private permissions required.'
             $script:acl.Owner = 'other'
