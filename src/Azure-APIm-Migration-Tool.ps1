@@ -146,7 +146,7 @@ function Resolve-ServiceResourceId {
 
 function Resolve-DefaultInventoryDirectory {
     param([string] $ExplicitDirectory)
-    if (-not [string]::IsNullOrWhiteSpace($ExplicitDirectory)) { return [IO.Path]::GetFullPath($ExplicitDirectory) }
+    if (-not [string]::IsNullOrWhiteSpace($ExplicitDirectory)) { return $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($ExplicitDirectory) }
     $pointer = [IO.Path]::Combine((Get-DefaultWorkRoot), 'latest.txt')
     if (-not [IO.File]::Exists($pointer)) { throw 'Missing inventory directory.' }
     $resolved = [IO.File]::ReadAllText($pointer).Trim()

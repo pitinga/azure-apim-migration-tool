@@ -1184,4 +1184,63 @@ Describe 'M3-4 Execution approval and read-only preflight' {
         $pf2.Code | Should -BeExactly 'PREFLIGHT_DRIFT'
         ($pfLogs -join "`n") | Should -Match 'DEBUG:\[Preflight\] Drift on User reason=tgt-not-equiv'
     }
+
+    It 'blocks NOT_OBSERVED User with EMAIL_CONFLICT when another Target userId already owns the email' {
+        $dEc = Get-PrivateTestDirectory
+        Mock -ModuleName Inventory-APIm Invoke-ApimInventoryRead {
+            $base = if ($Role -eq 'Source') { $SourceResourceId } else { $TargetResourceId }
+            $Data.Value = @()
+            if ($ResourceType -eq 'Service') {
+                $Data.Value = @(@{ id = $base; name = $base.Split('/')[-1]; type = 'Microsoft.ApiManagement/service'; sku = @{ name = 'StandardV2' } })
+            } elseif ($ResourceType -eq 'User') {
+                if ($Role -eq 'Source') {
+                    $users = @(@{ id = "$base/users/u-new"; name = 'u-new'; type = 'Microsoft.ApiManagement/service/users'; properties = @{ email = 'shared@example.invalid'; firstName = 'New'; lastName = 'User'; state = 'active' } })
+                } else {
+                    $users = @(@{ id = "$base/users/u-other"; name = 'u-other'; type = 'Microsoft.ApiManagement/service/users'; properties = @{ email = 'shared@example.invalid'; firstName = 'Other'; lastName = 'User'; state = 'active' } })
+                }
+                if ($Operation -eq 'Detail') {
+                    $uid = $Identifiers['userId']
+                    $Data.Value = @($users | Where-Object { $_.name -eq $uid })
+                } else {
+                    $Data.Value = $users
+                }
+            }
+            @{ Status = 'COMPLETE'; Pages = 1; Code = $null }
+        }
+        $pair = $null
+        $null = Invoke-ApimInventory -SourceResourceId $source -TargetResourceId $script:target -Directory $dEc -Data ([ref]$pair)
+        $pairSha = (Get-Content -Raw -LiteralPath (Join-Path $dEc 'source.json') | ConvertFrom-Json).pairSha256
+        Write-PrivateTestFile -Path (Join-Path $dEc $settings.Files.Selection) -Text (@{ pairSha256 = $pairSha; include = @("$source/users/u-new"); exclude = @() } | ConvertTo-Json)
+        $null = Export-ApimExecutionApproval -Directory $dEc
+        $ctxEc = $null
+        $null = Test-ApimExecutionApproval -Directory $dEc -Context ([ref]$ctxEc)
+        Mock -ModuleName Plan-Approval Invoke-ApimInventoryRead {
+            $base = if ($Role -eq 'Source') { $SourceResourceId } else { $TargetResourceId }
+            if ($ResourceType -eq 'Service') {
+                $Data.Value = @(@{ id = $base; name = $base.Split('/')[-1]; type = 'Microsoft.ApiManagement/service'; sku = @{ name = 'StandardV2' } })
+                return @{ Status = 'COMPLETE'; Pages = 1; Code = $null }
+            }
+            if ($ResourceType -eq 'User') {
+                if ($Role -eq 'Source') {
+                    $Data.Value = @(@{ id = "$base/users/u-new"; name = 'u-new'; type = 'Microsoft.ApiManagement/service/users'; properties = @{ email = 'shared@example.invalid'; firstName = 'New'; lastName = 'User'; state = 'active' } })
+                    return @{ Status = 'COMPLETE'; Pages = 1; Code = $null }
+                }
+                if ($Operation -eq 'Detail' -and $Identifiers['userId'] -ceq 'u-new') {
+                    $Data.Value = @()
+                    return @{ Status = 'NOT_FOUND'; Pages = 0; Code = 'MISSING_RESOURCE' }
+                }
+                $Data.Value = @(@{ id = "$base/users/u-other"; name = 'u-other'; type = 'Microsoft.ApiManagement/service/users'; properties = @{ email = 'SHARED@example.invalid'; firstName = 'Other'; lastName = 'User'; state = 'active' } })
+                return @{ Status = 'COMPLETE'; Pages = 1; Code = $null }
+            }
+            $Data.Value = @()
+            return @{ Status = 'COMPLETE'; Pages = 1; Code = $null }
+        }
+        $ecLogs = [Collections.Generic.List[string]]::new()
+        $resEc = Invoke-ApimExecutionPreflight -Context $ctxEc -OnProgress { param($l, $m) $ecLogs.Add("${l}:$m") }
+        $resEc.Status | Should -BeExactly 'BLOCKED'
+        $resEc.Code | Should -BeExactly 'EMAIL_CONFLICT'
+        $resEc.Executable | Should -BeFalse
+        ($ecLogs -join "`n") | Should -Match 'ERROR:\[Preflight\] User email conflict on Target \(code=EMAIL_CONFLICT'
+        ($ecLogs -join "`n") | Should -Not -Match 'shared@example\.invalid'
+    }
 }

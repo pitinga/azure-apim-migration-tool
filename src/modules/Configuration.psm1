@@ -211,6 +211,7 @@ function Get-ApimConfiguration {
             AuditLogFailed = 'AUDIT_LOG_FAILED'
             UncertainWriteOutcome = 'UNCERTAIN_WRITE_OUTCOME'
             OverwriteSuspected = 'OVERWRITE_SUSPECTED'
+            EmailConflict = 'EMAIL_CONFLICT'
         }
     }
 }

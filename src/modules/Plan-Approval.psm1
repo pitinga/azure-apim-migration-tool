@@ -533,6 +533,32 @@ function Invoke-ApimExecutionPreflight {
     $planItems = [Collections.Generic.List[hashtable]]::new()
     $createCount = 0
     $skipCount = 0
+    $tgtUserEmails = $null
+    if (@($Context['ExecutionItems'] | Where-Object { $_.Type -ceq 'User' -and $_.TargetEvidence -ceq 'NOT_OBSERVED' }).Count -gt 0) {
+        try {
+            $tgtUsers = $null
+            $uRead = Invoke-ApimInventoryRead -SourceResourceId $srcSvc -TargetResourceId $tgtSvc -Role 'Target' -ResourceType 'User' -Operation 'Discovery' -Data ([ref]$tgtUsers) -TokenCache $TokenCache -Overrides $Overrides
+            if ($uRead.Status -notin $settings.CollectionStates.Complete,$settings.CollectionStates.NotFound) {
+                $failCode = $codes.PreflightDrift
+                if ($uRead.Code) { $failCode = $uRead.Code }
+                return [pscustomobject]@{ Status = $settings.Execution.Blocked; Code = $failCode; Executable = $false; PreflightPassed = $false; CreateCount = 0; SkipCount = 0; PlanItems = @() }
+            }
+            $tgtUserEmails = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::OrdinalIgnoreCase)
+            if ($uRead.Status -ceq $settings.CollectionStates.Complete) {
+                foreach ($tu in @($tgtUsers)) {
+                    if ($tu -is [System.Collections.IDictionary] -and $tu.ContainsKey('properties') -and $tu['properties'] -is [System.Collections.IDictionary] -and $tu['properties'].ContainsKey('email')) {
+                        $em = ([string]$tu['properties']['email']).Trim()
+                        if (-not [string]::IsNullOrWhiteSpace($em) -and -not $tgtUserEmails.ContainsKey($em)) {
+                            $tgtUserEmails[$em] = [string]$tu['id']
+                        }
+                    }
+                }
+            }
+        } catch {
+            if ($null -ne $OnProgress) { $OnProgress.Invoke('DEBUG', '[Preflight] Drift on User reason=exception') }
+            return [pscustomobject]@{ Status = $settings.Execution.Blocked; Code = $codes.PreflightDrift; Executable = $false; PreflightPassed = $false; CreateCount = 0; SkipCount = 0; PlanItems = @() }
+        }
+    }
     foreach ($item in @($Context['ExecutionItems'])) {
         try {
             Write-Verbose "[Preflight] Checking $($item.Type)..."
@@ -568,6 +594,13 @@ function Invoke-ApimExecutionPreflight {
                         return [pscustomobject]@{ Status = $settings.Execution.Blocked; Code = $codes.PreflightDrift; Executable = $false; PreflightPassed = $false; CreateCount = 0; SkipCount = 0; PlanItems = @() }
                     }
                 } else {
+                    if ($item.Type -ceq 'User' -and $null -ne $tgtUserEmails -and $srcLive.Record['properties'].ContainsKey('email')) {
+                        $srcEmail = ([string]$srcLive.Record['properties']['email']).Trim()
+                        if (-not [string]::IsNullOrWhiteSpace($srcEmail) -and $tgtUserEmails.ContainsKey($srcEmail) -and ($tgtUserEmails[$srcEmail] -cne $item.TargetId)) {
+                            if ($null -ne $OnProgress) { $OnProgress.Invoke('ERROR', '[Preflight] User email conflict on Target (code=EMAIL_CONFLICT; another Target user already owns this email under a different userId)') }
+                            return [pscustomobject]@{ Status = $settings.Execution.Blocked; Code = $codes.EmailConflict; Executable = $false; PreflightPassed = $false; CreateCount = 0; SkipCount = 0; PlanItems = @() }
+                        }
+                    }
                     $action = 'Create'
                     $createCount++
                 }
