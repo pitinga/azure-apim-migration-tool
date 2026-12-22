@@ -336,7 +336,7 @@ function Invoke-ApimSecretRead {
     $settings = Get-ApimConfiguration -Overrides $Overrides
     $states = $settings.CollectionStates
     $codes = $settings.Errors
-    $result = [pscustomobject]@{ Status = $settings.Execution.Blocked; Code = $codes.P0GuardBlocked; HttpStatus = $null }
+    $result = [pscustomobject]@{ Status = $settings.Execution.Blocked; Code = $codes.P0GuardBlocked; HttpStatus = $null; ArmErrorCode = $null }
     $client = $token = $null
     try {
         $source = Resolve-ApimServiceIdentity $SourceResourceId

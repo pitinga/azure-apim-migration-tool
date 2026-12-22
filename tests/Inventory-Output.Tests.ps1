@@ -240,6 +240,31 @@ Describe 'Private inventory output' {
         }
     }
 
+    It 'rejects a forged COMPLETE pair with genuine recomputed incomplete evidence' {
+        Mock -ModuleName Inventory-APIm Invoke-ApimInventoryRead {
+            $Data.Value = @()
+            if ($ResourceType -eq 'Service') {
+                $base = if ($Role -eq 'Source') { $SourceResourceId } else { $TargetResourceId }
+                $Data.Value = @(@{id=$base;name=$base.Split('/')[-1];type='Microsoft.ApiManagement/service';sku=@{name='Developer'}})
+            }
+            if ($ResourceType -eq 'Api' -and $Role -eq 'Target') { return @{Status='DENIED';Pages=0;Code='ACCESS_DENIED'} }
+            @{Status='COMPLETE';Pages=1;Code=$null}
+        }
+        Invoke-ApimInventory @run | Should -Be PARTIAL
+        $bodies = @{}
+        foreach ($role in 'Source','Target') {
+            $body = Get-Content -Raw -LiteralPath (Join-Path $dir ($role.ToLowerInvariant()+'.json')) | ConvertFrom-Json -AsHashtable -DateKind String
+            $body.Remove('pairSha256')
+            $body.status = 'COMPLETE'
+            $bodies[$role] = ConvertTo-Json -InputObject $body -Depth 32 -Compress
+        }
+        InModuleScope Inventory-Output -Parameters @{PairText=$bodies} {
+            param($PairText)
+            $PairText.Count | Should -Be 2
+            { Assert-InventoryPairContent $PairText } | Should -Throw -ExpectedMessage 'Hidden gap.'
+        }
+    }
+
     It 'rejects inconsistent collection and dependency evidence' {
         Invoke-ApimInventory @run | Should -Be COMPLETE
         $body = Get-Content -LiteralPath $left -Raw | ConvertFrom-Json -AsHashtable -DateKind String

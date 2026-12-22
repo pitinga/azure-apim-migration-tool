@@ -591,6 +591,13 @@ Describe 'M3-2 P0 pre-execution transport guard' {
         Mock -ModuleName Arm-Client Invoke-ArmGuardedHttp { @{ Status = 200; Body = '{"primaryKey":"SyntheticK1","secondaryKey":"SyntheticK2"}' } }
         (Invoke-ApimSecretRead -SourceResourceId $sourceId -TargetResourceId $targetId -Role Target -ActionId SubscriptionListSecrets -Mode Validate -Identifiers @{ sid = 's1' } -Data ([ref]$data)).Status | Should -BeExactly 'COMPLETE'
 
+        Mock -ModuleName Arm-Client Invoke-ArmGuardedHttp { @{ Status = 403; Body = ''; ArmErrorCode = 'AuthorizationFailed' } }
+        $denied = Invoke-ApimSecretRead -SourceResourceId $sourceId -TargetResourceId $targetId -Role Source -ActionId SubscriptionListSecrets -Mode Execute -Identifiers @{ sid = 's1' } -Data ([ref]$data)
+        $denied.Status | Should -BeExactly 'DENIED'
+        $denied.Code | Should -BeExactly 'ACCESS_DENIED'
+        $denied.ArmErrorCode | Should -BeExactly 'AuthorizationFailed'
+        $data | Should -BeNullOrEmpty
+
         foreach ($case in @(
             @{ Http = 401; Code = 'AUTHENTICATION_FAILED' }
             @{ Http = 403; Code = 'ACCESS_DENIED' }
@@ -635,13 +642,14 @@ public sealed class SyntheticLroArmHandler : System.Net.Http.HttpMessageHandler 
     public string Method, IfNoneMatch, AsyncHeader, LocationHeader, RetrySeconds;
     public int ResponseCode = 201;
     public bool HasContent;
+    public string ResponseBody = "{\"name\":\"p1\"}";
     protected override System.Threading.Tasks.Task<System.Net.Http.HttpResponseMessage> SendAsync(
         System.Net.Http.HttpRequestMessage request, System.Threading.CancellationToken cancellationToken) {
         Method = request.Method.Method;
         HasContent = request.Content != null;
         IfNoneMatch = request.Headers.Contains("If-None-Match") ? string.Join(",", request.Headers.GetValues("If-None-Match")) : null;
         var resp = new System.Net.Http.HttpResponseMessage((System.Net.HttpStatusCode)ResponseCode);
-        resp.Content = new System.Net.Http.StringContent("{\"name\":\"p1\"}");
+        resp.Content = new System.Net.Http.StringContent(ResponseBody);
         if (!string.IsNullOrEmpty(AsyncHeader)) { resp.Headers.TryAddWithoutValidation("Azure-AsyncOperation", AsyncHeader); }
         if (!string.IsNullOrEmpty(LocationHeader)) { resp.Headers.Location = new System.Uri(LocationHeader); }
         if (!string.IsNullOrEmpty(RetrySeconds)) { resp.Headers.TryAddWithoutValidation("Retry-After", RetrySeconds); }
@@ -670,6 +678,12 @@ public sealed class SyntheticLroArmHandler : System.Net.Http.HttpMessageHandler 
                 $handler.LocationHeader = 'https://management.azure.com/ops/2'
                 $resLoc = Invoke-ArmGuardedHttp -Client $client -Method 'PUT' -Address $uri -Token $token -Headers @{ 'If-None-Match' = '*' } -Body '{"properties":{"displayName":"P1"}}' -RequireIfNoneMatch
                 $resLoc.AsyncOperation | Should -BeExactly 'https://management.azure.com/ops/2'
+                $handler.ResponseCode = 502
+                $handler.ResponseBody = 'not-json-SyntheticSecret'
+                $bad = Invoke-ArmGuardedHttp -Client $client -Method 'PUT' -Address $uri -Token $token -Headers @{ 'If-None-Match' = '*' } -Body '{}' -RequireIfNoneMatch
+                $bad.Status | Should -Be 502
+                $bad.ContainsKey('ArmErrorCode') | Should -BeFalse
+                ($bad | ConvertTo-Json) | Should -Not -Match 'SyntheticSecret'
             } finally {
                 $client.Dispose()
                 $token.Dispose()

@@ -176,6 +176,12 @@ Describe 'Write-ApimPrivateFile and SelectionOverride' {
         [IO.File]::ReadAllText($file) | Should -BeExactly '{"a":1}'
         Write-ApimPrivateFile -Path $file -Content '{"a":2}'
         [IO.File]::ReadAllText($file) | Should -BeExactly '{"a":2}'
+        { Write-ApimPrivateFile -Path $file -Content '{}' -ExpectedDigest '' } | Should -Throw
+        { Write-ApimPrivateFile -Path $file -Content '{}' -ExpectedDigest ('0' * 64) } | Should -Throw 'Selection changed; reopen the TUI.'
+        [IO.File]::ReadAllText($file) | Should -BeExactly '{"a":2}'
+        $digest = Get-ApimByteDigest -Bytes ([IO.File]::ReadAllBytes($file))
+        Write-ApimPrivateFile -Path $file -Content '{"a":3}' -ExpectedDigest $digest
+        [IO.File]::ReadAllText($file) | Should -BeExactly '{"a":3}'
 
         { Write-ApimPrivateFile -Path (Join-Path $PSScriptRoot 'bad.json') -Content '{}' } | Should -Throw '*Unsafe directory*'
     }
@@ -230,10 +236,74 @@ Describe 'Select-TuiModel' {
         $polItem | Should -Not -BeNullOrEmpty -Because "Items: $(($state.Items | ForEach-Object { "$($_.Type):$($_.LocalId)" }) -join ', ')"
         $polItem.HasDynamicPolicy | Should -BeTrue
 
-        # Malformed selection.json is ignored gracefully
-        Write-ApimPrivateFile -Path ([IO.Path]::Combine($script:modelDir, 'selection.json')) -Content 'not-json'
-        $stateMalformed = New-ApimTuiSelectionState -Directory $script:modelDir
-        @($stateMalformed.SelectedMap.Values | Where-Object { $_ }).Count | Should -Be 0
+        foreach ($blocked in @($state.Items | Where-Object { -not $_.Eligible })) {
+            { Switch-ApimTuiSelection -State $state -ArmId $blocked.ArmId } | Should -Throw 'Resource is not eligible.'
+            $state.SelectedMap[$blocked.ArmId] | Should -BeFalse
+        }
+    }
+
+    It 'preserves explicit exclusions and rejects invalid or concurrently changed selections' {
+        $dir = Get-TuiTestDirectory
+        $null = Initialize-SyntheticTuiInventory -Directory $dir
+        $state = New-ApimTuiSelectionState -Directory $dir
+        $api = $state.Items | Where-Object LocalId -CEQ 'orders-api'
+        $group = $state.Items | Where-Object LocalId -CEQ 'custom-grp'
+        $path = Join-Path $dir 'selection.json'
+        $request = @{ pairSha256 = $state.PairSha256; include = @($api.ArmId); exclude = @($group.ArmId) }
+        Write-ApimPrivateFile -Path $path -Content (ConvertTo-Json $request)
+        $loaded = New-ApimTuiSelectionState -Directory $dir
+        $excluded = $loaded.Items | Where-Object LocalId -CEQ 'custom-grp'
+        $excluded.Eligible | Should -BeFalse
+        $excluded.IneligibilityReason | Should -BeExactly 'EXPLICIT_EXCLUDE'
+        { Switch-ApimTuiSelection -State $loaded -ArmId $group.ArmId } | Should -Throw 'Resource is not eligible.'
+        $null = Select-ApimTuiEligible -State $loaded
+        $loaded.SelectedMap[$group.ArmId] | Should -BeFalse
+        $saved = Save-ApimTuiSelection -State $loaded
+        $saved.Saved | Should -BeTrue
+        ([IO.File]::ReadAllText($path) | ConvertFrom-Json).exclude | Should -BeExactly @($group.ArmId)
+        $fresh = New-ApimTuiSelectionState -Directory $dir
+        Write-ApimPrivateFile -Path $path -Content (ConvertTo-Json $request)
+        { Save-ApimTuiSelection -State $fresh } | Should -Throw 'Selection changed; reopen the TUI.'
+        ([IO.File]::ReadAllText($path) | ConvertFrom-Json).include | Should -BeExactly @($api.ArmId)
+        foreach ($invalid in 'not-json', '{"include":[],"exclude":[]}', '{"pairSha256":"wrong","include":[],"exclude":[]}') {
+            Write-ApimPrivateFile -Path $path -Content $invalid
+            { New-ApimTuiSelectionState -Directory $dir } | Should -Throw 'Invalid existing selection.'
+            [IO.File]::ReadAllText($path) | Should -BeExactly $invalid
+        }
+        $unknown = @{ pairSha256 = $state.PairSha256; include = @("$($state.SourceServiceId)/apis/unknown"); exclude = @() }
+        Write-ApimPrivateFile -Path $path -Content (ConvertTo-Json $unknown)
+        { New-ApimTuiSelectionState -Directory $dir } | Should -Throw 'Invalid existing selection.'
+        $empty = @{ pairSha256 = $state.PairSha256; include = @(); exclude = @($group.ArmId) }
+        Write-ApimPrivateFile -Path $path -Content (ConvertTo-Json $empty)
+        $emptyState = New-ApimTuiSelectionState -Directory $dir
+        @($emptyState.SelectedMap.Values | Where-Object { $_ }).Count | Should -Be 0
+        $emptyState.ExcludedIds | Should -BeExactly @($group.ArmId)
+        $null = Switch-ApimTuiSelection -State $emptyState -ArmId $api.ArmId
+        $original = [IO.File]::ReadAllText($path)
+        $sourcePath = Join-Path $dir 'source.json'
+        $source = [IO.File]::ReadAllText($sourcePath) | ConvertFrom-Json -AsHashtable -DateKind String
+        $source.schemaVersion = 999
+        Write-ApimPrivateFile -Path $sourcePath -Content (ConvertTo-Json $source -Depth 24)
+        { Save-ApimTuiSelection -State $emptyState } | Should -Throw 'Inventory changed; reopen the TUI.'
+        [IO.File]::ReadAllText($path) | Should -BeExactly $original
+
+    }
+
+    It 'blocks saving previously selected ineligible items but permits deselection' {
+        $dir = Get-TuiTestDirectory
+        $null = Initialize-SyntheticTuiInventory -Directory $dir
+        $state = New-ApimTuiSelectionState -Directory $dir
+        $blocked = $state.Items | Where-Object LocalId -CEQ 'be-1'
+        $api = $state.Items | Where-Object LocalId -CEQ 'orders-api'
+        $request = @{ pairSha256 = $state.PairSha256; include = @($blocked.ArmId,$api.ArmId); exclude = @() }
+        $path = Join-Path $dir 'selection.json'
+        Write-ApimPrivateFile -Path $path -Content (ConvertTo-Json $request)
+        $loaded = New-ApimTuiSelectionState -Directory $dir
+        $loaded.SelectedMap[$blocked.ArmId] | Should -BeTrue
+        { Save-ApimTuiSelection -State $loaded } | Should -Throw 'Selection contains ineligible resources.'
+        (Get-ApimTuiPreview -State $loaded).Executable | Should -BeFalse
+        (Switch-ApimTuiSelection -State $loaded -ArmId $blocked.ArmId) | Should -BeFalse
+        (Save-ApimTuiSelection -State $loaded).IncludedCount | Should -Be 1
     }
 
     It 'filters, toggles, quick-selects, clears, previews, and saves selection.json' {
@@ -243,7 +313,8 @@ Describe 'Select-TuiModel' {
 
         $emptyPreview = Get-ApimTuiPreview -State $state
         $emptyPreview.Selected | Should -Be 0
-        $emptyPreview.Ready | Should -BeFalse
+        $emptyPreview.GraphClear | Should -BeFalse
+        $emptyPreview.Executable | Should -BeFalse
 
         $null = Set-ApimTuiFilter -State $state -TypeFilter 'Api' -EligibleOnly $true -FilterText 'orders'
         $vis = Get-ApimTuiVisibleItem -State $state
@@ -253,7 +324,8 @@ Describe 'Select-TuiModel' {
         (Select-ApimTuiEligible -State $state -VisibleOnly) | Should -Be 1
         $preview = Get-ApimTuiPreview -State $state
         $preview.Selected | Should -Be 1
-        $preview.Ready | Should -BeTrue
+        $preview.GraphClear | Should -BeTrue
+        $preview.Executable | Should -BeFalse
 
         $saved = Save-ApimTuiSelection -State $state
         $saved.Saved | Should -BeTrue
@@ -282,12 +354,13 @@ Describe 'Select-Tui renderer and interactive loop' {
         $screen = Format-ApimTuiScreen -State $state -Width 60 -Height 14 -FilterMode -StatusMessage "Testing`nLine" -Preview $preview
         $screen | Should -Match 'APIM Migration TUI'
         $screen | Should -Match 'Filter: /_'
-        $screen | Should -Match 'Preview: Selected=0'
+        $screen | Should -Match 'Review only: Selected=0'
         $screen | Should -Match 'Status: Testing Line'
         InModuleScope Select-Tui {
             Format-TuiLine -Text $null -MaxWidth 10 | Should -BeExactly ''
             Format-TuiLine -Text 'abcdef' -MaxWidth 0 | Should -BeExactly ''
             Format-TuiLine -Text 'abcdef' -MaxWidth 3 | Should -BeExactly 'abc'
+            Format-TuiLine -Text ("A" + [char]0x9B + [char]0x202E + "B") -MaxWidth 10 | Should -BeExactly 'A B'
         }
 
         $state.CursorIndex = 999
@@ -299,6 +372,63 @@ Describe 'Select-Tui renderer and interactive loop' {
         $null = Set-ApimTuiFilter -State $state -FilterText 'no-such-resource-xyz'
         $emptyScreen = Format-ApimTuiScreen -State $state -Width 40 -Height 12
         $emptyScreen | Should -Match '\(no matching resources\)'
+    }
+
+    It 'uses actual console defaults without sending Azure traffic and fails safely on redirected input' {
+        InModuleScope Select-Tui {
+            $size = @(Get-TuiConsoleSize -Width 120 -Height 40)
+            $size | Should -BeExactly @(120,40)
+            @(Get-TuiConsoleSize -Width 0 -Height 0) | Should -BeExactly @(100,30)
+        }
+        $output = [IO.StringWriter]::new()
+        $previous = [Console]::Out
+        try {
+            [Console]::SetOut($output)
+            $result = Invoke-ApimSelectionTui -Directory $script:tuiDir -ReadKey { ConvertTo-ConsoleKey -Char 'q' }
+            $result.Saved | Should -BeFalse
+            $output.ToString() | Should -Match 'APIM Migration TUI|Resize terminal'
+            $output.ToString() | Should -Match ([regex]::Escape(([char]27 + '[H' + [char]27 + '[J')))
+        } finally {
+            [Console]::SetOut($previous)
+            $output.Dispose()
+        }
+        if ([Console]::IsInputRedirected) {
+            { Invoke-ApimSelectionTui -Directory $script:tuiDir -WriteScreen { param($Text) $null = $Text } -GetWindowSize { @(100,24) } } |
+                Should -Throw 'Interactive terminal input unavailable.'
+        }
+    }
+
+    It 'shows all shortcuts in a 40-column terminal and ignores save or toggle while too small' {
+        $state = New-ApimTuiSelectionState -Directory $script:tuiDir
+        $screen = Format-ApimTuiScreen -State $state -Width 40 -Height 12 -Preview (Get-ApimTuiPreview -State $state) -StatusMessage 'Status'
+        $rows = $screen -split [regex]::Escape([Environment]::NewLine)
+        $rows.Count | Should -BeLessOrEqual 12
+        @($rows | Where-Object Length -GT 40).Count | Should -Be 0
+        $screen | Should -Match '\[q\] Quit'
+        $screen | Should -Match '\[s\] Save'
+        $frames = [Collections.Generic.List[string]]::new()
+        $keys = [Collections.Generic.Queue[ConsoleKeyInfo]]::new([ConsoleKeyInfo[]]@(
+            (ConvertTo-ConsoleKey -Char 'a'), (ConvertTo-ConsoleKey -Char 's'), (ConvertTo-ConsoleKey -Char 'q')
+        ))
+        $result = Invoke-ApimSelectionTui -Directory $script:tuiDir -ReadKey { $keys.Dequeue() } -WriteScreen { param($Text) $frames.Add($Text) } -GetWindowSize { @(20,5) }
+        $result.Saved | Should -BeFalse
+        $frames.Count | Should -Be 3
+        @($frames | Where-Object { $_.Length -gt 20 }).Count | Should -Be 0
+    }
+
+    It 'catches preview errors and eligibility failures with safe status rather than leaking exception contents' {
+        Mock -ModuleName Select-Tui Get-ApimTuiPreview { throw 'SyntheticPrivateCanary' }
+        $keys = [Collections.Generic.Queue[ConsoleKeyInfo]]::new([ConsoleKeyInfo[]]@(
+            (ConvertTo-ConsoleKey -Char '/'), (ConvertTo-ConsoleKey -Char 'b'), (ConvertTo-ConsoleKey -Char 'e'),
+            (ConvertTo-ConsoleKey -Char '-'), (ConvertTo-ConsoleKey -Char '1'), (ConvertTo-ConsoleKey -Key ([ConsoleKey]::Enter)),
+            (ConvertTo-ConsoleKey -Char ' '), (ConvertTo-ConsoleKey -Char 'p'), (ConvertTo-ConsoleKey -Char 'q')
+        ))
+        $frames = [Collections.Generic.List[string]]::new()
+        $result = Invoke-ApimSelectionTui -Directory $script:tuiDir -ReadKey { $keys.Dequeue() } -WriteScreen { param($Text) $frames.Add($Text) } -GetWindowSize { @(100,24) }
+        $result.Saved | Should -BeFalse
+        ($frames -join "`n") | Should -Match 'Resource is not eligible'
+        ($frames -join "`n") | Should -Match 'Preview failed'
+        ($frames -join "`n") | Should -Not -Match 'SyntheticPrivateCanary'
     }
 
     It 'executes all interactive keybindings and saves valid selection.json or cancels cleanly' {

@@ -4,8 +4,12 @@ foreach ($dependency in 'Configuration','Resource-Catalog','Resource-Identity','
     Import-Module "$PSScriptRoot/$dependency.psm1" -Scope Local -ErrorAction Stop
 }
 
-function Read-SelectionRequest {
-    param($Directory,$Settings,$Digest)
+function Read-ApimSelectionRequest {
+    <#
+    .SYNOPSIS
+        Reads the validated, pair-bound private selection envelope.
+    #>
+    param($Directory,$Settings,$Digest,[switch] $AllowEmpty)
     $path = [IO.Path]::Combine($Directory,$Settings.Files.Selection)
     $bytes = Read-ApimPrivateSnapshot -Path $path -Limit $Settings.Planning.SelectionLimitBytes
     $text = [Text.UTF8Encoding]::new($false,$true).GetString($bytes)
@@ -29,7 +33,7 @@ function Read-SelectionRequest {
             }
             $request[$field] = $ids.ToArray()
         }
-        if (-not $request.include.Count) { throw 'Empty selection.' }
+        if (-not $AllowEmpty -and -not $request.include.Count) { throw 'Empty selection.' }
         $request.Sha256 = Get-ApimByteDigest $bytes
         return $request
     } finally { $doc.Dispose() }
@@ -158,7 +162,7 @@ function Get-ApimSelectionReview {
             $req.Sha256 = ''
             $req
         } else {
-            Read-SelectionRequest -Directory $Directory -Settings $settings -Digest $pair.Digest
+            Read-ApimSelectionRequest -Directory $Directory -Settings $settings -Digest $pair.Digest
         }
         $review = Get-DependencyReview -Pair $pair -Request $request -Settings $settings
         $counts = @{UNKNOWN=0;ID_OCCUPIED=0;NOT_OBSERVED=0}
@@ -194,4 +198,4 @@ function Get-ApimSelectionReview {
     } catch { throw $settings.Planning.Failed }
 }
 
-Export-ModuleMember -Function Get-ApimSelectionReview
+Export-ModuleMember -Function Get-ApimSelectionReview,Read-ApimSelectionRequest

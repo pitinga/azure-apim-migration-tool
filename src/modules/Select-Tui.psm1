@@ -5,7 +5,7 @@ Import-Module "$PSScriptRoot/Select-TuiModel.psm1" -Scope Local -ErrorAction Sto
 function Format-TuiLine {
     param([AllowNull()][string] $Text, [int] $MaxWidth)
     if ([string]::IsNullOrEmpty($Text)) { return '' }
-    $clean = [regex]::Replace($Text, '[\x00-\x1F\x7F]+', ' ')
+    $clean = [regex]::Replace($Text, '[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+', ' ')
     if ($MaxWidth -lt 1) { return '' }
     if ($clean.Length -le $MaxWidth) { return $clean }
     if ($MaxWidth -lt 4) { return $clean.Substring(0, $MaxWidth) }
@@ -27,8 +27,11 @@ function Format-ApimTuiScreen {
         [string] $StatusMessage = '',
         $Preview = $null
     )
-    $w = [Math]::Max(40, $Width)
-    $h = [Math]::Max(12, $Height)
+    if ($Width -lt 40 -or $Height -lt 12) {
+        return (Format-TuiLine 'Resize terminal (40x12 minimum); q quits.' $Width)
+    }
+    $w = $Width
+    $h = $Height
     $selectedCount = 0
     foreach ($v in $State.SelectedMap.Values) { if ($v) { $selectedCount++ } }
     $visible = Get-ApimTuiVisibleItem -State $State
@@ -40,7 +43,7 @@ function Format-ApimTuiScreen {
         if ($State.CursorIndex -lt 0) { $State.CursorIndex = 0 }
     }
 
-    $reserved = 6
+    $reserved = 7
     if ($null -ne $Preview) { $reserved += 1 }
     if (-not [string]::IsNullOrWhiteSpace($StatusMessage)) { $reserved += 1 }
     $listRows = [Math]::Max(3, $h - $reserved)
@@ -63,24 +66,34 @@ function Format-ApimTuiScreen {
             $cursor = if ($i -eq $State.CursorIndex) { '>' } else { ' ' }
             $mark = if ($State.SelectedMap[$item.ArmId]) { '[x]' } else { '[ ]' }
             $badges = [Collections.Generic.List[string]]::new()
+            if (-not $item.Eligible) { $badges.Add($item.IneligibilityReason) }
             $badges.Add($item.TargetStatus)
             if ($item.HasDynamicPolicy) { $badges.Add('DYNAMIC') }
-            if (-not $item.Eligible) { $badges.Add($item.IneligibilityReason) }
             $label = if ($item.DisplayName -and $item.DisplayName -ine $item.LocalId) { "$($item.DisplayName) ($($item.LocalId))" } else { $item.LocalId }
-            $row = "$cursor $mark [$($item.Type)] $label [$($badges -join ', ')]"
+            $row = "$cursor $mark [$($item.Type)] [$($badges -join ', ')] $label"
             $lines.Add((Format-TuiLine $row $w))
         }
     }
 
     $lines.Add(('-' * [Math]::Min($w, 100)))
     if ($null -ne $Preview) {
-        $lines.Add((Format-TuiLine "Preview: Selected=$($Preview.Selected) Deps=$($Preview.Dependencies) Total=$($Preview.Total) Issues=$($Preview.Issues) Occupied=$($Preview.TargetOccupied) New=$($Preview.TargetNotObserved) Unknown=$($Preview.TargetUnknown) Ready=$($Preview.Ready)" $w))
+        $lines.Add((Format-TuiLine "Review only: Selected=$($Preview.Selected) Deps=$($Preview.Dependencies) Total=$($Preview.Total) Issues=$($Preview.Issues) GraphClear=$($Preview.GraphClear) Occupied=$($Preview.TargetOccupied) New=$($Preview.TargetNotObserved) Unknown=$($Preview.TargetUnknown)" $w))
     }
     if (-not [string]::IsNullOrWhiteSpace($StatusMessage)) {
         $lines.Add((Format-TuiLine "Status: $StatusMessage" $w))
     }
-    $lines.Add((Format-TuiLine '[Space] Toggle  [/] Filter  [t] Type  [e] Eligible  [a] SelectVis  [c] ClearVis  [p] Preview  [s] Save  [q] Quit' $w))
+    $lines.Add((Format-TuiLine 'Arrows Move [Space] Toggle [t] Type' $w))
+    $lines.Add((Format-TuiLine '[/] Filter [e] Eligible [a] SelectVis' $w))
+    $lines.Add((Format-TuiLine '[c] Clear [p] Review [s] Save [q] Quit' $w))
     return ($lines -join [Environment]::NewLine)
+}
+
+function Get-TuiConsoleSize {
+    # The console may report zero dimensions for redirected streams. Use a
+    # bounded fallback only when the host cannot supply usable dimensions.
+    param([int] $Width = [Console]::WindowWidth, [int] $Height = [Console]::WindowHeight)
+    if ($width -le 0 -or $height -le 0) { return @(100,30) }
+    return @($width,$height)
 }
 
 function Invoke-ApimSelectionTui {
@@ -93,7 +106,7 @@ function Invoke-ApimSelectionTui {
         [Parameter(Mandatory)][string] $Directory,
         [scriptblock] $ReadKey = { [Console]::ReadKey($true) },
         [scriptblock] $WriteScreen = { param([string] $Text) [Console]::Out.Write(([char]27 + '[H' + [char]27 + '[J' + $Text)) },
-        [scriptblock] $GetWindowSize = { if ([Console]::IsOutputRedirected) { @(100, 30) } else { @([Console]::WindowWidth, [Console]::WindowHeight) } },
+        [scriptblock] $GetWindowSize = { @(Get-TuiConsoleSize) },
         [object] $Overrides = @{}
     )
     $state = New-ApimTuiSelectionState -Directory $Directory -Overrides $Overrides
@@ -105,10 +118,17 @@ function Invoke-ApimSelectionTui {
         $size = $GetWindowSize.InvokeReturnAsIs()
         $screen = Format-ApimTuiScreen -State $state -Width ([int]$size[0]) -Height ([int]$size[1]) -FilterMode:$filterMode -StatusMessage $statusMsg -Preview $preview
         $null = $WriteScreen.Invoke($screen)
-        $key = $ReadKey.InvokeReturnAsIs()
+        try {
+            $key = $ReadKey.InvokeReturnAsIs()
+        } catch {
+            throw 'Interactive terminal input unavailable.'
+        }
+        if (($size[0] -lt 40 -or $size[1] -lt 12) -and $key.KeyChar -cne 'q' -and $key.Key -ne [ConsoleKey]::Escape) {
+            continue
+        }
         $visible = Get-ApimTuiVisibleItem -State $state
 
-        if ($filterMode) {
+        if ($filterMode -and $size[0] -ge 40 -and $size[1] -ge 12) {
             if ($key.Key -eq [ConsoleKey]::Enter) {
                 $filterMode = $false
                 $statusMsg = ''
@@ -137,8 +157,12 @@ function Invoke-ApimSelectionTui {
             if ($visible.Length -gt 0) { $state.CursorIndex = [Math]::Min($visible.Length - 1, $state.CursorIndex + 10) }
         } elseif ($key.Key -eq [ConsoleKey]::Spacebar) {
             if ($visible.Length -gt 0) {
-                $null = Switch-ApimTuiSelection -State $state -ArmId $visible[$state.CursorIndex].ArmId
-                $statusMsg = ''
+                try {
+                    $null = Switch-ApimTuiSelection -State $state -ArmId $visible[$state.CursorIndex].ArmId
+                    $statusMsg = ''
+                } catch {
+                    $statusMsg = 'Resource is not eligible.'
+                }
             }
         } elseif ($key.KeyChar -ceq 't') {
             $idx = [Array]::IndexOf($state.AvailableTypes, $state.TypeFilter)
@@ -158,13 +182,17 @@ function Invoke-ApimSelectionTui {
             $filterMode = $true
             $statusMsg = 'Type to filter, Enter to apply, Esc to clear.'
         } elseif ($key.KeyChar -ceq 'p') {
-            $preview = Get-ApimTuiPreview -State $state
-            $statusMsg = if ($preview.Selected -eq 0) { 'No items selected.' } else { 'Preview updated.' }
+            try {
+                $preview = Get-ApimTuiPreview -State $state
+                $statusMsg = if ($preview.Selected -eq 0) { 'No items selected.' } else { 'Preview only; execution not authorized.' }
+            } catch {
+                $statusMsg = 'Preview failed; verify inventory and selection.'
+            }
         } elseif ($key.KeyChar -ceq 's') {
             try {
                 return (Save-ApimTuiSelection -State $state -Overrides $Overrides)
             } catch {
-                $statusMsg = $_.Exception.Message
+                $statusMsg = 'Save failed; check eligibility or reopen the TUI.'
             }
         } elseif ($key.KeyChar -ceq 'q' -or $key.Key -eq [ConsoleKey]::Escape) {
             return [pscustomobject]@{

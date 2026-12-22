@@ -16,24 +16,16 @@ function Get-TuiItemDisplayName {
 
 function Get-TuiExistingSelection {
     param([string] $Directory, $Settings, [string] $PairDigest)
-    $selected = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     $selPath = [IO.Path]::Combine($Directory, $Settings.Files.Selection)
-    if (-not [IO.File]::Exists($selPath)) { return ,$selected }
-    try {
-        $bytes = Read-ApimPrivateSnapshot -Path $selPath -Limit $Settings.Planning.SelectionLimitBytes
-        $raw = [Text.UTF8Encoding]::new($false,$true).GetString($bytes) | ConvertFrom-Json -AsHashtable -ErrorAction Stop
-        if ($raw -is [System.Collections.IDictionary] -and
-            $raw.Contains('pairSha256') -and
-            [string]::Equals([string]$raw['pairSha256'], $PairDigest, [StringComparison]::Ordinal) -and
-            $raw.Contains('include') -and $null -ne $raw['include']) {
-            foreach ($id in $raw['include']) {
-                if (-not [string]::IsNullOrWhiteSpace([string]$id)) { [void]$selected.Add([string]$id) }
-            }
-        }
-    } catch {
-        return ,([Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase))
+    $file = [IO.FileInfo]::new($selPath)
+    if (-not $file.Exists -and $null -eq $file.LinkTarget) {
+        return @{ include = @(); exclude = @(); Sha256 = '' }
     }
-    return ,$selected
+    try {
+        return Read-ApimSelectionRequest -Directory $Directory -Settings $Settings -Digest $PairDigest -AllowEmpty
+    } catch {
+        throw 'Invalid existing selection.'
+    }
 }
 
 function New-ApimTuiSelectionState {
@@ -66,6 +58,11 @@ function New-ApimTuiSelectionState {
     }
 
     $existing = Get-TuiExistingSelection -Directory $Directory -Settings $settings -PairDigest $pair.Digest
+    foreach ($id in $existing.include + $existing.exclude) {
+        if (-not $sourceIndex.ContainsKey($id)) { throw 'Invalid existing selection.' }
+    }
+    $selected = [Collections.Generic.HashSet[string]]::new([string[]]$existing.include, [StringComparer]::OrdinalIgnoreCase)
+    $excluded = [Collections.Generic.HashSet[string]]::new([string[]]$existing.exclude, [StringComparer]::OrdinalIgnoreCase)
     $items = [Collections.Generic.List[object]]::new()
     $keys = [Collections.Generic.List[string]]::new()
     $selectedMap = [Collections.Generic.Dictionary[string,bool]]::new([StringComparer]::OrdinalIgnoreCase)
@@ -77,7 +74,9 @@ function New-ApimTuiSelectionState {
                         elseif ($targetIndex.ContainsKey($mapped)) { 'ID_OCCUPIED' }
                         else { 'NOT_OBSERVED' }
         $reason = ''
-        if (-not $writeByType.ContainsKey($res.Type)) {
+        if ($excluded.Contains($res.ArmId)) {
+            $reason = 'EXPLICIT_EXCLUDE'
+        } elseif (-not $writeByType.ContainsKey($res.Type)) {
             $reason = 'NO_WRITE_CONTRACT'
         } elseif ($writeByType[$res.Type].BlockedIdentifiers -contains $res.LocalId) {
             $reason = 'BLOCKED_ID'
@@ -101,7 +100,7 @@ function New-ApimTuiSelectionState {
             HasDynamicPolicy    = $dynamicIds.Contains($res.ArmId)
         })
         $keys.Add("$($res.Type)|$displayName|$($res.LocalId)|$($res.ArmId)")
-        $selectedMap[$res.ArmId] = $existing.Contains($res.ArmId)
+        $selectedMap[$res.ArmId] = $selected.Contains($res.ArmId)
         [void]$typeSet.Add($res.Type)
     }
 
@@ -115,6 +114,8 @@ function New-ApimTuiSelectionState {
     return [pscustomobject]@{
         Directory       = $Directory
         PairSha256      = $pair.Digest
+        SelectionSha256 = $existing.Sha256
+        ExcludedIds     = [string[]]$existing.exclude
         SourceServiceId = $pair.Source.serviceIdentity
         TargetServiceId = $pair.Target.serviceIdentity
         InventoryStatus = $pair.Source.status
@@ -193,6 +194,10 @@ function Switch-ApimTuiSelection {
     )
     if (-not $State.SelectedMap.ContainsKey($ArmId)) { throw 'Unknown resource.' }
     $next = -not $State.SelectedMap[$ArmId]
+    if ($next) {
+        $item = $State.Items | Where-Object { $_.ArmId -eq $ArmId } | Select-Object -First 1
+        if ($null -eq $item -or -not $item.Eligible) { throw 'Resource is not eligible.' }
+    }
     $State.SelectedMap[$ArmId] = $next
     return $next
 }
@@ -260,7 +265,8 @@ function Get-ApimTuiPreview {
     $ids = Get-TuiSelectedArmId -State $State
     if ($ids.Length -eq 0) {
         return [pscustomobject]@{
-            Ready             = $false
+            GraphClear        = $false
+            Executable        = $false
             Selected          = 0
             Dependencies      = 0
             Total             = 0
@@ -272,9 +278,10 @@ function Get-ApimTuiPreview {
         }
     }
     $reviewData = $null
-    $summary = Get-ApimSelectionReview -Directory $State.Directory -Data ([ref]$reviewData) -SelectionOverride @{ include = $ids; exclude = @() }
+    $summary = Get-ApimSelectionReview -Directory $State.Directory -Data ([ref]$reviewData) -SelectionOverride @{ include = $ids; exclude = $State.ExcludedIds }
     return [pscustomobject]@{
-        Ready             = (-not $summary.HasCycle -and $summary.Issues -eq 0)
+        GraphClear        = (-not $summary.HasCycle -and $summary.Issues -eq 0)
+        Executable        = $false
         Selected          = $summary.Selected
         Dependencies      = $summary.Dependencies
         Total             = ($summary.Selected + $summary.Dependencies)
@@ -298,16 +305,25 @@ function Save-ApimTuiSelection {
     )
     $ids = Get-TuiSelectedArmId -State $State
     if ($ids.Length -eq 0) { throw 'Empty selection.' }
+    foreach ($item in $State.Items) {
+        if ($State.SelectedMap[$item.ArmId] -and -not $item.Eligible) { throw 'Selection contains ineligible resources.' }
+    }
     $settings = Get-ApimConfiguration -Overrides $Overrides
+    $pair = $null
+    if (-not (Test-ApimInventoryPair -Directory $State.Directory -Data ([ref]$pair)) -or $pair.Digest -cne $State.PairSha256) {
+        throw 'Inventory changed; reopen the TUI.'
+    }
+    $current = Get-TuiExistingSelection -Directory $State.Directory -Settings $settings -PairDigest $State.PairSha256
+    if ($current.Sha256 -cne $State.SelectionSha256) { throw 'Selection changed; reopen the TUI.' }
     $selPath = [IO.Path]::Combine($State.Directory, $settings.Files.Selection)
     $planPath = [IO.Path]::Combine($State.Directory, $settings.Files.Plan)
     $payload = [ordered]@{
         pairSha256 = $State.PairSha256
         include    = @($ids)
-        exclude    = @()
+        exclude    = @($State.ExcludedIds)
     }
     $json = ConvertTo-Json -InputObject $payload -Depth 6 -WarningAction Stop -ErrorAction Stop
-    Write-ApimPrivateFile -Path $selPath -Content $json
+    Write-ApimPrivateFile -Path $selPath -Content $json -ExpectedDigest $State.SelectionSha256
     return [pscustomobject]@{
         Saved           = $true
         SelectionPath   = $selPath

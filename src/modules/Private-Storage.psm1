@@ -130,22 +130,31 @@ function Get-ApimByteDigest {
 function Write-ApimPrivateFile {
     <#
     .SYNOPSIS
-        Writes a UTF-8 file in a verified private directory, safely creating or replacing an existing file.
+        Writes a UTF-8 private file under an exclusive handle, optionally requiring the previously observed digest.
     #>
-    param([Parameter(Mandatory)][string] $Path, [Parameter(Mandatory)][string] $Content)
+    param([Parameter(Mandatory)][string] $Path, [Parameter(Mandatory)][string] $Content, [AllowEmptyString()][string] $ExpectedDigest)
     Assert-ApimPrivateDirectory ([IO.Path]::GetDirectoryName($Path))
     $info = [IO.FileInfo]::new($Path)
     if ($info.Exists -or $null -ne $info.LinkTarget) {
         Assert-ApimPrivateAccess $info
     }
     $options = [IO.FileStreamOptions]::new()
-    $options.Mode = [IO.FileMode]::Create
-    $options.Access = [IO.FileAccess]::Write
+    $checkDigest = $PSBoundParameters.ContainsKey('ExpectedDigest')
+    $options.Mode = if (-not $checkDigest) { [IO.FileMode]::OpenOrCreate }
+                    elseif ([string]::IsNullOrEmpty($ExpectedDigest)) { [IO.FileMode]::CreateNew }
+                    else { [IO.FileMode]::Open }
+    $options.Access = [IO.FileAccess]::ReadWrite
     $options.Share = [IO.FileShare]::None
-    if (-not $IsWindows) { $options.UnixCreateMode = [IO.UnixFileMode]'UserRead,UserWrite' }
+    if (-not $IsWindows -and $options.Mode -ne [IO.FileMode]::Open) { $options.UnixCreateMode = [IO.UnixFileMode]'UserRead,UserWrite' }
     $stream = [IO.FileStream]::new($Path,$options)
     try {
         Assert-ApimPrivateAccess ([IO.FileInfo]::new($Path))
+        if ($checkDigest -and $options.Mode -eq [IO.FileMode]::Open) {
+            $actual = [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData($stream))
+            if ($actual -cne $ExpectedDigest) { throw 'Selection changed; reopen the TUI.' }
+        }
+        $stream.Position = 0
+        $stream.SetLength(0)
         $writer = [IO.StreamWriter]::new($stream,[Text.UTF8Encoding]::new($false,$true))
         try {
             $writer.Write($Content)

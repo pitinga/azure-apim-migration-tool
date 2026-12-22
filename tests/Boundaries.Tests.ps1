@@ -56,6 +56,7 @@ Describe 'Private storage boundaries' {
                 Test-WindowsElevated | Should -BeOfType [bool]
             } else {
                 ({ Get-WindowsOwnerId } | Should -Throw -PassThru).Exception.GetBaseException() | Should -BeOfType ([PlatformNotSupportedException])
+                ({ Test-WindowsElevated } | Should -Throw -PassThru).Exception.GetBaseException() | Should -BeOfType ([PlatformNotSupportedException])
                 ({ Get-WindowsAccessList $Folder } | Should -Throw -PassThru).Exception.GetBaseException() | Should -BeOfType ([PlatformNotSupportedException])
             }
         }

@@ -215,6 +215,12 @@ Describe 'M3-5 Execute-Migration-APIm additive execution engine' {
         $rPart.Remaining | Should -Be 7
         $rPart.StoppedTargetId | Should -BeExactly "$($script:targetId)/apis/api-1"
         Should -Invoke Invoke-ApimTargetCreate -ModuleName Execute-Migration-APIm -Times 5 -Exactly
+        Mock -ModuleName Execute-Migration-APIm Invoke-ApimTargetCreate {
+            return [pscustomobject]@{ Status = 'UNCERTAIN'; Code = 'UNCERTAIN_WRITE_OUTCOME' }
+        }
+        $noHttp = Invoke-ApimMigrationExecution -InventoryDirectory $invDir -LogDirectory (Get-TempExecDir)
+        $noHttp.Status | Should -BeExactly 'UNCERTAIN'
+        $noHttp.PSObject.Properties['HttpStatus'] | Should -BeNullOrEmpty
     }
 
     It 'aborts safely and closes handles whenever audit writes or close fail across lifecycle stages' {

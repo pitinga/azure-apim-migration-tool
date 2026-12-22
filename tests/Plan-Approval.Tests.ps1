@@ -553,7 +553,9 @@ Describe 'M3-4 Execution approval and read-only preflight' {
             }
             $Data.Value = @(); return @{ Status = 'NOT_FOUND'; Pages = 0; Code = 'MISSING_RESOURCE' }
         }
-        (Invoke-ApimExecutionPreflight -Context $ctxDrift).Code | Should -BeExactly 'PREFLIGHT_DRIFT'
+        $missingMsgs = [System.Collections.Generic.List[string]]::new()
+        (Invoke-ApimExecutionPreflight -Context $ctxDrift -OnProgress { param($lvl,$msg) $missingMsgs.Add("$lvl`:$msg") }).Code | Should -BeExactly 'PREFLIGHT_DRIFT'
+        ($missingMsgs -join "`n") | Should -Match 'DEBUG:.*reason=src-missing'
 
         # Case 4: Live service access denied -> ACCESS_DENIED / BLOCKED.
         Mock -ModuleName Plan-Approval Invoke-ApimInventoryRead { $Data.Value = @(); return @{ Status = 'DENIED'; Pages = 0; Code = 'ACCESS_DENIED' } }
@@ -584,7 +586,9 @@ Describe 'M3-4 Execution approval and read-only preflight' {
             if ($Role -eq 'Source') { $Data.Value = @(@{ id = "$base/products/prod-1"; properties = @{ displayName = 'Demo Product'; subscriptionRequired = $true; state = 'published' } }); return @{ Status = 'COMPLETE'; Pages = 1; Code = $null } }
             $Data.Value = @(); return @{ Status = 'NOT_FOUND'; Pages = 0; Code = 'MISSING_RESOURCE' }
         }
-        (Invoke-ApimExecutionPreflight -Context $ctxOcc).Code | Should -BeExactly 'PREFLIGHT_DRIFT'
+        $missingTargetMsgs = [System.Collections.Generic.List[string]]::new()
+        (Invoke-ApimExecutionPreflight -Context $ctxOcc -OnProgress { param($lvl,$msg) $missingTargetMsgs.Add("$lvl`:$msg") }).Code | Should -BeExactly 'PREFLIGHT_DRIFT'
+        ($missingTargetMsgs -join "`n") | Should -Match 'DEBUG:.*reason=tgt-missing'
 
         # Case 6: Discovery-only link resources (ProductApiLink, ProductGroupLink, GroupMember) and empty Service data branch.
         $dLink = Get-PrivateTestDirectory
@@ -787,7 +791,9 @@ Describe 'M3-4 Execution approval and read-only preflight' {
             }
             return @{ Status = 'COMPLETE'; Pages = 1; Code = $null }
         }
-        (Invoke-ApimExecutionPreflight -Context $ctxComplex).Code | Should -BeExactly 'PREFLIGHT_DRIFT'
+        $metaMsgs = [System.Collections.Generic.List[string]]::new()
+        (Invoke-ApimExecutionPreflight -Context $ctxComplex -OnProgress { param($lvl,$msg) $metaMsgs.Add("$lvl`:$msg") }).Code | Should -BeExactly 'PREFLIGHT_DRIFT'
+        ($metaMsgs -join "`n") | Should -Match 'DEBUG:.*reason=src-meta-drift'
 
         Mock -ModuleName Plan-Approval Invoke-ApimInventoryRead {
             $base = if ($Role -eq 'Source') { $SourceResourceId } else { $TargetResourceId }
