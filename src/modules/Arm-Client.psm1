@@ -69,8 +69,8 @@ function Invoke-ArmGuardedHttp {
             throw 'P0 guard blocked path.'
         }
     }
-    $catalog = Get-ApimResourceCatalog
     if ($Method -ceq 'POST') {
+        $catalog = Get-ApimResourceCatalog
         foreach ($forbidden in $catalog.ForbiddenActions) {
             if ($Address.AbsolutePath -match "(?i)/$forbidden(?:/|\z)") { throw 'P0 guard blocked action.' }
         }
@@ -202,6 +202,34 @@ function Get-ArmHandler {
     return $handler
 }
 
+# A run-owned client, constructed only with the reviewed handler. No generic
+# HttpClient injection or process-global pool; credentials remain request-local.
+class ApimInventoryReadClient : System.Net.Http.HttpClient {
+    [bool] $ThrottleBlocked = $false
+
+    static [Net.Http.HttpMessageHandler] CreateReviewedHandler() {
+        return Get-ArmHandler
+    }
+
+    ApimInventoryReadClient([int] $TimeoutSeconds) : base([ApimInventoryReadClient]::CreateReviewedHandler()) {
+        $this.Timeout = [TimeSpan]::FromSeconds($TimeoutSeconds)
+    }
+}
+
+function Get-ApimInventoryReadSession {
+    <#
+    .SYNOPSIS
+        Constructs a run-owned read-only ARM client.
+    .DESCRIPTION
+        The caller owns disposal. The session holds no tokens or response bodies.
+        Do not share across concurrent inventory runs or use for writes.
+    #>
+    [OutputType([Net.Http.HttpClient])]
+    param([object] $Overrides = @{})
+    $settings = Get-ApimConfiguration -Overrides $Overrides
+    return [ApimInventoryReadClient]::new($settings.Limits.RequestTimeoutSeconds)
+}
+
 function Invoke-ApimInventoryRead {
     <#
     .SYNOPSIS
@@ -220,7 +248,8 @@ function Invoke-ApimInventoryRead {
         [string] $Operation = 'Discovery',
         [hashtable] $Identifiers = @{},
         [hashtable] $TokenCache = $null,
-        [object] $Overrides = @{}
+        [object] $Overrides = @{},
+        [object] $ReadSession = $null
     )
     $Data.Value = $null
     $settings = Get-ApimConfiguration -Overrides $Overrides
@@ -228,6 +257,7 @@ function Invoke-ApimInventoryRead {
     $codes = $settings.Errors
     $result = [pscustomobject]@{ Status = $states.Error; Code = $codes.InvalidInput; HttpStatus = $null; Pages = 0 }
     $client = $token = $null
+    $ownsClient = $null -eq $ReadSession
     try {
         $source = Resolve-ApimServiceIdentity $SourceResourceId
         $target = Resolve-ApimServiceIdentity $TargetResourceId
@@ -250,8 +280,14 @@ function Invoke-ApimInventoryRead {
         $address = $base + '?api-version=' + $catalog.ApiVersion
         $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
         $records = [Collections.Generic.List[object]]::new()
-        $client = [Net.Http.HttpClient]::new((Get-ArmHandler))
-        $client.Timeout = [TimeSpan]::FromSeconds($settings.Limits.RequestTimeoutSeconds)
+        if ($ownsClient) {
+            $client = Get-ApimInventoryReadSession -Overrides $Overrides
+        } else {
+            if ($ReadSession.GetType() -ne [ApimInventoryReadClient] -or
+                $ReadSession.Timeout.TotalSeconds -ne $settings.Limits.RequestTimeoutSeconds) { return $result }
+            $client = $ReadSession
+        }
+        if ($client.ThrottleBlocked) { $result.Code = $codes.RetryExhausted; return $result }
         while ($address) {
             $result.HttpStatus = $null
             $result.Code = $codes.InvalidContinuation
@@ -268,6 +304,9 @@ function Invoke-ApimInventoryRead {
             $page = Get-ArmPage -Client $client -Address $address -Token $token -Settings $settings
             $result.HttpStatus = $page.Status
             if ($page.Status -ne 200) {
+                # Never continue to another collection after an exhausted or unsafe
+                # throttle response. New inventories require a fresh operator run.
+                if ($page.Status -eq 429) { $client.ThrottleBlocked = $true }
                 $result.Code = $codes.HttpFailed
                 if ($page.ContainsKey("Failure")) { $result.Code = $page.Failure }
                 elseif ($page.Status -eq 401) { $result.Code = $codes.AuthenticationFailed; if (!$result.Pages) { $result.Status = $states.Denied } }
@@ -290,7 +329,7 @@ function Invoke-ApimInventoryRead {
     } catch {
         return $result
     } finally {
-        if ($null -ne $client) { $client.Dispose() }
+        if ($ownsClient -and $null -ne $client) { $client.Dispose() }
         if ($null -ne $token) { $token.Dispose() }
     }
 }
@@ -639,4 +678,4 @@ function Invoke-ApimTargetCreate {
     }
 }
 
-Export-ModuleMember -Function Get-ApimUserCreateBlockCode,Invoke-ApimInventoryRead,Invoke-ApimSecretRead,Invoke-ApimTargetCreate
+Export-ModuleMember -Function Get-ApimInventoryReadSession,Get-ApimUserCreateBlockCode,Invoke-ApimInventoryRead,Invoke-ApimSecretRead,Invoke-ApimTargetCreate

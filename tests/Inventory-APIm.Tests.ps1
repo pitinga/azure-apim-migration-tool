@@ -201,7 +201,9 @@ Describe 'Service inventory projections' {
     }
 
     It 'projects both roles and produces only typed log records' {
+        $script:usedReadSessions = [Collections.Generic.List[object]]::new()
         Mock -ModuleName Inventory-APIm Invoke-ApimInventoryRead {
+            $script:usedReadSessions.Add($ReadSession)
             $id = if ($Role -eq 'Source') { $SourceResourceId } else { $TargetResourceId }
             $sku = if ($Role -eq 'Source') { 'Developer' } else { 'StandardV2' }
             $Data.Value = @()
@@ -227,6 +229,12 @@ Describe 'Service inventory projections' {
         $pair.Target.Collections.WorkspaceApi.State | Should -Be NOT_IMPLEMENTED
         $pair.Source.Resources.Count | Should -Be 46
         Should -Invoke Invoke-ApimInventoryRead -ModuleName Inventory-APIm -Times 44 -Exactly
+        $usedReadSessions.Count | Should -Be 44
+        foreach ($connection in $usedReadSessions) {
+            [object]::ReferenceEquals($connection,$usedReadSessions[0]) | Should -BeTrue
+        }
+        # A disposed HttpClient refuses mutation of its timeout; no request needed.
+        { $usedReadSessions[0].Timeout = [TimeSpan]::FromSeconds(15) } | Should -Throw
         ($pair | ConvertTo-Json -Depth 12) | Should -Not -Match 'SyntheticCanary'
         foreach ($file in Get-ChildItem -LiteralPath $dir -Filter '*.json') {
             [IO.File]::ReadAllText($file.FullName) | Should -Not -Match 'SyntheticCanary|MissingCanary'

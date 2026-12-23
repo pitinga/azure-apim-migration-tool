@@ -461,7 +461,10 @@ function Invoke-ApimInventory {
     })
     $progressCallback = $OnProgress
     $inventory = [ordered]@{Status=$config.CollectionStates.Complete}
+    $readSession = $null
     try {
+        $readSession = Get-ApimInventoryReadSession -Overrides $Overrides
+        $request.ReadSession = $readSession
         & {
             $unresolved = $false
             @{Event=$config.Events.InventoryStarted}
@@ -546,6 +549,7 @@ function Invoke-ApimInventory {
             $finish
         } | Write-ApimDiagnosticLog -Directory $Directory -Overrides $Overrides
     } finally {
+        if ($null -ne $readSession) { $readSession.Dispose() }
         Clear-ApimTokenCache -TokenCache $tokenCache
     }
     if ($inventory.Status -eq $config.CollectionStates.Error) { throw $config.Errors.OutputFailed }

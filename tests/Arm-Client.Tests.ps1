@@ -838,3 +838,83 @@ Describe 'M4-5 Entra configuration and user create safety' {
         $requests.Count | Should -Be 0
     }
 }
+
+Describe 'M4-5.3 run-owned read transport' {
+    BeforeEach {
+        $src = '/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/demo/providers/Microsoft.ApiManagement/service/source-demo'
+        $dst = $src.Replace('11111111','22222222').Replace('source-demo','target-demo')
+        $data = $null
+        $script:read = @{SourceResourceId=$src;TargetResourceId=$dst;Role='Source';ResourceType='User';Data=[ref]$data;Overrides=@{MaxRetries=0}}
+        Mock -ModuleName Arm-Client Get-ApimReadToken { [Net.NetworkCredential]::new('','SyntheticToken').SecurePassword }
+        Mock -ModuleName Arm-Client Invoke-ArmPage { @{Status=200;Body='{"value":[]}'} }
+    }
+
+    It 'reuses a single guarded client across the two roles, with fresh request tokens' {
+        $session = Get-ApimInventoryReadSession -Overrides $read.Overrides
+        $read.ReadSession = $session
+        try {
+            foreach ($role in 'Source','Target','Source') {
+                $read.Role = $role
+                (Invoke-ApimInventoryRead @read).Status | Should -BeExactly COMPLETE
+                $data.Count | Should -Be 0
+            }
+            Should -Invoke Invoke-ArmPage -ModuleName Arm-Client -Times 3 -Exactly -ParameterFilter { [object]::ReferenceEquals($Client,$session) }
+            Should -Invoke Get-ApimReadToken -ModuleName Arm-Client -Times 3 -Exactly
+        } finally { $session.Dispose() }
+    }
+
+    It 'blocks all later collections after terminal throttling without additional token or HTTP acquisition' {
+        $session = Get-ApimInventoryReadSession -Overrides $read.Overrides
+        $read.ReadSession = $session
+        Mock -ModuleName Arm-Client Invoke-ArmPage { @{Status=429;Delay=[Net.Http.Headers.RetryConditionHeaderValue]::Parse('120')} }
+        try {
+            (Invoke-ApimInventoryRead @read).Code | Should -BeExactly RETRY_EXHAUSTED
+            $read.Role = 'Target'
+            $data = 'stale'
+            (Invoke-ApimInventoryRead @read).Code | Should -BeExactly RETRY_EXHAUSTED
+            $data | Should -BeNullOrEmpty
+            Should -Invoke Invoke-ArmPage -ModuleName Arm-Client -Times 1 -Exactly
+            Should -Invoke Get-ApimReadToken -ModuleName Arm-Client -Times 1 -Exactly
+        } finally { $session.Dispose() }
+    }
+
+    It 'refuses arbitrary injected HTTP clients at the module boundary' {
+        $client = [Net.Http.HttpClient]::new()
+        $read.ReadSession = $client
+        try {
+            (Invoke-ApimInventoryRead @read).Code | Should -BeExactly INVALID_INPUT
+            Should -Invoke Get-ApimReadToken -ModuleName Arm-Client -Times 0 -Exactly
+            Should -Invoke Invoke-ArmPage -ModuleName Arm-Client -Times 0 -Exactly
+        } finally { $client.Dispose() }
+    }
+
+    It 'resumes later collections only after a retry succeeds' {
+        $read.Overrides.MaxRetries = 1
+        $session = Get-ApimInventoryReadSession -Overrides $read.Overrides
+        $read.ReadSession = $session
+        $script:pageCalls = 0
+        Mock -ModuleName Arm-Client Start-Sleep {}
+        Mock -ModuleName Arm-Client Invoke-ArmPage {
+            $script:pageCalls++
+            if ($script:pageCalls -eq 1) { return @{Status=429;Delay=[Net.Http.Headers.RetryConditionHeaderValue]::Parse('2')} }
+            return @{Status=200;Body='{"value":[]}'}
+        }
+        try {
+            (Invoke-ApimInventoryRead @read).Status | Should -BeExactly COMPLETE
+            $read.Role = 'Target'
+            (Invoke-ApimInventoryRead @read).Status | Should -BeExactly COMPLETE
+            Should -Invoke Start-Sleep -ModuleName Arm-Client -Times 1 -Exactly -ParameterFilter { $Seconds -eq 2 }
+            Should -Invoke Invoke-ArmPage -ModuleName Arm-Client -Times 3 -Exactly
+        } finally { $session.Dispose() }
+    }
+
+    It 'refuses a reused session with different timeout settings' {
+        $session = Get-ApimInventoryReadSession -Overrides @{RequestTimeoutSeconds=10}
+        $read.ReadSession = $session
+        try {
+            (Invoke-ApimInventoryRead @read).Code | Should -BeExactly INVALID_INPUT
+            Should -Invoke Invoke-ArmPage -ModuleName Arm-Client -Times 0 -Exactly
+            Should -Invoke Get-ApimReadToken -ModuleName Arm-Client -Times 0 -Exactly
+        } finally { $session.Dispose() }
+    }
+}
