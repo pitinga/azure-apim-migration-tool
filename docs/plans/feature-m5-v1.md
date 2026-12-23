@@ -63,3 +63,7 @@ pwsh -NoProfile -File ./Azure-APIm-Migration-Tool.ps1 -Mode Validate -InventoryD
 pwsh -NoProfile -File ./Azure-APIm-Migration-Tool.ps1 -Mode Inventory -SourceResourceId $SourceResourceId -TargetResourceId $TargetResourceId -OutputDirectory $AfterDirectory
 pwsh -NoProfile -File ./Azure-APIm-Migration-Tool.ps1 -Mode CompareInventory -BaselineInventoryDirectory $BeforeDirectory -InventoryDirectory $AfterDirectory
 ```
+
+## M5-4 — Verified standalone preview checkpoint (2026-12-23)
+
+The native [CI matrix](https://github.com/pitinga/azure-apim-migration-tool/actions/runs/51330040913) passed at code commit `fabff3956dd417340926e3c6036628d190c50bd1` with 450 Linux tests, 437 Windows tests and 13 established platform skips, zero failures and 100% combined command coverage. Rebuilt the single-file unsigned preview from verified source/build blob hashes with no network; byte-identical to the previous isolated build. Package verification passed. SHA-256: `a94f6d58d594c04f120d423ffe5f15cad28cebd36dda1c52d13798ea408185a1`. This is a test preview, not a release. Verify the hash and independently trusted source provenance before use. Do not bypass execution policy or other security controls. Independent review is open (Copilot reported insufficient quota); live acceptance and release approval remain NOT RUN.
