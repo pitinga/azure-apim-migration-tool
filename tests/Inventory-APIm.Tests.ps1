@@ -534,3 +534,44 @@ Describe 'Inventory and GET transport integration' {
         ($eventsSeen -join "`n") | Should -Match 'WARN:\[Source\] Found \d+ dynamic policy expression\(s\)'
     }
 }
+
+Describe 'M4-5.3.3 ordered inventory detail consumption' {
+    It 'handles <Case> without publishing unverified siblings' -ForEach @(
+        @{Case='odd batch';Mode='pair';Limit=2;Calls=2;Complete=$true}
+        @{Case='serial';Mode='pair';Limit=1;Calls=3;Complete=$true}
+        @{Case='missing response';Mode='short';Limit=2;Calls=1;Complete=$false}
+        @{Case='swapped response';Mode='swap';Limit=2;Calls=1;Complete=$false}
+        @{Case='foreign identity';Mode='foreign';Limit=2;Calls=1;Complete=$false}
+    ) {
+        InModuleScope Inventory-APIm -Parameters @{mode=$Mode;limit=$Limit;calls=$Calls;complete=$Complete} {
+            param($mode,$limit,$calls,$complete)
+            $src='/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/demo/providers/Microsoft.ApiManagement/service/source-demo'
+            $script:batchMode=$mode
+            $script:discovered=@(foreach ($id in 'one','two','three') {
+                @{name=$id;id="$src/apis/$id";type='Microsoft.ApiManagement/service/apis';properties=@{path=$id;isCurrent=$true;apiRevision='1'}}
+            })
+            if ($mode -eq 'foreign') { $script:discovered[1].id='foreign' }
+            Mock Invoke-ApimInventoryRead {
+                if ($Operation -eq 'Discovery') { $Data.Value=$script:discovered }
+                else {
+                    $Data.Value=@($script:discovered | Where-Object { $_.name -eq $Identifiers.apiId })
+                    if ($SecondIdentifiers -and $script:batchMode -ne 'short') {
+                        $Data.Value += @($script:discovered | Where-Object { $_.name -eq $SecondIdentifiers.apiId })
+                        if ($script:batchMode -eq 'swap') { [array]::Reverse($Data.Value) }
+                    }
+                }
+                return @{Status='COMPLETE';Pages=1;Code=$null}
+            }
+            $ctx=@{Settings=(Get-ApimConfiguration -Overrides @{MaxDetailConcurrency=$limit})
+                Read=@{SourceResourceId=$src;TargetResourceId=$src.Replace('source-demo','target-demo');Role='Source';ReadSession='synthetic'}
+                Hints=[Collections.Generic.List[object]]::new()}
+            $entry=(Get-ApimResourceCatalog).Resources.Where({$_.ResourceType -ceq 'Api'})[0]
+            $data=$null
+            $result=Read-InventoryScope -Context $ctx -Entry $entry -Data ([ref]$data)
+            $result.Completeness | Should -Be $complete
+            if ($complete) { $data.LocalId | Should -BeExactly @('one','two','three') }
+            else { $data | Should -BeNullOrEmpty }
+            Should -Invoke Invoke-ApimInventoryRead -ParameterFilter { $Operation -eq 'Detail' } -Times $calls -Exactly
+        }
+    }
+}

@@ -19,6 +19,7 @@ param(
     [string] $InventoryDirectory,
     [switch] $IncludeRuntimeCheck,
     [switch] $ApproveExecution,
+    [int] $MaxDetailConcurrency,
     [switch] $RefreshInventory
 )
 Set-StrictMode -Version Latest
@@ -224,6 +225,7 @@ $failure = 'PACKAGE_FAILED'
 $incomplete = $false
 $completed = $false
 try {
+    if ($PSBoundParameters.ContainsKey('MaxDetailConcurrency') -and $Mode -ne 'Inventory') { throw 'Inventory option only.' }
     if (-not $manifest.Count) { throw 'Build required.' }
     $workRootPath = Get-DefaultWorkRoot
     $workRootExisted = [IO.Directory]::Exists($workRootPath)
@@ -326,7 +328,9 @@ try {
         $configuration = Import-Module -Name ([IO.Path]::Combine($folder.FullName,'Configuration.psm1')) -Scope Local -PassThru -Verbose:$false -Debug:$false
         $settings = & $configuration.ExportedCommands['Get-ApimConfiguration']
         $data = $null
-        $status = & $command -SourceResourceId $resolvedSource -TargetResourceId $resolvedTarget -Directory $invOutDir -Data ([ref]$data) -OnProgress $script:ProgressCallback
+        $limits = @{}
+        if ($PSBoundParameters.ContainsKey('MaxDetailConcurrency')) { $limits.MaxDetailConcurrency = $MaxDetailConcurrency }
+        $status = & $command -Overrides $limits -SourceResourceId $resolvedSource -TargetResourceId $resolvedTarget -Directory $invOutDir -Data ([ref]$data) -OnProgress $script:ProgressCallback
         $selOut = $null
         if ($null -ne $data -and $data.Source.Collections['Service'].State -ceq $settings.CollectionStates.Complete) {
             Write-ConsoleLog -Level 'INFO' -Message 'Generating default selection.json...'

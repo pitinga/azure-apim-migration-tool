@@ -918,3 +918,97 @@ Describe 'M4-5.3 run-owned read transport' {
         } finally { $session.Dispose() }
     }
 }
+
+Describe 'M4-5.3.3 bounded singleton reads' {
+    BeforeAll {
+        if (-not ('SyntheticDetailPair' -as [type])) {
+            Add-Type -TypeDefinition @'
+using System;
+using System.Net;
+using System.Net.Http;
+using System.Threading;
+using System.Threading.Tasks;
+public sealed class SyntheticDetailPair : HttpMessageHandler {
+    public int[] Codes = {200,200,200};
+    public int Calls, Active, Peak, FirstFinished;
+    public bool HoldFirst;
+    readonly TaskCompletionSource<bool> sibling = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) {
+        int n = Interlocked.Increment(ref Calls);
+        int active = Interlocked.Increment(ref Active);
+        Peak = Math.Max(Peak,active);
+        try {
+            if (request.Method != HttpMethod.Get || request.Content != null ||
+                request.RequestUri.Host != "management.azure.com" || request.Headers.Authorization.Scheme != "Bearer")
+                throw new InvalidOperationException();
+            if (HoldFirst && n==1) await sibling.Task.WaitAsync(TimeSpan.FromSeconds(5),ct).ConfigureAwait(false);
+            Interlocked.CompareExchange(ref FirstFinished,n,0);
+            if (Codes[n-1]==0) throw new HttpRequestException("SyntheticFailure");
+            var reply = new HttpResponseMessage((HttpStatusCode)Codes[n-1]);
+            reply.Headers.RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(TimeSpan.FromSeconds(2));
+            reply.Content = new StringContent("{\"name\":\"" + request.RequestUri.Segments[^1] + "\"}");
+            return reply;
+        } finally { Interlocked.Decrement(ref Active); if(n==2) sibling.TrySetResult(true); }
+    }
+}
+'@
+        }
+    }
+    BeforeEach {
+        $script:handler = [SyntheticDetailPair]::new()
+        Mock -ModuleName Arm-Client Get-ArmHandler { $script:handler }
+        Mock -ModuleName Arm-Client Get-ApimReadToken { [Net.NetworkCredential]::new('','SyntheticToken').SecurePassword }
+        Mock -ModuleName Arm-Client Start-Sleep {}
+        $src = '/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/demo/providers/Microsoft.ApiManagement/service/source-demo'
+        $script:records = 'stale'
+        $script:pairRead = @{SourceResourceId=$src;TargetResourceId=$src.Replace('source-demo','target-demo');Role='Source'
+            ResourceType='User';Operation='Detail';Identifiers=@{userId='one'};SecondIdentifiers=@{userId='two'}
+            ReadSession=(Get-ApimInventoryReadSession);Data=[ref]$script:records;Overrides=@{MaxDetailConcurrency=2}}
+    }
+    AfterEach { $pairRead.ReadSession.Dispose() }
+
+    It 'overlaps two GETs, drains and preserves input order' {
+        $handler.HoldFirst = $true
+        (Invoke-ApimInventoryRead @pairRead).Status | Should -Be COMPLETE
+        $records.name | Should -BeExactly @('one','two')
+        $handler.Peak | Should -Be 2
+        $handler.FirstFinished | Should -Be 2
+        $handler.Active | Should -Be 0
+        Should -Invoke Get-ApimReadToken -ModuleName Arm-Client -Exactly -Times 1
+    }
+    It 'rejects serial limits, discovery, duplicate or unsafe sibling bindings before auth' {
+        (Invoke-ApimInventoryRead @pairRead -Overrides @{MaxDetailConcurrency=1}).Code | Should -Be INVALID_INPUT
+        $pairRead.Operation = 'Discovery'
+        $pairRead.Identifiers = @{}
+        (Invoke-ApimInventoryRead @pairRead).Code | Should -Be INVALID_INPUT
+        $pairRead.Operation = 'Detail'
+        $pairRead.Identifiers = @{userId='one'}
+        foreach ($id in 'one','../other') {
+            $pairRead.SecondIdentifiers.userId = $id
+            (Invoke-ApimInventoryRead @pairRead).Code | Should -Be INVALID_INPUT
+        }
+        Should -Invoke Get-ApimReadToken -ModuleName Arm-Client -Times 0 -Exactly
+    }
+    It 'retries only the throttled sibling after waiting and draining' {
+        $handler.Codes = @(200,429,200)
+        (Invoke-ApimInventoryRead @pairRead).Status | Should -Be COMPLETE
+        $records.name | Should -BeExactly @('one','two')
+        Should -Invoke Start-Sleep -ModuleName Arm-Client -Times 1 -Exactly -ParameterFilter { $Seconds -eq 2 }
+        $handler.Calls | Should -Be 3
+        $pairRead.ReadSession.ThrottleBlocked | Should -BeFalse
+    }
+    It 'drains and publishes no partial detail pair for <Case>' -ForEach @(
+        @{Case='fault';Codes=@(0,200);Expected='TRANSPORT_FAILED';Blocked=$false}
+        @{Case='fault and throttle';Codes=@(0,429);Expected='TRANSPORT_FAILED';Blocked=$true}
+        @{Case='two denials';Codes=@(403,403);Expected='ACCESS_DENIED';Blocked=$false}
+        @{Case='dual failure';Codes=@(403,429);Expected='RETRY_EXHAUSTED';Blocked=$true}
+        @{Case='one throttle';Codes=@(429,200);Expected='RETRY_EXHAUSTED';Blocked=$true}
+    ) {
+        $handler.Codes = $Codes
+        (Invoke-ApimInventoryRead @pairRead -Overrides @{MaxRetries=0;MaxDetailConcurrency=2}).Code | Should -BeExactly $Expected
+        $handler.Active | Should -Be 0
+        $handler.Calls | Should -Be 2
+        $records | Should -BeNullOrEmpty
+        $pairRead.ReadSession.ThrottleBlocked | Should -Be $Blocked
+    }
+}

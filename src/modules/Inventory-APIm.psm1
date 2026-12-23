@@ -239,7 +239,9 @@ function Read-InventoryScope {
         if ($items -isnot [array] -or ($entry.Discovery.Shape -eq 'Singleton' -and $items.Count -ne 1)) { return $result }
         $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
         $projected = [Collections.Generic.List[object]]::new()
-        foreach ($item in $items) {
+        $prefetched = $null
+        for ($index=0; $index -lt $items.Count; $index++) {
+            $item = $items[$index]
             $result.Code = $errors.IdentityMismatch
             if ($Entry.IdentityKind -eq 'Revision') {
                 $failure = $errors.IdentityMismatch
@@ -276,14 +278,37 @@ function Read-InventoryScope {
             }
             $records = @($item)
             if ($null -ne $entry.Detail) {
-                $bindings = $route.Clone()
-                if ($entry.Detail.Path -match '/\{(\w+)\}$') { $bindings[$Matches[1]] = $item['name'] }
-                $detail = $null
-                $result.Code = $errors.TransportFailed
-                $lookup = Invoke-ApimInventoryRead @read -Operation Detail -Identifiers $bindings -Data ([ref]$detail)
-                if ($lookup.Status -ne $states.Complete) {
-                    $result.Code = $lookup.Code
-                    return $result
+                if ($null -ne $prefetched) {
+                    $detail = @($prefetched)
+                    $prefetched = $null
+                } else {
+                    $bindings = $route.Clone()
+                    $pair = @{}
+                    if ($entry.Detail.Path -match '/\{(\w+)\}$') {
+                        $slot = $Matches[1]
+                        $bindings[$slot] = $item['name']
+                        if ($read.ContainsKey('ReadSession') -and $settings.Limits.MaxDetailConcurrency -eq 2 -and
+                            $index + 1 -lt $items.Count -and $entry.Detail.Shape -ceq 'Singleton') {
+                            $next = $items[$index+1]
+                            if ((Test-ResourceIdentity -Record $next -Entry $entry -ServiceId $serviceId -Bindings $route) -and
+                                -not $seen.Contains($next['id']) -and $next['name'] -ne $item['name']) {
+                                $pair.SecondIdentifiers = $route.Clone()
+                                $pair.SecondIdentifiers[$slot] = $next['name']
+                            }
+                        }
+                    }
+                    $detail = $null
+                    $result.Code = $errors.TransportFailed
+                    $lookup = Invoke-ApimInventoryRead @read @pair -Operation Detail -Identifiers $bindings -Data ([ref]$detail)
+                    if ($lookup.Status -ne $states.Complete) {
+                        $result.Code = $lookup.Code
+                        return $result
+                    }
+                    if ($pair.Count) {
+                        if ($detail -isnot [array] -or $detail.Count -ne 2) { return $result }
+                        $prefetched = $detail[1]
+                        $detail = @($detail[0])
+                    }
                 }
                 $result.Code = $errors.IdentityMismatch
                 if ($detail -isnot [array] -or $detail.Count -ne 1 -or

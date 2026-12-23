@@ -32,6 +32,8 @@ Verification checks the archive, extracts and imports modules, and cleans up its
 pwsh -NoProfile -NonInteractive -File ./Azure-APIm-Migration-Tool.ps1 -Mode Inventory -SourceResourceId $SourceResourceId -TargetResourceId $TargetResourceId -OutputDirectory $OutputDirectory
 ```
 
+Inventory reads run serially by default. Append `-MaxDetailConcurrency 2` to the inventory command to overlap up to two independent detail GETs from the same collection. Use `1` to keep serial behavior. Other modes reject this option. Both requests can already be in flight when a failure occurs. The collector waits for both and discards incomplete results. A terminal HTTP 429 stops subsequent inventory requests across both services.
+
 Exit 0 indicates successful package verification or complete inventory. Exit 2 indicates incomplete inventory. Other execution errors also return nonzero. Expect PARTIAL with the current 46 of 76 eligible types. Never promote a partial result to an executable migration plan. Keep the entire output private.
 
 ## M2 offline selection preview

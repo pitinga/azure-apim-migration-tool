@@ -20,6 +20,7 @@ function Resolve-InventoryLimitSet {
 
     $rules = @{
         RequestTimeoutSeconds = @{ Default = 60; Minimum = 1; Maximum = 300 }
+        MaxDetailConcurrency  = @{ Default = 1; Minimum = 1; Maximum = 2 }
         MaxRetries            = @{ Default = 3;  Minimum = 0; Maximum = 5 }
         MaxRetryDelaySeconds  = @{ Default = 60; Minimum = 1; Maximum = 300 }
         MaxPagesPerCollection = @{ Default = 1000; Minimum = 1; Maximum = 10000 }

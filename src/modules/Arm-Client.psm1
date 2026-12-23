@@ -51,7 +51,8 @@ function Invoke-ArmGuardedHttp {
         [securestring] $Token,
         [hashtable] $Headers = @{},
         [string] $Body = $null,
-        [switch] $RequireIfNoneMatch
+        [switch] $RequireIfNoneMatch,
+        [Collections.Generic.List[object]] $Pending
     )
     if (-not $Address.IsAbsoluteUri -or $Address.UserInfo -or $Address.Fragment -or
         -not [string]::Equals($Address.GetLeftPart([UriPartial]::Authority),(Get-ApimConfiguration).ArmEndpoint,[StringComparison]::Ordinal)) {
@@ -89,7 +90,6 @@ function Invoke-ArmGuardedHttp {
     if ($RequireIfNoneMatch -and -not $hasIfNoneMatch) { throw 'P0 guard missing precondition.' }
     if ($Method -ceq 'POST' -and -not [string]::IsNullOrEmpty($Body)) { throw 'P0 guard blocked body.' }
     $request = [Net.Http.HttpRequestMessage]::new($httpMethod, $Address)
-    $response = $null
     try {
         $request.Headers.Authorization = [Net.Http.Headers.AuthenticationHeaderValue]::new(
             'Bearer', [Net.NetworkCredential]::new('', $Token).Password)
@@ -97,7 +97,22 @@ function Invoke-ArmGuardedHttp {
         if ($Method -ceq 'PUT' -and $null -ne $Body) {
             $request.Content = [Net.Http.StringContent]::new($Body, [Text.UTF8Encoding]::new($false), 'application/json')
         }
-        $response = $Client.SendAsync($request).GetAwaiter().GetResult()
+        $task = $Client.SendAsync($request)
+        if ($null -ne $Pending) {
+            $Pending.Add(@{Request=$request; Task=$task})
+            $request = $null
+            return
+        }
+        return Receive-ArmResponse -Task $task
+    } finally {
+        if ($null -ne $request) { $request.Dispose() }
+    }
+}
+
+function Receive-ArmResponse {
+    param($Task)
+    $response = $Task.GetAwaiter().GetResult()
+    try {
         $page = @{ Status = [int]$response.StatusCode }
         if ($page.Status -in 200,201,202) {
             $page.Body = $response.Content.ReadAsStringAsync().GetAwaiter().GetResult()
@@ -122,7 +137,6 @@ function Invoke-ArmGuardedHttp {
         return $page
     } finally {
         if ($null -ne $response) { $response.Dispose() }
-        $request.Dispose()
     }
 }
 
@@ -132,10 +146,11 @@ function Invoke-ArmPage {
 }
 
 function Get-ArmPage {
-    param($Client, $Address, $Token, $Settings)
+    param($Client, $Address, $Token, $Settings, $InitialPage = $null)
     $limits = $Settings.Limits
     for ($attempt = 0; ; $attempt++) {
-        $page = Invoke-ArmPage -Client $Client -Address $Address -Token $Token
+        $page = if ($attempt -eq 0 -and $null -ne $InitialPage) { $InitialPage }
+                else { Invoke-ArmPage -Client $Client -Address $Address -Token $Token }
         if ($page.Status -notin 429,500,502,503,504) { return $page }
         if ($attempt -ge $limits.MaxRetries) {
             $page.Failure = $Settings.Errors.RetryExhausted
@@ -157,6 +172,40 @@ function Get-ArmPage {
         }
         Start-Sleep -Seconds $delay
     }
+}
+
+# Only asynchronous HTTP overlaps. The coordinator owns tokens, retries and results.
+function Get-ArmDetailPair {
+    param($Client, [string[]] $Addresses, $Token, $Settings)
+    $pending = [Collections.Generic.List[object]]::new()
+    $pages = [Collections.Generic.List[object]]::new()
+    $failed = $false
+    try {
+        foreach ($uri in $Addresses) {
+            Invoke-ArmGuardedHttp -Client $Client -Method GET -Address $uri -Token $Token -Pending $pending
+        }
+    } finally {
+        foreach ($work in $pending) {
+            try { $pages.Add((Receive-ArmResponse -Task $work.Task)) }
+            catch { $failed = $true }
+            finally { $work.Request.Dispose() }
+        }
+        if ($pages.Count -and $pages.Status -contains 429) { $Client.ThrottleBlocked = $true }
+    }
+    if ($failed) { throw 'Detail transport failed.' }
+    # Never retry one sibling while another is throttled or has failed.
+    if ($pages[0].Status -ne 200 -and $pages[1].Status -ne 200) {
+        if ($Client.ThrottleBlocked) { return @{Status=429;Failure=$Settings.Errors.RetryExhausted} }
+        return $pages[0]
+    }
+    for ($i=0; $i -lt $pages.Count; $i++) {
+        if ($pages[$i].Status -ne 200) {
+            $pages[$i] = Get-ArmPage -Client $Client -Address $Addresses[$i] -Token $Token -Settings $Settings -InitialPage $pages[$i]
+            if ($pages[$i].Status -ne 200) { return $pages[$i] }
+            $Client.ThrottleBlocked = $false
+        }
+    }
+    return @{Status=200; Bodies=@($pages[0].Body,$pages[1].Body)}
 }
 
 function ConvertFrom-ArmPage {
@@ -249,7 +298,8 @@ function Invoke-ApimInventoryRead {
         [hashtable] $Identifiers = @{},
         [hashtable] $TokenCache = $null,
         [object] $Overrides = @{},
-        [object] $ReadSession = $null
+        [object] $ReadSession = $null,
+        [hashtable] $SecondIdentifiers = $null
     )
     $Data.Value = $null
     $settings = Get-ApimConfiguration -Overrides $Overrides
@@ -278,6 +328,14 @@ function Invoke-ApimInventoryRead {
         $path = Resolve-OperationPath $spec.Path $Identifiers
         $base = $settings.ArmEndpoint + $selected.Path + $path
         $address = $base + '?api-version=' + $catalog.ApiVersion
+        $second = $null
+        if ($null -ne $SecondIdentifiers) {
+            if ($Operation -cne 'Detail' -or $spec.Shape -cne 'Singleton' -or $ownsClient -or
+                $settings.Limits.MaxDetailConcurrency -lt 2) { return $result }
+            $secondBase = $settings.ArmEndpoint + $selected.Path + (Resolve-OperationPath $spec.Path $SecondIdentifiers)
+            $second = $secondBase + '?api-version=' + $catalog.ApiVersion
+            if ($second -eq $address -or -not (Test-PageAddress -Address $second -Base $secondBase -Version $catalog.ApiVersion)) { return $result }
+        }
         $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
         $records = [Collections.Generic.List[object]]::new()
         if ($ownsClient) {
@@ -301,7 +359,9 @@ function Invoke-ApimInventoryRead {
                 $token = Get-ApimReadToken -Subscription $selected.Subscription -PeerSubscription $peer.Subscription -TokenCache $TokenCache -Overrides $Overrides
             }
             $result.Code = $codes.TransportFailed
-            $page = Get-ArmPage -Client $client -Address $address -Token $token -Settings $settings
+            $page = if ($second) {
+                Get-ArmDetailPair -Client $client -Addresses @($address,$second) -Token $token -Settings $settings
+            } else { Get-ArmPage -Client $client -Address $address -Token $token -Settings $settings }
             $result.HttpStatus = $page.Status
             if ($page.Status -ne 200) {
                 # Never continue to another collection after an exhausted or unsafe
@@ -316,9 +376,12 @@ function Invoke-ApimInventoryRead {
                 return $result
             }
             $result.Code = $codes.InvalidResponse
-            $batch = ConvertFrom-ArmPage -Body $page.Body -Shape $spec.Shape -Pagination $catalog.Pagination
-            $records.AddRange([object[]]$batch.Items)
-            $result.Pages++
+            $bodies = if ($second) { $page.Bodies } else { $page.Body }
+            foreach ($body in $bodies) {
+                $batch = ConvertFrom-ArmPage -Body $body -Shape $spec.Shape -Pagination $catalog.Pagination
+                $records.AddRange([object[]]$batch.Items)
+                $result.Pages++
+            }
             $result.Status = $states.Partial
             $address = $batch.Next
         }

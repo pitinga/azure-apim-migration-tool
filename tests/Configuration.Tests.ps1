@@ -13,6 +13,7 @@ Describe 'M1 inventory configuration' {
         $config.Mode | Should -BeExactly 'Inventory'
         $config.ArmEndpoint | Should -BeExactly 'https://management.azure.com'
         $config.Limits.RequestTimeoutSeconds | Should -Be 60
+        $config.Limits.MaxDetailConcurrency | Should -Be 1
         $config.Limits.MaxRetries | Should -Be 3
         $config.Limits.MaxRetryDelaySeconds | Should -Be 60
         $config.Limits.MaxPagesPerCollection | Should -Be 1000
@@ -35,6 +36,7 @@ Describe 'M1 inventory configuration' {
     }
 
     It 'accepts inclusive boundaries for <Name>' -ForEach @(
+        @{ Name='MaxDetailConcurrency'; Low=1; High=2 }
         @{ Name='MaxRetries'; Low=0; High=5 }
         @{ Name='RequestTimeoutSeconds'; Low=1; High=300 }
         @{ Name='MaxRetryDelaySeconds'; Low=1; High=300 }
