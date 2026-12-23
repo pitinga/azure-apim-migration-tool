@@ -54,6 +54,24 @@ Describe 'Private inventory output' {
         @(Get-ChildItem -LiteralPath $dir -Force).Count | Should -Be 4
     }
 
+    It 'compares two real private synthetic inventory pairs without modifying either pair' {
+        Import-Module "$PSScriptRoot/../src/modules/Validate-Migration-APIm.psm1" -Force
+        Invoke-ApimInventory @run | Should -Be COMPLETE
+        $after = Get-TestDirectory
+        $run.Directory = $after
+        Invoke-ApimInventory @run | Should -Be COMPLETE
+        $files = @($left,$right,(Join-Path $after 'source.json'),(Join-Path $after 'target.json'))
+        $hashes = @(foreach ($file in $files) { (Get-FileHash -LiteralPath $file).Hash })
+        $result = Compare-ApimInventorySnapshot -BaselineInventoryDirectory $dir -InventoryDirectory $after
+        $result.Status | Should -BeExactly OBSERVED_MATCH
+        $result.Source.Retained | Should -Be 1
+        $result.Target.Retained | Should -Be 1
+        $result.Source.DeferredCollections | Should -BeGreaterThan 0
+        @(foreach ($file in $files) { (Get-FileHash -LiteralPath $file).Hash }) | Should -Be $hashes
+        (Compare-ApimInventorySnapshot -BaselineInventoryDirectory $after -InventoryDirectory $dir).Status | Should -BeExactly INVALID_INPUT
+        (Compare-ApimInventorySnapshot -BaselineInventoryDirectory $dir -InventoryDirectory $dir).Status | Should -BeExactly INVALID_INPUT
+    }
+
     It 'rejects an occupied <_> before any GET or new output' -ForEach 'source.json','target.json','source.json.pending','target.json.pending' {
         $file = Join-Path $dir $_
         [IO.File]::WriteAllText($file,'retain')

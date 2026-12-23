@@ -5,7 +5,7 @@
 #>
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][ValidateSet('Inventory','VerifyPackage','Select','AnalyzeSelection','CreatePlan','VerifyApproval','Execute','Validate')][string] $Mode,
+    [Parameter(Mandatory)][ValidateSet('Inventory','VerifyPackage','Select','AnalyzeSelection','CreatePlan','VerifyApproval','Execute','Validate','CompareInventory')][string] $Mode,
     [string] $SourceResourceId,
     [string] $TargetResourceId,
     [string] $SubscriptionId,
@@ -17,6 +17,7 @@ param(
     [string] $TargetName,
     [string] $OutputDirectory,
     [string] $InventoryDirectory,
+    [string] $BaselineInventoryDirectory,
     [switch] $IncludeRuntimeCheck,
     [switch] $ApproveExecution,
     [int] $MaxDetailConcurrency,
@@ -226,6 +227,8 @@ $incomplete = $false
 $completed = $false
 try {
     if ($PSBoundParameters.ContainsKey('MaxDetailConcurrency') -and $Mode -ne 'Inventory') { throw 'Inventory option only.' }
+    if ($PSBoundParameters.ContainsKey('BaselineInventoryDirectory') -and $Mode -ne 'CompareInventory') { throw 'CompareInventory option only.' }
+    if ($Mode -eq 'CompareInventory' -and ([string]::IsNullOrWhiteSpace($BaselineInventoryDirectory) -or [string]::IsNullOrWhiteSpace($InventoryDirectory))) { throw 'Both inventory directories are required.' }
     if (-not $manifest.Count) { throw 'Build required.' }
     $workRootPath = Get-DefaultWorkRoot
     $workRootExisted = [IO.Directory]::Exists($workRootPath)
@@ -301,6 +304,11 @@ try {
             $status | Add-Member -NotePropertyName InventoryDirectory -NotePropertyValue $invDir
             $status | Add-Member -NotePropertyName LogDirectory -NotePropertyValue $logDir
         }
+    } elseif ($Mode -eq 'CompareInventory') {
+        $failure = 'COMPARISON_FAILED'
+        $validator = Import-Module -Name ([IO.Path]::Combine($folder.FullName,'Validate-Migration-APIm.psm1')) -Scope Local -PassThru -Force -Verbose:$false -Debug:$false
+        $status = & $validator.ExportedCommands['Compare-ApimInventorySnapshot'] -BaselineInventoryDirectory $BaselineInventoryDirectory -InventoryDirectory $InventoryDirectory
+        $incomplete = $status.Status -cne 'OBSERVED_MATCH'
     } elseif ($Mode -eq 'Validate') {
         $failure = 'VALIDATION_FAILED'
         $null = Get-Command az -CommandType Application -ErrorAction Stop
@@ -344,7 +352,7 @@ try {
             Write-InventorySummary -Status $status -Data $data -Settings $settings -WorkDir $invOutDir -SelectionPath $selOut
         }
     }
-    if ($Mode -in 'Select','AnalyzeSelection','CreatePlan','VerifyApproval','Execute','Validate') {
+    if ($Mode -in 'Select','AnalyzeSelection','CreatePlan','VerifyApproval','Execute','Validate','CompareInventory') {
         $status = ConvertTo-Json -InputObject $status -Depth 8 -Compress -WarningAction Stop -ErrorAction Stop
     }
     $status

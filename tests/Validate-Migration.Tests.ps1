@@ -301,3 +301,113 @@ Describe 'M3-6 Validate-Migration-APIm read-only & secret-safe validation' {
         $rCloseFail.Code | Should -BeExactly 'AUDIT_LOG_FAILED'
     }
 }
+
+Describe 'Offline before-and-after inventory comparison' {
+    BeforeEach {
+        $script:old = @{
+            Digest='baseline'; Source=$null; Target=$null
+        }
+        $script:new = @{Digest='after'; Source=$null; Target=$null}
+        foreach ($role in 'Source','Target') {
+            $id = if ($role -eq 'Source') { $sourceId } else { $targetId }
+            foreach ($pair in $old,$new) {
+                $pair[$role] = @{
+                    serviceIdentity=$id; runId=$pair.Digest
+                    capturedAtUtc=if ($pair.Digest -eq 'baseline') { '2026-01-01T00:00:00.0000000Z' } else { '2026-01-02T00:00:00.0000000Z' }
+                    collections=@{Api=@{Completeness=$true;State='COMPLETE'};WorkspaceApi=@{Completeness=$false;State='NOT_IMPLEMENTED'}}
+                    resources=@{Api=@(@{Type='Api';ArmId="$id/apis/synthetic-api";ParentId=$id;Metadata=@{displayName='synthetic-only';path='demo'}})}
+                    relationshipState='COMPLETE'
+                    relationships=@(@{From="$id/apis/synthetic-api";To=$id;Kind='Parent';Resolution='RESOLVED';Required=$true;Provenance=@('Hierarchy','View');LinkIds=@()})
+                }
+            }
+        }
+        Mock -ModuleName Validate-Migration-APIm Test-ApimInventoryPair {
+            $Data.Value = if ($Directory -eq 'before') { $script:old } else { $script:new }
+            return $true
+        }
+    }
+
+    It 'compares retained records independent of field and provenance order, and reports deferred coverage' {
+        $new.Source.resources.Api[0].Metadata = [ordered]@{path='demo';displayName='synthetic-only'}
+        $new.Source.relationships[0].Provenance = @('View','Hierarchy')
+        $result = Compare-ApimInventorySnapshot -BaselineInventoryDirectory before -InventoryDirectory after
+        $result.Status | Should -BeExactly OBSERVED_MATCH
+        $result.Source.Retained | Should -Be 1
+        $result.Source.RelationshipsRetained | Should -Be 1
+        $result.Source.DeferredCollections | Should -Be 1
+        $result.P0Certified | Should -BeFalse
+        $result.SecretsCompared | Should -BeFalse
+        (ConvertTo-Json $result -Depth 8) | Should -Not -Match 'synthetic-only|synthetic-api|subscriptions/'
+    }
+
+    It 'reports destination additions without certifying their authorization' {
+        $new.Target.resources.Api += @{Type='Api';ArmId="$targetId/apis/synthetic-addition";ParentId=$targetId;Metadata=@{}}
+        $new.Target.relationships += @{From="$targetId/apis/synthetic-addition";To=$targetId;Kind='Parent';Resolution='RESOLVED';Required=$true;Provenance=@('Hierarchy');LinkIds=@()}
+        $result = Compare-ApimInventorySnapshot -BaselineInventoryDirectory before -InventoryDirectory after
+        $result.Status | Should -BeExactly OBSERVED_MATCH
+        $result.Target.Added | Should -Be 1
+        $result.Target.RelationshipsAdded | Should -Be 1
+    }
+
+    It 'detects source additions, destination missing records, and relationship changes even with gaps' {
+        $new.Source.resources.Api += @{Type='Api';ArmId="$sourceId/apis/synthetic-addition";ParentId=$sourceId;Metadata=@{}}
+        $new.Source.relationships[0].Provenance = @('View')
+        $new.Target.resources.Api = @()
+        $new.Target.collections.WorkspaceApi.State = 'DENIED'
+        $new.Target.relationships = @()
+        $result = Compare-ApimInventorySnapshot -BaselineInventoryDirectory before -InventoryDirectory after
+        $result.Status | Should -BeExactly DRIFT
+        $result.Source.Added | Should -Be 1
+        $result.Source.RelationshipsChanged | Should -Be 1
+        $result.Target.Missing | Should -Be 1
+        $result.Target.RelationshipsMissing | Should -Be 1
+        $result.Target.UnknownCollections | Should -Be 1
+    }
+
+    It 'reports changed retained metadata and source relationships added' {
+        $new.Target.resources.Api[0].Metadata.path = 'other'
+        $new.Source.relationships += @{From="$sourceId/apis/synthetic-api";To=$sourceId;Kind='Api';Resolution='RESOLVED';Required=$true;Provenance=@('View');LinkIds=@()}
+        $result = Compare-ApimInventorySnapshot -BaselineInventoryDirectory before -InventoryDirectory after
+        $result.Status | Should -BeExactly DRIFT
+        $result.Target.Changed | Should -Be 1
+        $result.Source.RelationshipsAdded | Should -Be 1
+    }
+
+    It 'does not infer loss from unavailable collections or relationship graphs' {
+        $new.Target.collections.Api = @{Completeness=$false;State='DENIED'}
+        $new.Target.resources.Remove('Api')
+        $new.Target.relationshipState = 'PARTIAL'
+        $new.Target.relationships = @()
+        $result = Compare-ApimInventorySnapshot -BaselineInventoryDirectory before -InventoryDirectory after
+        $result.Status | Should -BeExactly INCOMPLETE
+        $result.Target.UnknownCollections | Should -Be 1
+        $result.Target.Missing | Should -Be 0
+        $result.Target.RelationshipsCompared | Should -BeFalse
+    }
+
+    It 'flags unresolved edges in otherwise comparable graphs' {
+        foreach ($pair in $old,$new) {
+            $pair.Source.relationships[0].Resolution = 'DYNAMIC'
+            $pair.Source.relationships[0].Required = 'UNKNOWN'
+        }
+        $result = Compare-ApimInventorySnapshot -BaselineInventoryDirectory before -InventoryDirectory after
+        $result.Status | Should -BeExactly INCOMPLETE
+        $result.Source.UnresolvedRelationships | Should -Be 2
+    }
+
+    It 'rejects unrelated or duplicated evidence: <_>' -ForEach 'digest','run','time','source','target','duplicate','invalid' {
+        switch ($_) {
+            digest { $new.Digest = $old.Digest }
+            run { $new.Source.runId = $old.Source.runId }
+            time { $new.Source.capturedAtUtc = $old.Source.capturedAtUtc }
+            source { $new.Source.serviceIdentity = $targetId }
+            target { $new.Target.serviceIdentity = $sourceId }
+            duplicate { $new.Source.resources.Api += $new.Source.resources.Api[0] }
+            invalid { Mock -ModuleName Validate-Migration-APIm Test-ApimInventoryPair { $false } }
+        }
+        $result = Compare-ApimInventorySnapshot -BaselineInventoryDirectory before -InventoryDirectory after
+        $result.Status | Should -BeExactly INVALID_INPUT
+        $result.Source | Should -BeNullOrEmpty
+        $result.Target | Should -BeNullOrEmpty
+    }
+}

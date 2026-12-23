@@ -1,0 +1,65 @@
+> **RULE 0 — PUBLIC REPOSITORY / NON-NEGOTIABLE CONFIDENTIALITY.** Only generic, public-safe content and independently generated synthetic examples may be published. Never publish real environment data or evidence, even when anonymized. Operational files remain private and outside Git. [AGENTS.md](../../AGENTS.md) applies without exception.
+
+# M5 — Comparative validation and release readiness
+
+M5 may advance offline while M4 review and operator testing remain open. It does not enable any additional write contracts or authorize deployment.
+
+**P0 — ZERO DELETIONS, OVERWRITES OR INDIRECT LOSS. NO EXCEPTIONS.** The comparison is a detective control, not a replacement for preventive runtime guards. The absence of observed loss is not proof of zero deletion.
+
+| Stage | Scope | Acceptance |
+|---|---|---|
+| M5-1 | Offline, before/after comparative inventory validation | Verify both private inventory pairs, chronology and role binding; report counts for retained, missing, changed and added records/relationships; distinguish unavailable evidence; no network, writes, identifiers or secrets in the report |
+| M5-2 | Synthetic regression and operator validation procedure | Run isolated unit, integration, standalone-package and P0 tests; document live acceptance without exposing real evidence |
+| M5-3 | Security and independent review | Verify P0 boundaries, file integrity, privacy, no new writes; independent review of final M4/M5 head and resolution of findings before release |
+| M5-4 | Single-file distribution | Deterministic build, verified extraction, manifest/hash checks, pinned dependencies, Linux/Windows CI; no public operational artifacts |
+| M5-5 | Release decision | All gates satisfied, supported scope documented, license decision, operator-authorized live verification and explicit authorization to release |
+
+## M5-1 — Snapshot comparison
+
+`Validate-Migration-APIm.psm1` exposes `Compare-ApimInventorySnapshot`. The launcher offers `-Mode CompareInventory` with two explicit private directories. Both must contain independently captured source/target pairs using the same schema and the same source and target service identities; the baseline must precede the later snapshot. Pair digests detect accidental corruption, not malicious re-signing or Azure authenticity. File access and envelope validation reuse the existing private inventory boundary. Comparison never contacts Azure and does not create, change or remove inventory files.
+
+Resources are compared by type, ARM identity and parent identity, with metadata, references and field availability checked structurally. Relationships compare endpoints, kind, resolution and evidence; ordering of provenance and link ID lists is irrelevant. Only two complete collections (or two complete relationship graphs) are comparable. Counts are per role, not per service name or resource ID. Unavailable collections are not assumed empty. Deferred collections and unresolved edges are reported separately.
+
+| Result | Meaning | Exit |
+|---|---|---|
+| OBSERVED_MATCH | No observed loss/change on either side or addition on source, within compared evidence; target additions are separately counted, **not** validated against approval | 0 |
+| DRIFT | Observed missing or changed record/relationship, or source addition; takes precedence over incomplete evidence | 2 |
+| INCOMPLETE | No observed drift, but collection/relationship evidence is incomplete or unresolved | 2 |
+| INVALID_INPUT | Invalid, mismatched, duplicated or incorrectly ordered snapshot evidence | 2 |
+
+Missing mandatory CLI arguments or package failures return exit 1. Every result explicitly indicates that P0 is not certified and secrets were not compared. Even a match may have deferred collections, unobserved fields, unobservable changes, transient delete/recreate, non-atomic captures or concurrent external mutations, unverified target additions, and gaps outside the inventory model. This tool never repairs drift. Run existing approved-plan validation separately, including in-memory secret verification where supported. Do not use the aggregate output as authorization to execute.
+
+## M5-2 — Private operator checklist (NOT RUN)
+
+Current scope is limited to the 18 already-enabled write contracts. The eight M4 candidates (`ApiSchema`, `ApiVersionSet`, `ApiRelease`, `Backend`, `Logger`, `ServiceDiagnostic`, `ApiDiagnostic`, `PolicyFragment`) remain blocked. Inventory coverage is not write coverage. Do not interpret tier compatibility metadata as proven behavior.
+
+Use the same verified standalone package for the whole validation. Keep all inventory directories, plans, execution results and diagnostics outside Git; do not post them on public GitHub even with masking.
+
+1. Verify the package with `-Mode VerifyPackage`.
+2. With pre-existing source read and target read/write permissions, capture a baseline inventory into a new private directory using `-Mode Inventory`. Review gaps and block affected operations.
+3. Select explicitly approved resources, review dependencies and compatibility, and complete the existing additive approval process. Do not enable blocked contracts. Execute only in an authorized non-production environment and monitor the preventive P0 checks. Stop on any uncertainty or failure; no destructive rollback.
+4. Run the existing `-Mode Validate` for the approved selection and verify supported subscription keys in memory. It is not a complete state verification.
+5. Capture both services again into a distinct private directory, then compare:
+
+```powershell
+pwsh -NoProfile -NonInteractive -File ./Azure-APIm-Migration-Tool.ps1 -Mode CompareInventory -BaselineInventoryDirectory $BeforeDirectory -InventoryDirectory $AfterDirectory
+```
+
+6. Investigate every reported drift or gap privately. Verify expected target additions against the approved plan; verify source is unchanged. Re-run only the approved additive workflow when justified and repeat fresh inventory/validation. Observe service-generated resources, access relationships and existing resources explicitly; a snapshot match alone is insufficient.
+7. Record results privately for human review. Never publish operational evidence. Do not declare M5 complete until independent review, final CI, live tests and release decision are satisfied.
+
+### Command reference
+
+Run each phase separately; do not turn these commands into an unattended sequence. Set the variables locally with authorized test inputs, use private directories, review the results between steps, and retain the baseline unchanged. The AnalyzeSelection result is a review-only assessment. The explicit execution approval switch is for the operator's independently reviewed, authorized additive scope only.
+
+```powershell
+pwsh -NoProfile -File ./Azure-APIm-Migration-Tool.ps1 -Mode VerifyPackage
+pwsh -NoProfile -File ./Azure-APIm-Migration-Tool.ps1 -Mode Inventory -SourceResourceId $SourceResourceId -TargetResourceId $TargetResourceId -OutputDirectory $BeforeDirectory
+pwsh -NoProfile -File ./Azure-APIm-Migration-Tool.ps1 -Mode Select -InventoryDirectory $BeforeDirectory
+pwsh -NoProfile -File ./Azure-APIm-Migration-Tool.ps1 -Mode AnalyzeSelection -InventoryDirectory $BeforeDirectory
+# Only after explicit operator review and authorization:
+pwsh -NoProfile -File ./Azure-APIm-Migration-Tool.ps1 -Mode Execute -InventoryDirectory $BeforeDirectory -ApproveExecution -OutputDirectory $ExecutionLogDirectory
+pwsh -NoProfile -File ./Azure-APIm-Migration-Tool.ps1 -Mode Validate -InventoryDirectory $BeforeDirectory -OutputDirectory $ValidationLogDirectory
+pwsh -NoProfile -File ./Azure-APIm-Migration-Tool.ps1 -Mode Inventory -SourceResourceId $SourceResourceId -TargetResourceId $TargetResourceId -OutputDirectory $AfterDirectory
+pwsh -NoProfile -File ./Azure-APIm-Migration-Tool.ps1 -Mode CompareInventory -BaselineInventoryDirectory $BeforeDirectory -InventoryDirectory $AfterDirectory
+```
