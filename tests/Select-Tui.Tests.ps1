@@ -374,6 +374,41 @@ Describe 'Select-Tui renderer and interactive loop' {
         $emptyScreen | Should -Match '\(no matching resources\)'
     }
 
+    It 'keeps Unicode text elements intact within conservative terminal widths' {
+        InModuleScope Select-Tui {
+            $wide = [string][char]0x4E2D
+            $emoji = [char]::ConvertFromUtf32(0x1F600)
+            $accent = 'e' + [char]0x0301
+            Format-TuiLine -Text ($wide * 4) -MaxWidth 8 | Should -BeExactly ($wide * 4)
+            Format-TuiLine -Text ($wide * 4) -MaxWidth 7 | Should -BeExactly ($wide * 2 + '...')
+            Format-TuiLine -Text ($wide * 2) -MaxWidth 3 | Should -BeExactly $wide
+            Format-TuiLine -Text ($emoji + 'AB') -MaxWidth 4 | Should -BeExactly '...'
+            Format-TuiLine -Text ($emoji + 'AB') -MaxWidth 6 | Should -BeExactly ($emoji + 'AB')
+            Format-TuiLine -Text ($accent + 'abcdef') -MaxWidth 7 | Should -BeExactly ($accent + '...')
+            Format-TuiLine -Text ($accent + 'x') -MaxWidth 3 | Should -BeExactly ''
+            Format-TuiLine -Text ([string][char]0xD800) -MaxWidth 4 | Should -BeExactly ([string][char]0xFFFD)
+            Format-TuiLine -Text ([string][char]0xDC00) -MaxWidth 4 | Should -BeExactly ([string][char]0xFFFD)
+        }
+    }
+
+    It 'removes a complete combining sequence and surrogate pair with one Backspace each' {
+        $emoji = [char]::ConvertFromUtf32(0x1F600)
+        $keys = [Collections.Generic.Queue[ConsoleKeyInfo]]::new([ConsoleKeyInfo[]]@(
+            (ConvertTo-ConsoleKey -Char '/'), (ConvertTo-ConsoleKey -Char 'a'),
+            (ConvertTo-ConsoleKey -Char 'e'), (ConvertTo-ConsoleKey -Char ([char]0x0301)),
+            (ConvertTo-ConsoleKey -Key ([ConsoleKey]::Backspace)),
+            (ConvertTo-ConsoleKey -Char $emoji[0]), (ConvertTo-ConsoleKey -Char $emoji[1]),
+            (ConvertTo-ConsoleKey -Key ([ConsoleKey]::Backspace)),
+            (ConvertTo-ConsoleKey -Key ([ConsoleKey]::Enter)), (ConvertTo-ConsoleKey -Char 'q')
+        ))
+        $frames = [Collections.Generic.List[string]]::new()
+        $result = Invoke-ApimSelectionTui -Directory $script:tuiDir -ReadKey { $keys.Dequeue() } -WriteScreen { param($Text) $frames.Add($Text) } -GetWindowSize { @(100,24) }
+        $result.Saved | Should -BeFalse
+        $frames[5] | Should -Match 'Filter: /a_'
+        $frames[8] | Should -Match 'Filter: /a_'
+        $frames[9] | Should -Match 'Filter: a \|'
+    }
+
     It 'uses actual console defaults without sending Azure traffic and fails safely on redirected input' {
         InModuleScope Select-Tui {
             $size = @(Get-TuiConsoleSize -ReadDimensions { @(120,40) })

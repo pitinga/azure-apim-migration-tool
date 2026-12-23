@@ -127,3 +127,24 @@ The [serial baseline CI](https://github.com/pitinga/azure-apim-migration-tool/ac
 - When only one response fails, the existing bounded retry policy applies to that request after both settle. Two failed responses end the pair without retry. A terminal 429 blocks subsequent reads across the inventory, including when its sibling faults. Timeouts apply to each request. The design waits for outstanding work rather than cancelling the shared client.
 - Integration benchmark with synthetic groups, 40 ms simulated latency per GET, one discovery plus 21 details per run. After one warm-up per mode, serial samples were 1093, 1061, 1012 ms and paired samples were 635, 589, 588 ms. Median elapsed time fell 44.5% for this workload. Each run preserved the 21 IDs in order, issued 22 GETs, reached peak concurrency 1 or 2 as configured and finished with zero active tasks. Process peak working set rose from 245 to 277 MiB across the shared test process. No isolated memory comparison or live Azure speed claim.
 - Local tests exercise out-of-order completion, transport faults, sibling throttling, retry and suppression, serial fallback, odd tails, invalid bindings, foreign records, missing and swapped responses. Native CI and independent review remain separate M4-5.4 checks.
+
+### M4-5.4 — Final offline hardening and independent review (2026-12-23)
+
+- Native matrix [run 51241763190](https://github.com/pitinga/azure-apim-migration-tool/actions/runs/51241763190) at `73a0d084e83c21eebb10b66543e87bb2bef86450`: Linux 448/448, Windows 435/448 (13 established Linux-only skips), zero failures, PSSA zero findings, package verified. Linux covered 5,420/5,421; Windows 5,401/5,421. The actual missed-command lists have an empty intersection: 5,421/5,421 (100%) combined command coverage. This is the pre-hardening baseline; rerun the matrix on subsequent changes.
+- **M4-5.4.1 — Unicode terminal rendering:** preserve the existing ASCII layout; truncate only at complete text-element boundaries, replace unmatched surrogate code units for display, retain control/format sanitization. Non-ASCII display width is deliberately overestimated (two cells per UTF-16 unit in a non-ASCII text element), not a universal terminal-width algorithm. This can truncate names earlier than necessary but avoids splitting surrogate pairs or combining sequences. Backspace removes a whole text element from the search filter. No selection authorization or Azure dispatch changes. Synthetic tests cover wide characters, emoji, combining marks, unmatched surrogates, minimum terminal dimensions and actual filter key sequences. Native Windows terminal glyph widths remain unverified.
+- **M4-5.4.2 — Candidate qualification refresh:** rechecked the eight linked Microsoft Learn 2024-05-01 Create Or Update references above. Their request-header tables describe ETag-based update conditions; they do not document atomic create-only enforcement of `If-None-Match: *`. A preceding GET cannot eliminate a race. No provider request or write candidate is qualified by this evidence. Keep the existing eight candidate contracts outside the write allowlist. The candidate gate's synthetic end-to-end and last-mile rejection tests remain mandatory.
+
+| Candidate | Additional prerequisite before any activation |
+| --- | --- |
+| ApiSchema | Evidence of schema-only creation in the exact revision with no replacement, API import or mutation of existing schemas |
+| ApiVersionSet | Evidence that creation alone does not convert an existing API, change paths or modify version memberships; dependency scheduling |
+| ApiRelease | Keep inventory-only: making a revision current changes the live API behavior; do not migrate release activation |
+| Backend | Explicit destination-only URL and resource mapping, credential/proxy handling without persistence, no existing backend overwrite |
+| Logger | Explicit approved destination sink and credential handling; no source telemetry routing |
+| ServiceDiagnostic | Prove absence of effects on existing service APIs and unauthorized telemetry/data exposure |
+| ApiDiagnostic | Prove parent/diagnostic isolation and no change to existing API logging behavior; destination logger mapping |
+| PolicyFragment | Prove isolated creation, dependency ordering and bounded policy-reference/secret handling |
+
+The table is a qualification backlog, not authorization to run provider experiments. Even a successful isolated test would not by itself establish a universal safety guarantee. No destructive test, cleanup, replacement, rollback, or live Azure action is scheduled by this checkpoint. Keep P0 absolute.
+
+- **M4-5.4.3 — Independent review:** request review on the final draft PR head; triage actual findings and resolve relevant ones before closure. Request acceptance is not a completed review. Native terminal testing and bundled authorized non-production acceptance remain open.

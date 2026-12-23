@@ -7,9 +7,31 @@ function Format-TuiLine {
     if ([string]::IsNullOrEmpty($Text)) { return '' }
     $clean = [regex]::Replace($Text, '[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+', ' ')
     if ($MaxWidth -lt 1) { return '' }
-    if ($clean.Length -le $MaxWidth) { return $clean }
-    if ($MaxWidth -lt 4) { return $clean.Substring(0, $MaxWidth) }
-    return $clean.Substring(0, $MaxWidth - 3) + '...'
+    # Preserve ASCII layout and avoid splitting a Unicode text element at a terminal edge.
+    if ($clean -cmatch '^[\x20-\x7E]*$') {
+        if ($clean.Length -le $MaxWidth) { return $clean }
+        if ($MaxWidth -lt 4) { return $clean.Substring(0, $MaxWidth) }
+        return $clean.Substring(0, $MaxWidth - 3) + '...'
+    }
+    # A console can deliver an unmatched surrogate while entering a filter.
+    $clean = [regex]::Replace($clean, '[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]', [string][char]0xFFFD)
+    $budget = if ($MaxWidth -lt 4) { $MaxWidth } else { $MaxWidth - 3 }
+    $width = 0
+    $prefixEnd = 0
+    $elements = [Globalization.StringInfo]::GetTextElementEnumerator($clean)
+    while ($elements.MoveNext()) {
+        $element = $elements.GetTextElement()
+        # Ambiguous and wide characters vary by terminal. Overestimate non-ASCII
+        # elements rather than risk wrapping a row; this is not a wcwidth table.
+        $width += if ($element -cmatch '^[\x20-\x7E]+$') { $element.Length } else { 2 * $element.Length }
+        if ($width -le $budget) { $prefixEnd = $elements.ElementIndex + $element.Length }
+        if ($width -gt $MaxWidth) {
+            $prefix = $clean.Substring(0, $prefixEnd)
+            if ($MaxWidth -lt 4) { return $prefix }
+            return $prefix + '...'
+        }
+    }
+    return $clean
 }
 
 function Format-ApimTuiScreen {
@@ -140,7 +162,8 @@ function Invoke-ApimSelectionTui {
                 $statusMsg = 'Filter cleared.'
             } elseif ($key.Key -eq [ConsoleKey]::Backspace) {
                 if ($state.FilterText.Length -gt 0) {
-                    $null = Set-ApimTuiFilter -State $state -FilterText ($state.FilterText.Substring(0, $state.FilterText.Length - 1))
+                    $starts = [Globalization.StringInfo]::ParseCombiningCharacters($state.FilterText)
+                    $null = Set-ApimTuiFilter -State $state -FilterText ($state.FilterText.Substring(0, $starts[-1]))
                 }
             } elseif (-not [char]::IsControl($key.KeyChar)) {
                 $null = Set-ApimTuiFilter -State $state -FilterText ($state.FilterText + $key.KeyChar)
