@@ -558,7 +558,7 @@ function Invoke-ApimInventory {
             $inventory.Comparison = $assessment.Comparison
             if ($assessment.Comparison.HasGaps) { $inventory.Status = $config.CollectionStates.Partial }
             $onOutputError = if ($null -ne $progressCallback) {
-                { param($reason) $progressCallback.Invoke('ERROR', "Output validation failed: $reason") }
+                { $progressCallback.Invoke('ERROR', "Output validation failed: $($config.Errors.OutputFailed)") }
             } else { $null }
             try {
                 Write-ApimInventoryPair -Inventory $inventory -Directory $Directory -SourceId $source.Path -TargetId $target.Path -OnErrorDetail $onOutputError

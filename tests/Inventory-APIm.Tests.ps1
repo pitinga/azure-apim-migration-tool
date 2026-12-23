@@ -359,6 +359,15 @@ Describe 'Inventory and GET transport integration' {
             $rev | Should -Not -BeNullOrEmpty
             $rev.ArmId | Should -BeExactly "$svc/apis/api-1;rev=1"
 
+            $full = Read-ApiRevision -Record @{ apiId = "$svc/apis/api-1;rev=1"; apiRevision = '1'; isCurrent = $true } -Parent $parentApi -Context $ctx -Failure ([ref]$fail)
+            $full.ArmId | Should -BeExactly "$svc/apis/api-1;rev=1"
+            foreach ($badId in '/apis/api-2;rev=1','/apis/api-1;rev=2','/apis/api-1;rev=1/','/apis/../apis/api-1;rev=1','/apis/api-1%3Brev=1',"$svc/other/apis/api-1;rev=1") {
+                $bad = Read-ApiRevision -Record @{ apiId = $badId; apiRevision = '1'; isCurrent = $true } -Parent $parentApi -Context $ctx -Failure ([ref]$fail)
+                $bad | Should -BeNullOrEmpty
+            }
+            $contradiction = Read-ApiRevision -Record @{ apiId = '/apis/api-1;rev=1'; apiRevision = '1'; isCurrent = $false } -Parent $parentApi -Context $ctx -Failure ([ref]$fail)
+            $contradiction | Should -BeNullOrEmpty
+
             # Current revision detail may return parent ARM ID without ;rev=1
             Mock -ModuleName Inventory-APIm Invoke-ApimInventoryRead {
                 $Data.Value = @(@{
@@ -504,7 +513,8 @@ Describe 'Inventory and GET transport integration' {
         @($eventsSeen | Where-Object { $_ -like 'WARN:*' }).Count | Should -BeGreaterThan 0
         @($eventsSeen | Where-Object { $_ -like 'DEBUG:*' }).Count | Should -BeGreaterThan 0
         ($eventsSeen -join "`n") | Should -Match 'projection=INVALID_FIELD field=properties\.state'
-        @($eventsSeen | Where-Object { $_ -like 'ERROR:Output validation failed: Synthetic detail.' }).Count | Should -Be 1
+        @($eventsSeen | Where-Object { $_ -like 'ERROR:Output validation failed: OUTPUT_FAILED' }).Count | Should -Be 1
+        ($eventsSeen -join "`n") | Should -Not -Match 'Synthetic detail\.'
     }
 
     It 'treats dynamic policy expressions as WARN without downgrading inventory status to PARTIAL' {

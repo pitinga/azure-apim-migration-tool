@@ -64,6 +64,21 @@ pwsh -NoProfile -File ./Azure-APIm-Migration-Tool.ps1 -Mode Inventory -SourceRes
 pwsh -NoProfile -File ./Azure-APIm-Migration-Tool.ps1 -Mode CompareInventory -BaselineInventoryDirectory $BeforeDirectory -InventoryDirectory $AfterDirectory
 ```
 
+## M5-3 — Independent review remediation (2026-12-23)
+
+Review findings are tracked by their identifiers below. Publish only generic conclusions and independently synthetic test results, never the review input or operational evidence.
+
+| Stage | Findings | Disposition |
+|---|---|---|
+| M5-3.1 | REV-008 | Remove raw exception details from launcher output, inventory error callbacks and plan/approval progress. Preserve fixed codes and a fixed stale-inventory hint. Synthetic canary regression tests cover normal and Debug output. |
+| M5-3.2 | REV-004, REV-007 | Add native Windows ACL tests for explicit and inherited foreign grants, plus revision identity acceptance and rejection cases. Windows execution requires native CI. Neither change opens a write path. |
+| M5-3.3 | REV-010, REV-011 | Encode selection content before truncation; flush the existing exclusive handle to disk. Invalid encoding cannot damage the prior selection. Power-loss or I/O interruption is not crash-atomic; retain the digest guard rather than introduce an unqualified path-replacement race. Existing Unicode text-element handling remains conservative; native terminal rendering stays open. |
+| M5-3.4 | REV-001, REV-002, REV-003 | Provider-side atomic conflict semantics and service-generated side effects still require independent, private qualification. All eight candidate contracts remain blocked. Do not attempt a destructive conflict experiment or publish real evidence. |
+| M5-3.5 | REV-012, REV-016 | Snapshot comparison role/capture-order tests and M5 offline comparison already exist; retain regression coverage. Live/release acceptance is not complete. |
+| M5-3.6 | REV-005, REV-006, REV-009, REV-013 through REV-015, REV-017 | Unimplemented resource coverage and cross-tenant support remain scoped follow-up. Token lifetime hygiene relies on existing finally/disposal boundaries; no demonstrated leak requires a lifecycle change. Signing and license require an owner decision. Copilot substantive review remains pending due to quota. APIOps CLI remains rejected for writes; reassess only with new evidence and explicit scope. |
+
+**Release gate:** no approval by inference from offline tests. Require native CI, independent review of corrections, private live qualification where safe, and explicit owner authorization. No Azure access or write-scope expansion in this remediation.
+
 ## M5-4 — Verified standalone preview checkpoint (2026-12-23)
 
 The native [CI matrix](https://github.com/pitinga/azure-apim-migration-tool/actions/runs/51330040913) passed at code commit `fabff3956dd417340926e3c6036628d190c50bd1` with 450 Linux tests, 437 Windows tests and 13 established platform skips, zero failures and 100% combined command coverage. Rebuilt the single-file unsigned preview from verified source/build blob hashes with no network; byte-identical to the previous isolated build. Package verification passed. SHA-256: `a94f6d58d594c04f120d423ffe5f15cad28cebd36dda1c52d13798ea408185a1`. This is a test preview, not a release. Verify the hash and independently trusted source provenance before use. Do not bypass execution policy or other security controls. Independent review is open (Copilot reported insufficient quota); live acceptance and release approval remain NOT RUN.

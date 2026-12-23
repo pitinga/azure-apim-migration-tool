@@ -365,11 +365,25 @@ Describe 'M3-4 Execution approval and read-only preflight' {
         Mock -ModuleName Plan-Approval Get-PlanClock { [datetime]::UtcNow.AddMinutes(481) }
         $msgs.Clear()
         { Export-ApimReviewPlan -Directory $dStale -OnProgress { param($lvl, $msg) $msgs.Add("$lvl`:$msg") } } | Should -Throw -ExpectedMessage 'PLAN_FAILED'
-        ($msgs -join "`n") | Should -Match 'ERROR:\[Plan\] Failed: Stale inventory\.'
+        ($msgs -join "`n") | Should -Match 'ERROR:\[Plan\] Failed: Inventory expired'
 
         $msgs.Clear()
         { Test-ApimExecutionApproval -Directory $dApp -OnProgress { param($lvl, $msg) $msgs.Add("$lvl`:$msg") } } | Should -Throw -ExpectedMessage 'APPROVAL_FAILED'
         ($msgs -join "`n") | Should -Match 'ERROR:\[Approval\] Rejected: Inventory expired'
+    }
+
+    It 'never propagates unknown exceptions to plan or approval progress' {
+        $dPlan = Get-CompleteExecTestDir
+        $dApproval = Get-CompleteExecTestDir
+        Write-TestExecutionApproval -Directory $dApproval -Digest (Get-TestPlanDigest $dApproval)
+        Remove-Item -LiteralPath (Join-Path $dPlan 'plan.json') -Force
+        Mock -ModuleName Plan-Approval Assert-ApimPrivateDirectory { throw 'SyntheticExceptionSecretCanary' }
+        $msgs = [Collections.Generic.List[string]]::new()
+        { Export-ApimReviewPlan -Directory $dPlan -OnProgress { param($lvl, $msg) $msgs.Add("$lvl`:$msg") } } | Should -Throw -ExpectedMessage PLAN_FAILED
+        { Test-ApimExecutionApproval -Directory $dApproval -OnProgress { param($lvl, $msg) $msgs.Add("$lvl`:$msg") } } | Should -Throw -ExpectedMessage APPROVAL_FAILED
+        ($msgs -join "`n") | Should -Match 'ERROR:\[Plan\] Failed: PLAN_FAILED'
+        ($msgs -join "`n") | Should -Match 'ERROR:\[Approval\] Rejected: APPROVAL_FAILED'
+        ($msgs -join "`n") | Should -Not -Match 'SyntheticExceptionSecretCanary'
     }
 
     It 'rejects REVIEW_ONLY decisions, missing execution approval, tampered plan and incomplete/blocked plans' {

@@ -17,6 +17,15 @@ function Assert-InventoryFreshness {
     }
 }
 
+function Get-SafePlanFailureDetail {
+    param([string] $Message,[string] $Code,$Settings)
+    # Only a recognized, exact internal message maps to a fixed operator hint.
+    if ($Message -ceq 'Stale inventory.') {
+        return "Inventory expired (older than $($Settings.Planning.InventoryMaxAgeMinutes) min - run -Mode Inventory again)."
+    }
+    return $Code
+}
+
 function ConvertTo-CanonicalReviewJson {
     param([Text.Json.JsonElement] $Element)
     # Review arrays are observation sets, not a proposed execution order.
@@ -149,7 +158,10 @@ function Export-ApimReviewPlan {
         }
         return [pscustomobject]@{Status=$settings.Planning.Blocked;Executable=$false;PlanCreated=$published;ReviewApproved=$false}
     } catch {
-        if ($null -ne $OnProgress) { $OnProgress.Invoke('ERROR', "[Plan] Failed: $($_.Exception.Message)") }
+        if ($null -ne $OnProgress) {
+            $reason = Get-SafePlanFailureDetail -Message $_.Exception.Message -Code $settings.Planning.PlanFailed -Settings $settings
+            $OnProgress.Invoke('ERROR', "[Plan] Failed: $reason")
+        }
         throw $settings.Planning.PlanFailed
     }
 }
@@ -361,11 +373,7 @@ function Test-ApimExecutionApproval {
         return [pscustomobject]@{ Status = 'APPROVED_PREFLIGHT_REQUIRED'; Executable = $false; ExecutionApproved = $true }
     } catch {
         if ($null -ne $OnProgress) {
-            $reason = if ($_.Exception.Message -ceq 'Stale inventory.') {
-                "Inventory expired (older than $($settings.Planning.InventoryMaxAgeMinutes) min - run -Mode Inventory again)."
-            } else {
-                $_.Exception.Message
-            }
+            $reason = Get-SafePlanFailureDetail -Message $_.Exception.Message -Code $settings.Planning.ApprovalFailed -Settings $settings
             $OnProgress.Invoke('ERROR', "[Approval] Rejected: $reason")
         }
         throw $settings.Planning.ApprovalFailed

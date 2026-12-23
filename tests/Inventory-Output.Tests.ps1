@@ -316,7 +316,7 @@ Describe 'Private inventory output' {
         $svcA = '/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg/providers/Microsoft.ApiManagement/service/src-demo'
         $svcB = '/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg/providers/Microsoft.ApiManagement/service/tgt-demo'
         { Write-ApimInventoryPair -Inventory @{ Source = @{}; Target = @{} } -Directory $TestDrive -SourceId $svcA -TargetId $svcB -OnErrorDetail { param($m) $script:detailMsg = $m } } | Should -Throw -ExpectedMessage 'OUTPUT_FAILED'
-        $script:detailMsg | Should -Not -BeNullOrEmpty
+        $script:detailMsg | Should -BeExactly OUTPUT_FAILED
     }
 
 }

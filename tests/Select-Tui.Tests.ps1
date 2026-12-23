@@ -186,6 +186,19 @@ Describe 'Write-ApimPrivateFile and SelectionOverride' {
         { Write-ApimPrivateFile -Path (Join-Path $PSScriptRoot 'bad.json') -Content '{}' } | Should -Throw '*Unsafe directory*'
     }
 
+    It 'rejects invalid UTF-16 before changing an existing selection or creating a new one' {
+        $dir = Get-TuiTestDirectory
+        $file = Join-Path $dir 'selection.json'
+        Write-ApimPrivateFile -Path $file -Content '{}'
+        $digest = Get-ApimByteDigest -Bytes ([IO.File]::ReadAllBytes($file))
+        $invalid = [string][char]0xD800
+        { Write-ApimPrivateFile -Path $file -Content $invalid -ExpectedDigest $digest } | Should -Throw
+        Assert-ApimFileDigest -Path $file -Digest $digest
+        $absent = Join-Path $dir 'absent.json'
+        { Write-ApimPrivateFile -Path $absent -Content $invalid -ExpectedDigest '' } | Should -Throw
+        [IO.File]::Exists($absent) | Should -BeFalse
+    }
+
     It 'supports SelectionOverride in Get-ApimSelectionReview without reading selection.json' {
         $dir = Get-TuiTestDirectory
         $ids = Initialize-SyntheticTuiInventory -Directory $dir

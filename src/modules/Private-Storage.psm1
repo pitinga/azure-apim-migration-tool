@@ -134,6 +134,7 @@ function Write-ApimPrivateFile {
     #>
     param([Parameter(Mandatory)][string] $Path, [Parameter(Mandatory)][string] $Content, [AllowEmptyString()][string] $ExpectedDigest)
     Assert-ApimPrivateDirectory ([IO.Path]::GetDirectoryName($Path))
+    $bytes = [Text.UTF8Encoding]::new($false,$true).GetBytes($Content)
     $info = [IO.FileInfo]::new($Path)
     if ($info.Exists -or $null -ne $info.LinkTarget) {
         Assert-ApimPrivateAccess $info
@@ -155,10 +156,8 @@ function Write-ApimPrivateFile {
         }
         $stream.Position = 0
         $stream.SetLength(0)
-        $writer = [IO.StreamWriter]::new($stream,[Text.UTF8Encoding]::new($false,$true))
-        try {
-            $writer.Write($Content)
-        } finally { $writer.Dispose() }
+        $stream.Write($bytes,0,$bytes.Length)
+        $stream.Flush($true)
     } finally { $stream.Dispose() }
 }
 

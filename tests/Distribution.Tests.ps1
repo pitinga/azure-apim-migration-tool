@@ -20,7 +20,7 @@ BeforeAll {
     }
 
     function Invoke-IsolatedPackage {
-        param([string] $Path,[string] $Operation='VerifyPackage',[string] $Destination,[string] $InvDir,[string] $OutDir,[string] $BeforeDir,[switch] $IncludeRuntimeCheck)
+        param([string] $Path,[string] $Operation='VerifyPackage',[string] $Destination,[string] $InvDir,[string] $OutDir,[string] $BeforeDir,[switch] $IncludeRuntimeCheck,[switch] $EnableDebug)
         $start = [Diagnostics.ProcessStartInfo]::new($executable)
         $start.UseShellExecute = $false
         $start.RedirectStandardOutput = $true
@@ -37,6 +37,7 @@ BeforeAll {
         if ($BeforeDir) { foreach ($part in '-BaselineInventoryDirectory',$BeforeDir) { $start.ArgumentList.Add($part) } }
         if ($OutDir) { foreach ($part in '-OutputDirectory',$OutDir) { $start.ArgumentList.Add($part) } }
         if ($IncludeRuntimeCheck) { $start.ArgumentList.Add('-IncludeRuntimeCheck') }
+        if ($EnableDebug) { $start.ArgumentList.Add('-Debug') }
         $child = [Diagnostics.Process]::Start($start)
         try {
             $stdout = $child.StandardOutput.ReadToEndAsync()
@@ -147,6 +148,23 @@ Describe 'Single-file distribution' {
         $result.Code | Should -Not -Be 0
         $result.Failure | Should -Match 'PACKAGE_FAILED'
         $result.Output | Should -BeNullOrEmpty
+    }
+
+    It 'does not print synthetic exception details in normal console or Debug mode' {
+        # Change only a disposable copy of the launcher to inject a failure before dispatch.
+        $badPath = Join-Path $tempRoot $name
+        $needle = "throw 'Build required.'"
+        $text.Contains($needle) | Should -BeTrue
+        $changed = $text.Replace('if (-not $manifest.Count) { ' + $needle + ' }', "throw 'SyntheticExceptionSecretCanary'")
+        $changed | Should -Not -BeExactly $text
+        [IO.File]::WriteAllText($badPath,$changed)
+        foreach ($debugEnabled in $false,$true) {
+            $result = Invoke-IsolatedPackage -Path $badPath -Operation Inventory -EnableDebug:$debugEnabled
+            $result.Code | Should -Be 1
+            $result.Failure | Should -Match 'PACKAGE_FAILED'
+            $result.Output | Should -Match 'PACKAGE_FAILED'
+            ($result.Output + $result.Failure) | Should -Not -Match 'SyntheticExceptionSecretCanary'
+        }
     }
 
     It 'rejects missing CLI before writing inventory' {

@@ -358,12 +358,8 @@ try {
     $status
     $completed = $true
 } catch {
-    $detail = $_.Exception.Message
-    if ([string]::IsNullOrWhiteSpace($detail) -or $detail -ceq $failure) {
-        Write-ConsoleLog -Level 'ERROR' -Message $failure
-    } else {
-        Write-ConsoleLog -Level 'ERROR' -Message "$failure ($detail)"
-    }
+    # Exception messages may contain private paths or response data. Never render them.
+    Write-ConsoleLog -Level 'ERROR' -Message $failure
     [Console]::Error.WriteLine($failure)
     exit 1
 }
