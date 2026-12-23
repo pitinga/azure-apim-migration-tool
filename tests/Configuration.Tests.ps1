@@ -76,11 +76,15 @@ Describe 'M1 inventory configuration' {
         $options.maxretries = 2
         $first.Limits.MaxRetries | Should -Be 0
         { $first['Mode'] = 'Other' } | Should -Throw
-        foreach ($section in @('Limits','Schemas','Files','Planning','CollectionStates','Availability','CapabilityIssues','Events','Errors')) {
+        foreach ($section in @('Limits','Schemas','Files','Planning','CollectionStates','Availability','CapabilityIssues','Events','ArmDiagnostic','Errors')) {
             $map = $first[$section]
             $key = @($map.Keys)[0]
             { $map[$key] = 42 } | Should -Throw
         }
+        $first.ArmDiagnostic.AllowedCodes | Should -Contain InternalServerError
+        $first.ArmDiagnostic.UnknownCode | Should -BeExactly UNKNOWN_ARM_ERROR
+        { $first.ArmDiagnostic.AllowedCodes[0] = 'SyntheticCanary' } | Should -Throw
+        { Get-ApimConfiguration -Overrides @{ ArmDiagnostic = @{} } } | Should -Throw
         foreach ($listName in @('AccessEvidenceTypes','AccessEdgeKinds')) {
             $list = $first.Planning[$listName]
             $original = $list[0]

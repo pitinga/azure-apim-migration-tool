@@ -684,6 +684,13 @@ public sealed class SyntheticLroArmHandler : System.Net.Http.HttpMessageHandler 
                 $bad.Status | Should -Be 502
                 $bad.ContainsKey('ArmErrorCode') | Should -BeFalse
                 ($bad | ConvertTo-Json) | Should -Not -Match 'SyntheticSecret'
+                foreach ($codeJson in '"SyntheticSecretErrorCode"','"internalservererror"','"InternalServerError\u200B"','["InternalServerError"]','null') {
+                    $handler.ResponseBody = '{"error":{"code":' + $codeJson + ',"message":"SyntheticSecret"}}'
+                    $unknown = Invoke-ArmGuardedHttp -Client $client -Method 'PUT' -Address $uri -Token $token -Headers @{ 'If-None-Match' = '*' } -Body '{}' -RequireIfNoneMatch
+                    $unknown.Status | Should -Be 502
+                    $unknown.ArmErrorCode | Should -BeExactly 'UNKNOWN_ARM_ERROR'
+                    ($unknown | ConvertTo-Json) | Should -Not -Match 'SyntheticSecret'
+                }
             } finally {
                 $client.Dispose()
                 $token.Dispose()

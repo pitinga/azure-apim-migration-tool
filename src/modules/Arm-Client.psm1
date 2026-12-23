@@ -122,8 +122,17 @@ function Receive-ArmResponse {
                 if (-not [string]::IsNullOrWhiteSpace($errBody)) {
                     $errObj = ConvertFrom-Json -InputObject $errBody -AsHashtable -ErrorAction Stop
                     if ($errObj -is [System.Collections.IDictionary] -and $errObj.ContainsKey('error') -and $errObj['error'] -is [System.Collections.IDictionary] -and $errObj['error'].ContainsKey('code')) {
-                        $errCode = [string]$errObj['error']['code']
-                        if ($errCode -cmatch '\A[A-Za-z0-9_.-]{1,80}\z') { $page.ArmErrorCode = $errCode }
+                        $errCode = $errObj['error']['code']
+                        $diagnostic = (Get-ApimConfiguration).ArmDiagnostic
+                        $page.ArmErrorCode = $diagnostic.UnknownCode
+                        if ($errCode -is [string]) {
+                            foreach ($knownCode in $diagnostic.AllowedCodes) {
+                                if ([string]::Equals($errCode,$knownCode,[StringComparison]::Ordinal)) {
+                                    $page.ArmErrorCode = $knownCode
+                                    break
+                                }
+                            }
+                        }
                     }
                 }
             } catch { $null = $_ }
@@ -733,7 +742,7 @@ function Invoke-ApimTargetCreate {
         $result.Code = $codes.HttpFailed
         return $result
     } catch {
-        if ($null -eq $result.ArmErrorCode) { $result.ArmErrorCode = $_.Exception.GetType().Name }
+        if ($null -eq $result.ArmErrorCode) { $result.ArmErrorCode = $codes.TransportFailed }
         return $result
     } finally {
         if ($null -ne $client) { $client.Dispose() }

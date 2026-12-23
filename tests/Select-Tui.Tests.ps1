@@ -199,6 +199,35 @@ Describe 'Write-ApimPrivateFile and SelectionOverride' {
         [IO.File]::Exists($absent) | Should -BeFalse
     }
 
+    It 'rejects a competing exclusive writer without changing the selection' {
+        $dir = Get-TuiTestDirectory
+        $file = Join-Path $dir 'selection.json'
+        Write-ApimPrivateFile -Path $file -Content '{}'
+        $digest = Get-ApimByteDigest -Bytes ([IO.File]::ReadAllBytes($file))
+        $hold = [IO.File]::Open($file,'Open','ReadWrite','None')
+        try {
+            { Write-ApimPrivateFile -Path $file -Content '{"other":1}' -ExpectedDigest $digest } | Should -Throw
+        } finally { $hold.Dispose() }
+        Assert-ApimFileDigest -Path $file -Digest $digest
+    }
+
+    It 'blocks a truncated selection in both TUI and planning without regenerating it' {
+        $dir = Get-TuiTestDirectory
+        $null = Initialize-SyntheticTuiInventory -Directory $dir
+        $state = New-ApimTuiSelectionState -Directory $dir
+        $api = $state.Items | Where-Object LocalId -CEQ 'orders-api'
+        $null = Switch-ApimTuiSelection -State $state -ArmId $api.ArmId
+        $null = Save-ApimTuiSelection -State $state
+        $file = Join-Path $dir 'selection.json'
+        # Independently synthetic interruption image, not a real crash or Azure call.
+        $partial = '{"pairSha256":"' + $state.PairSha256 + '","include":['
+        Write-ApimPrivateFile -Path $file -Content $partial
+        { New-ApimTuiSelectionState -Directory $dir } | Should -Throw 'Invalid existing selection.'
+        $data = $null
+        { Get-ApimSelectionReview -Directory $dir -Data ([ref]$data) } | Should -Throw 'SELECTION_FAILED'
+        [IO.File]::ReadAllText($file) | Should -BeExactly $partial
+    }
+
     It 'supports SelectionOverride in Get-ApimSelectionReview without reading selection.json' {
         $dir = Get-TuiTestDirectory
         $ids = Initialize-SyntheticTuiInventory -Directory $dir

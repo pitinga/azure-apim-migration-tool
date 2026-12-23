@@ -179,6 +179,16 @@ function Get-ApimConfiguration {
             ValidationStarted = 'VALIDATION_STARTED'
             ValidationFinished = 'VALIDATION_FINISHED'
         }
+        ArmDiagnostic = ConvertTo-ReadOnlyMap @{
+            # Only fixed, recognized provider codes may cross the diagnostic boundary.
+            AllowedCodes = [Array]::AsReadOnly([string[]]@(
+                'AuthorizationFailed','AuthenticationFailed','InvalidAuthenticationToken',
+                'BadRequest','ValidationError','InvalidRequestContent','ResourceNotFound',
+                'ResourceGroupNotFound','NotFound','Conflict','PreconditionFailed',
+                'TooManyRequests','InternalServerError','BadGateway','ServiceUnavailable','GatewayTimeout'
+            ))
+            UnknownCode = 'UNKNOWN_ARM_ERROR'
+        }
         Errors = ConvertTo-ReadOnlyMap @{
             InvalidInput = 'INVALID_INPUT'
             HttpFailed = 'HTTP_FAILED'
