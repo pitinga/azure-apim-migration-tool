@@ -5,7 +5,14 @@ foreach ($dependency in 'Configuration','Resource-Catalog','Resource-Identity','
 }
 
 function Get-TuiItemDisplayName {
-    param($Item)
+    param($Item, [string[]] $LabelFields = @())
+    if ($LabelFields) {
+        $labels = @(foreach ($field in $LabelFields) {
+            if ($Item.Metadata.Contains($field)) { [string]$Item.Metadata[$field] }
+        })
+        if ($labels.Count -eq 0) { return 'Name/email unavailable' }
+        return ($labels -join ' ')
+    }
     foreach ($field in 'properties.displayName','properties.name','name') {
         if ($Item.Metadata.Contains($field) -and -not [string]::IsNullOrWhiteSpace([string]$Item.Metadata[$field])) {
             return [string]$Item.Metadata[$field]
@@ -15,8 +22,8 @@ function Get-TuiItemDisplayName {
 }
 
 function Get-TuiQualifiedItemName {
-    param($Item, $SourceIndex)
-    $displayName = Get-TuiItemDisplayName $Item
+    param($Item, $SourceIndex, [string[]] $LabelFields = @())
+    $displayName = Get-TuiItemDisplayName $Item $LabelFields
     $parentId = $Item.ParentId
     for ($depth = 0; $depth -lt 4 -and $parentId -and $SourceIndex.ContainsKey($parentId); $depth++) {
         $parent = $SourceIndex[$parentId]
@@ -109,7 +116,7 @@ function New-ApimTuiSelectionState {
             $reason = 'ALL_APIS_SUBSCRIPTION'
         }
         $eligible = [string]::IsNullOrEmpty($reason)
-        $displayName = Get-TuiQualifiedItemName $res $sourceIndex
+        $displayName = Get-TuiQualifiedItemName $res $sourceIndex $entries[$res.Type]['SelectionLabelFields']
         $items.Add([pscustomobject]@{
             ArmId               = $res.ArmId
             Type                = $res.Type

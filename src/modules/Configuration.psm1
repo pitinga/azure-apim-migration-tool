@@ -70,7 +70,7 @@ function Get-ApimConfiguration {
         ArmEndpoint = 'https://management.azure.com'
         Limits = $limits
         Schemas = ConvertTo-ReadOnlyMap @{
-            Inventory = 1
+            Inventory = 2
             Plan = 1
             Approval = 1
             ExecutionApproval = 1

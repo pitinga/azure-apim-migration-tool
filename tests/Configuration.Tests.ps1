@@ -25,7 +25,7 @@ Describe 'M1 inventory configuration' {
         $config.Files.Target | Should -BeExactly 'target.json'
         $config.Files.PrivateLog | Should -BeExactly 'migration-private.log'
         $config.Files.AiLog | Should -BeExactly 'migration-ai.jsonl'
-        $config.Schemas.Inventory | Should -Be 1
+        $config.Schemas.Inventory | Should -Be 2
         $config.Schemas.Event | Should -Be 1
         $config.Schemas.AiLog | Should -Be 1
         $config.CollectionStates.Values | Sort-Object | Should -Be @(

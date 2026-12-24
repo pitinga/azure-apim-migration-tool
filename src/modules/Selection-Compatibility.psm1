@@ -28,12 +28,14 @@ function Get-RelativeIdentity {
 }
 
 function Test-ProjectionMatch {
-    param($Left,$Right,$Pair,$Availability)
+    param($Left,$Right,$Pair,$Availability,[string[]]$SelectionLabelFields = @())
     if ($Left.ParentId -and $Right.ParentId) {
         if ((Get-RelativeIdentity $Left.ParentId $Pair.Source.serviceIdentity) -ne
             (Get-RelativeIdentity $Right.ParentId $Pair.Target.serviceIdentity)) { return $false }
     } elseif ($Left.ParentId -ne $Right.ParentId) { return $false }
     foreach ($field in $Left.FieldAvailability.psbase.Keys) {
+        # UI labels do not prove reuse; the existing live user equivalence gate still applies.
+        if ($field -in $SelectionLabelFields) { continue }
         if ($Left.FieldAvailability[$field] -cne $Right.FieldAvailability[$field]) { return $false }
         if ($Left.FieldAvailability[$field] -ne $Availability.Present) { continue }
         if ($Left.References.Contains($field)) {
@@ -211,7 +213,7 @@ function Get-ApimCompatibilityReview {
             [void]$row.Reasons.Add($codes.Occupied)
             $right = $target[$item.TargetId]
             $row.Projection = if ($right.Type -ne $left.Type) { $codes.TypeMismatch }
-                              elseif (Test-ProjectionMatch -Left $left -Right $right -Pair $Pair -Availability $settings.Availability) { $codes.Match }
+                              elseif (Test-ProjectionMatch -Left $left -Right $right -Pair $Pair -Availability $settings.Availability -SelectionLabelFields $entries[$left.Type]['SelectionLabelFields']) { $codes.Match }
                               else { $codes.Different }
         }
         if ($rules.CollisionFields.Contains($item.Type)) {

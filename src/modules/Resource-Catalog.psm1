@@ -200,8 +200,9 @@ function Get-ApimResourceCatalog {
             "Discovery": {"Path":"/users","Shape":"PagedCollection","Documentation":"user/list-by-service"},
             "Detail": {"Path":"/users/{userId}","Shape":"Singleton","Documentation":"user/get"},
             "MetadataFields": ["properties.state"],
+            "SelectionLabelFields": ["properties.email","properties.firstName","properties.lastName"],
             "ReferenceFields": {},
-            "MemoryOnlyFields": ["properties.email","properties.firstName","properties.lastName","properties.identities","properties.note"],
+            "MemoryOnlyFields": ["properties.identities","properties.note","properties.password"],
             "DependencyCandidates": [],
             "RequiredFields": []
         },
@@ -1964,7 +1965,11 @@ function Get-ApimResourceCatalog {
     ]
 }
 '@
-    return ($catalogJson | ConvertFrom-Json -AsHashtable -ErrorAction Stop)
+    $catalog = $catalogJson | ConvertFrom-Json -AsHashtable -ErrorAction Stop
+    foreach ($entry in $catalog.Resources) {
+        if ($entry['SelectionLabelFields']) { $entry.MetadataFields = @($entry.MetadataFields) + @($entry.SelectionLabelFields) }
+    }
+    return $catalog
 }
 
 Export-ModuleMember -Function Get-ApimResourceCatalog

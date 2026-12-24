@@ -139,7 +139,7 @@ Describe 'Service inventory projections' {
     It 'projects <Resource> without secret-bearing properties' -ForEach @(
         @{Resource='NamedValue';Route='namedValues';Props=@{displayName='demo';secret=$true;value='SyntheticCanary'}}
         @{Resource='Backend';Route='backends';Props=@{protocol='http';credentials=@{header='SyntheticCanary'}}}
-        @{Resource='User';Route='users';Props=@{state='active';email='SyntheticCanary'}}
+        @{Resource='User';Route='users';Props=@{state='active';identities=@(@{id='SyntheticCanary'});note='SyntheticCanary';password='SyntheticCanary'}}
         @{Resource='Certificate';Route='certificates';Props=@{password='SyntheticCanary';data='SyntheticCanary'}}
         @{Resource='ServicePolicy';Route='policies';Props=@{format='xml';value='<policy>SyntheticCanary</policy>'}}
         @{Resource='PolicyFragment';Route='policyFragments';Props=@{value='<fragment>SyntheticCanary</fragment>'}}
@@ -157,6 +157,16 @@ Describe 'Service inventory projections' {
             $item.properties.value = $null
             (Invoke-ApimInventoryCollection @parameters).Code | Should -Be MISSING_FIELD
         }
+    }
+
+    It 'rejects untrusted non-scalar or terminal control user label <_>' -ForEach 'array','control' {
+        $parameters.ResourceType = 'User'
+        $item.id = "$source/users/demo"
+        $item.type = 'Microsoft.ApiManagement/service/users'
+        $item.properties = @{state='active';firstName='SyntheticLabel';email='demo@example.invalid'}
+        $item.properties.firstName = if ($_ -eq 'array') { ,@('SyntheticLabel') } else { "SyntheticLabel$([char]27)[31m" }
+        (Invoke-ApimInventoryCollection @parameters).Code | Should -BeExactly INVALID_FIELD
+        $resources | Should -BeNullOrEmpty
     }
 
     It 'projects <Resource> from nonempty service collections' -ForEach @(

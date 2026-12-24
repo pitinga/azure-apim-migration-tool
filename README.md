@@ -46,6 +46,10 @@ In the TUI, select the API itself. Its observed operations, policies, schemas, r
 
 Legacy selections that contain the API and its children are folded to the API root in memory; save explicitly to persist. If `SELECT_RESELECTION_REQUIRED` occurs, keep the old private files and capture a fresh inventory pair in a new private directory, select the intended API roots and create a fresh plan and approval. Never reuse an old approval after selection changes. Standalone access-resource selection remains available; optional access defaults will be refined in M4-6.5.
 
+### User selection (M4-6.4)
+
+User rows show email, first name and last name when available, plus the original resource ID. Use the text filter to find a name, email or ID. Missing labels are shown explicitly. The additional name and email label values are stored as private inventory metadata, never in diagnostic logs. The selection file still records resource IDs, not separate labels; IDs can themselves contain identifying text. Inventory schema 2 requires a fresh capture in a new private directory; preserve old files and regenerate the selection, plan and approval. Never upload the inventory to GitHub or an AI service, or share TUI screenshots/transcripts with user labels.
+
 ## M5 offline before/after comparison
 
 Compare two separately captured, verified private inventory pairs (the same ordered source and target service identities, baseline first). No Azure CLI or credentials are needed.

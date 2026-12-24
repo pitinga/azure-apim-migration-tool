@@ -16,7 +16,7 @@ Each compact UTF-8 JSON object has no BOM or trailing line break. Field names ar
 
 | Field | Meaning |
 | --- | --- |
-| schemaVersion | Integer from configuration, currently 1 |
+| schemaVersion | Integer from configuration, currently 2 (M4-6.4) |
 | runId, capturedAtUtc | Shared random run GUID and UTC snapshot finalization time |
 | role, serviceIdentity | Source or Target and the corresponding canonical service ARM ID |
 | status | Pair-wide COMPLETE or PARTIAL. PARTIAL is expected with deferred scopes |
@@ -28,6 +28,10 @@ Each compact UTF-8 JSON object has no BOM or trailing line break. Field names ar
 | pairSha256 | Shared 64-character lowercase SHA-256 digest as the final property |
 
 [Inventory-Fields.psm1](../../src/modules/Inventory-Fields.psm1) shares leaf validation with the [projection](inventory-projections-v1.md). Each resource has Type, LocalId, ArmId, ParentId, Scope, Metadata, References and FieldAvailability. Only catalog-approved scalar leaves may enter metadata and references. Memory-only fields can have availability indicators but no values. The writer checks shape, service scope, collection counts, graph fields and recomputed capability evidence before writing. Private identifiers and legitimate metadata remain sensitive, including any secrets an operator has embedded in allowed names.
+
+### Inventory schema 2 (M4-6.4)
+
+The three optional User selection labels (email, first name, last name) are catalog-approved private metadata on both roles. Empty or absent labels are MISSING. Neither role's inventory may be shared with an AI or published. The two log schemas are unchanged. Schema 1 is rejected by the current verifier, even with a matching checksum; preserve old files and recapture both roles in a fresh private directory using schema 2. Generate a new selection, plan and approval. Before/after comparison requires both pairs to use the current schema.
 
 ## Publication and integrity
 

@@ -84,6 +84,8 @@ function ConvertTo-InventoryResource {
             $Failure.Value = $Settings.Errors.InvalidField
             $candidate = Get-InventoryLeaf $record $path
             if ($null -eq $candidate) { continue }
+            # Optional display labels may be empty; never synthesize an identity.
+            if ($path -in $Entry['SelectionLabelFields'] -and $candidate -is [string] -and [string]::IsNullOrWhiteSpace($candidate)) { continue }
             if (-not (Test-InventoryScalar -Path $path -Value $candidate -ServiceId $ServiceId)) {
                 if ($null -ne $FailureField) { $FailureField.Value = $path }
                 return
