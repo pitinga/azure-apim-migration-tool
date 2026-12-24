@@ -314,7 +314,7 @@ function Test-ApimExecutionApproval {
         $hardBlockers = @(
             $cap.Incomplete,$cap.Conflict,$cap.TargetUnsupported,
             $cap.LimitReached,$cap.LimitExceeded,$compat.UnknownTarget,$compat.Collision,
-            $compat.MissingKey,$compat.DependencyGap
+            $compat.MissingKey,$compat.DependencyGap,$compat.LoggerMapping,$compat.ReleaseActivation
         )
         $globalBlockers = @($compat.Cycle,$cap.WorkspaceCoverage)
         foreach ($gb in @($review.Compatibility.GlobalBlockers)) {
@@ -322,6 +322,7 @@ function Test-ApimExecutionApproval {
         }
         foreach ($child in @($review.Scope.Source.Children)) {
             if ($child.OutsideClosure.Count -eq 0) { continue }
+            if ($child.Type -ceq 'ApiRelease') { continue }
             if ($child.Type -ceq 'ApiRevision') {
                 foreach ($revId in @($child.OutsideClosure)) {
                     if (-not $sourceIndex.ContainsKey($revId) -or ($sourceIndex[$revId].Metadata['isCurrent'] -ne $true)) {
@@ -720,7 +721,8 @@ function Export-ApimDefaultSelection {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][string] $Directory,
-        [object] $Overrides = @{}
+        [object] $Overrides = @{},
+        [switch] $IncludeOptionalAccess
     )
     $settings = Get-ApimConfiguration -Overrides $Overrides
     $selPath = [IO.Path]::Combine($Directory, $settings.Files.Selection)
@@ -739,6 +741,7 @@ function Export-ApimDefaultSelection {
     $include = [Collections.Generic.SortedSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     foreach ($res in $sourceIndex.psbase.Values) {
         if ($bundleIndex.Owners.ContainsKey($res.ArmId) -or -not $writeByType.ContainsKey($res.Type)) { continue }
+        if (-not $IncludeOptionalAccess -and $res.Type -in $settings.Planning.OptionalAccessTypes) { continue }
         $wc = $writeByType[$res.Type]
         if ($wc.BlockedIdentifiers -contains $res.LocalId) { continue }
         if ($res.Type -ceq 'NamedValue' -and $res.FieldAvailability['properties.keyVault.secretIdentifier'] -ceq 'PRESENT') { continue }

@@ -47,6 +47,7 @@ function Get-DependencyReview {
     $source = Get-ApimPlanningResourceIndex $Pair.Source $entries
     $target = Get-ApimPlanningResourceIndex $Pair.Target $entries
     $bundleIndex = Get-ApimApiBundleIndex $source $entries $Pair.Source.serviceIdentity $Settings
+    $productBundleIndex = Get-ApimProductBundleIndex $source $entries $Pair.Source.serviceIdentity $Settings
     $writeTypes = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     foreach ($contract in $catalog.WriteContracts) { [void]$writeTypes.Add($contract.ResourceType) }
     $queue = [Collections.Generic.Queue[string]]::new()
@@ -68,6 +69,7 @@ function Get-DependencyReview {
     $rows = [Collections.Generic.Dictionary[string,object]]::new([StringComparer]::OrdinalIgnoreCase)
     $issues = [Collections.Generic.List[object]]::new()
     $hasApi = $false
+    $releaseHistoryCount = 0
     while ($queue.Count) {
         $id = $queue.Dequeue()
         if ($rows.ContainsKey($id)) { continue }
@@ -88,6 +90,11 @@ function Get-DependencyReview {
                 continue
             }
             foreach ($child in $bundleIndex.Bundles[$id]) {
+                # Release history is inventory evidence only; never replay or activate releases automatically.
+                if ($child.Type -ceq 'ApiRelease') {
+                    $releaseHistoryCount++
+                    continue
+                }
                 if ($excluded.Contains($child.ArmId)) {
                     $issues.Add([pscustomobject]@{From=$id;Kind=$child.Type;Reason='EXCLUDED'})
                     continue
@@ -98,6 +105,19 @@ function Get-DependencyReview {
                 # execution dependency remains intact and does not form a cycle.
                 $queue.Enqueue($child.ArmId)
             }
+        }
+        if ($productBundleIndex.Bundles.ContainsKey($id) -and $selected.Contains($id)) {
+            $hasApi = $true
+            foreach ($child in $productBundleIndex.Bundles[$id]) {
+                if ($excluded.Contains($child.ArmId)) {
+                    $issues.Add([pscustomobject]@{From=$id;Kind=$child.Type;Reason='EXCLUDED'})
+                    continue
+                }
+                $queue.Enqueue($child.ArmId)
+            }
+        }
+        if ($item.Type -ceq 'ApiRelease') {
+            $issues.Add([pscustomobject]@{From=$item.ArmId;Kind='ApiRelease';Reason='RELEASE_ACTIVATION_EXCLUDED'})
         }
         $outgoing = @(if ($edges.ContainsKey($id)) { foreach ($edge in $edges[$id]) { $edge } })
         if ($item.Type -in $Settings.Planning.LinkTypes.Values) {
@@ -157,7 +177,8 @@ function Get-DependencyReview {
         Status=$Settings.Planning.Blocked; Executable=$false; PairSha256=$Pair.Digest
         InventoryStatus=$Pair.Source.status; RelationshipState=$Pair.Source.relationshipState
         Selection=$Request; CapturedAtUtc=$null; SourceServiceId=$Pair.Source.serviceIdentity; TargetServiceId=$Pair.Target.serviceIdentity
-        HasCycle=($visited -ne $rows.Count); Items=@($rows.Values); Issues=$issues.ToArray(); Scope=$null; Compatibility=$null
+        HasCycle=($visited -ne $rows.Count); ReleaseHistoryCount=$releaseHistoryCount
+        Items=@($rows.Values); Issues=$issues.ToArray(); Scope=$null; Compatibility=$null
     }
 }
 
@@ -256,10 +277,12 @@ function Get-ApimSelectionReview {
         $review.CapturedAtUtc = $pair.Source.capturedAtUtc
         $review.Scope = $scope
         $review.Compatibility = Get-ApimCompatibilityReview -Pair $pair -Review $review
+        $optionalAccessCount = @($review.Items | Where-Object { $_.Type -in $settings.Planning.OptionalAccessTypes }).Count
         $Data.Value = $review
         return [pscustomobject]@{
             Status=$review.Status; Executable=$false; Selected=$request.include.Count
             Dependencies=($review.Items.Count - $request.include.Count); HasCycle=$review.HasCycle
+            OptionalAccess=$optionalAccessCount; ReleaseHistory=$review.ReleaseHistoryCount
             Issues=$review.Issues.Count; InventoryStatus=$review.InventoryStatus
             TargetUnknown=$counts.UNKNOWN; TargetOccupied=$counts.ID_OCCUPIED; TargetNotObserved=$counts.NOT_OBSERVED
             SourceScope=$scopeCounts.Source; TargetScope=$scopeCounts.Target

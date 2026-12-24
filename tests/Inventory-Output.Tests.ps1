@@ -70,6 +70,12 @@ Describe 'Private inventory output' {
                     @{id="$base/users/demo-c";name='demo-c';type='Microsoft.ApiManagement/service/users';properties=@{email='email-only@example.invalid';state='active'}}
                 )
                 $Data.Value = if ($Operation -eq 'Detail') { ,@($users | Where-Object name -eq $Identifiers.userId) } else { ,$users }
+            } elseif ($Role -eq 'Source' -and $ResourceType -eq 'Api') {
+                $Data.Value = @(@{id="$base/apis/demo-api";name='demo-api';type='Microsoft.ApiManagement/service/apis';properties=@{displayName='Demo API';path='demo';type='http';apiRevision='1';isCurrent=$true;protocols=@('https')}})
+            } elseif ($Role -eq 'Source' -and $ResourceType -eq 'ApiRevision') {
+                $Data.Value = @(@{apiId="$base/apis/demo-api;rev=1";apiRevision='1';isCurrent=$true;isOnline=$true})
+            } elseif ($Role -eq 'Source' -and $ResourceType -eq 'Subscription') {
+                $Data.Value = @(@{id="$base/subscriptions/sub-a";name='sub-a';type='Microsoft.ApiManagement/service/subscriptions';properties=@{displayName='Sub A';scope='/apis/demo-api';ownerId="$base/users/demo-a";state='active'}})
             }
             @{Status='COMPLETE';Pages=1;Code=$null}
         }
@@ -87,6 +93,7 @@ Describe 'Private inventory output' {
             $json | Should -Not -Match 'OpaqueCanary|PrivateNoteCanary|PasswordCanary'
         }
         $state = New-ApimTuiSelectionState -Directory $dir
+        $null = Switch-ApimTuiSelection -State $state -ArmId "$sourceId/apis/demo-api"
         $null = Set-ApimTuiFilter -State $state -TypeFilter User -FilterText 'SOURCE-LABEL@'
         $visible = Get-ApimTuiVisibleItem -State $state
         $visible.LocalId | Should -BeExactly 'demo-a'
@@ -96,10 +103,9 @@ Describe 'Private inventory output' {
         (Get-ApimTuiVisibleItem -State $state).LocalId | Should -BeExactly 'demo-a'
         ($state.Items | Where-Object LocalId -eq 'demo-b').DisplayName | Should -BeExactly 'Name/email unavailable'
         ($state.Items | Where-Object LocalId -eq 'demo-c').DisplayName | Should -Match 'email-only@example.invalid'
-        $null = Switch-ApimTuiSelection -State $state -ArmId "$sourceId/users/demo-a"
-        (Save-ApimTuiSelection -State $state).IncludedCount | Should -Be 1
+        (Save-ApimTuiSelection -State $state).IncludedCount | Should -Be 3
         $selection = [IO.File]::ReadAllText((Join-Path $dir 'selection.json'))
-        ($selection | ConvertFrom-Json).include | Should -BeExactly @("$sourceId/users/demo-a")
+        ($selection | ConvertFrom-Json).include | Should -Contain "$sourceId/users/demo-a"
         $review = $null
         $summary = Get-ApimSelectionReview -Directory $dir -Data ([ref]$review)
         foreach ($content in $selection,(ConvertTo-Json $summary -Depth 8),($messages -join ' '),[IO.File]::ReadAllText((Join-Path $dir 'migration-private.log')),[IO.File]::ReadAllText((Join-Path $dir 'migration-ai.jsonl'))) {

@@ -87,4 +87,36 @@ function Get-ApimApiBundleIndex {
     return @{Owners=$owners;Bundles=$bundles}
 }
 
-Export-ModuleMember -Function Resolve-ApimServiceIdentity,Test-ApimResourceSegment,Get-ApimPlanningResourceIndex,Get-ApimApiBundleIndex
+function Get-ApimProductBundleIndex {
+    <#
+    .SYNOPSIS
+        Maps physical Product descendants and Product tag links to their owning Product.
+    #>
+    param($SourceIndex,$Entries,$ServiceId,$Settings)
+    $owners = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $bundles = [Collections.Generic.Dictionary[string,object]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($item in $SourceIndex.Values) {
+        if ($item.Type -ceq 'Product') {
+            $bundles.Add($item.ArmId,[Collections.Generic.List[object]]::new())
+        }
+    }
+    foreach ($item in $SourceIndex.Values) {
+        if ($Entries[$item.Type].ParentType -in 'Service',$null) { continue }
+        $parentId = $item.ParentId
+        if ($item.Type -ceq $Settings.Planning.LinkTypes.ProductTag) {
+            $field = @($Entries[$item.Type].ReferenceFields.psbase.Keys)[0]
+            $parentId = $item.References[$field]
+            if (-not $parentId) { continue }
+            if (-not $parentId.StartsWith("$ServiceId/",[StringComparison]::OrdinalIgnoreCase)) {
+                $parentId = $ServiceId + $parentId
+            }
+        }
+        if ($parentId -and $bundles.ContainsKey($parentId)) {
+            $owners.Add($item.ArmId,$parentId)
+            $bundles[$parentId].Add($item)
+        }
+    }
+    return @{Owners=$owners;Bundles=$bundles}
+}
+
+Export-ModuleMember -Function Resolve-ApimServiceIdentity,Test-ApimResourceSegment,Get-ApimPlanningResourceIndex,Get-ApimApiBundleIndex,Get-ApimProductBundleIndex

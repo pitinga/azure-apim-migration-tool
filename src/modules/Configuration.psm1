@@ -107,6 +107,8 @@ function Get-ApimConfiguration {
                 ChildGap='CHILD_SCOPE_GAP'; AssociationGap='ASSOCIATION_EVIDENCE_GAP'
                 Cycle='DEPENDENCY_CYCLE'; PolicyGap='EFFECTIVE_POLICY_UNKNOWN'
                 AccessGap='ACCESS_REVIEW_REQUIRED'
+                LoggerMapping='TARGET_LOGGER_MAPPING_REQUIRED'
+                ReleaseActivation='RELEASE_ACTIVATION_EXCLUDED'
             }
             PolicyScopes = ConvertTo-ReadOnlyMap @{
                 Service='ServicePolicy'; Product='ProductPolicy'; Api='ApiPolicy'
@@ -119,6 +121,7 @@ function Get-ApimConfiguration {
             }
             AccessEvidenceTypes = [Array]::AsReadOnly([string[]]@('Subscription','User','Group','GroupMember','Product','ProductApi','ProductApiLink','ProductGroup','ProductGroupLink','Api','CredentialAccessPolicy'))
             AccessEdgeKinds = [Array]::AsReadOnly([string[]]@('ProductApi','ProductGroup','GroupMember','properties.ownerId','properties.scope','AllApis'))
+            OptionalAccessTypes = [Array]::AsReadOnly([string[]]@('User','Group','GroupMember','Product','ProductPolicy','ProductGroupLink','ProductApiLink','TagProductLink','Subscription'))
         }
         Execution = ConvertTo-ReadOnlyMap @{
             ApprovalDecision = 'APPROVE_EXECUTION_ADDITIVE_ONLY'

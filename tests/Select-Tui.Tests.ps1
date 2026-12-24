@@ -1,4 +1,4 @@
-#Requires -Version 7.6
+﻿#Requires -Version 7.6
 #Requires -Modules @{ ModuleName = 'Pester'; RequiredVersion = '6.3.0' }
 BeforeAll {
     foreach ($module in 'Configuration','Resource-Catalog','Private-Storage','Azure-Authentication','Arm-Client','Inventory-APIm','Inventory-Output','Plan-Migration-APIm','Plan-Approval','Select-TuiModel','Select-Tui') {
@@ -258,8 +258,13 @@ Describe 'Select-TuiModel' {
 
         $byLocal = @{}
         foreach ($item in $state.Items) { $byLocal[$item.LocalId] = $item }
-        $byLocal['nv-plain'].Eligible | Should -BeTrue
+        $state.CurrentStepIndex | Should -Be 0
+        $state.TypeFilter | Should -BeExactly 'Api'
+        $byLocal['orders-api'].Eligible | Should -BeTrue
+        $byLocal['nv-plain'].Eligible | Should -BeFalse
+        $byLocal['nv-plain'].IneligibilityReason | Should -BeExactly 'UNREFERENCED_NAMED_VALUE'
         $byLocal['nv-plain'].TargetStatus | Should -BeExactly 'ID_OCCUPIED'
+        $byLocal['nv-plain'].TargetMode | Should -BeExactly 'EQUIVALENT'
         $byLocal['nv-kv'].Eligible | Should -BeFalse
         $byLocal['nv-kv'].IneligibilityReason | Should -BeExactly 'KEYVAULT_SECRET'
         $byLocal['developers'].Eligible | Should -BeFalse
@@ -304,7 +309,7 @@ Describe 'Select-TuiModel' {
         $saved.Saved | Should -BeTrue
         ([IO.File]::ReadAllText($path) | ConvertFrom-Json).exclude | Should -BeExactly @($group.ArmId)
         $fresh = New-ApimTuiSelectionState -Directory $dir
-        Write-ApimPrivateFile -Path $path -Content (ConvertTo-Json $request)
+        Write-ApimPrivateFile -Path $path -Content (ConvertTo-Json @{ pairSha256 = $state.PairSha256; include = @($api.ArmId); exclude = @() })
         { Save-ApimTuiSelection -State $fresh } | Should -Throw 'Selection changed; reopen the TUI.'
         ([IO.File]::ReadAllText($path) | ConvertFrom-Json).include | Should -BeExactly @($api.ArmId)
         foreach ($invalid in 'not-json', '{"include":[],"exclude":[]}', '{"pairSha256":"wrong","include":[],"exclude":[]}') {
@@ -380,8 +385,8 @@ Describe 'Select-TuiModel' {
 
         (Clear-ApimTuiSelection -State $reloaded) | Should -Be 1
         $null = Set-ApimTuiFilter -State $reloaded -TypeFilter '' -EligibleOnly $false -FilterText ''
-        (Select-ApimTuiEligible -State $reloaded) | Should -BeGreaterThan 1
-        (Clear-ApimTuiSelection -State $reloaded -VisibleOnly) | Should -BeGreaterThan 1
+        (Select-ApimTuiEligible -State $reloaded) | Should -Be 1
+        (Clear-ApimTuiSelection -State $reloaded -VisibleOnly) | Should -Be 1
     }
 }
 
@@ -487,14 +492,21 @@ Describe 'Select-Tui renderer and interactive loop' {
         }
         $output = [IO.StringWriter]::new()
         $previous = [Console]::Out
+        $oldNoColor = $env:NO_COLOR
+        $oldTerm = $env:TERM
         try {
+            $env:NO_COLOR = ''
+            $env:TERM = 'xterm-256color'
             [Console]::SetOut($output)
             $result = Invoke-ApimSelectionTui -Directory $script:tuiDir -ReadKey { ConvertTo-ConsoleKey -Char 'q' }
             $result.Saved | Should -BeFalse
             $output.ToString() | Should -Match 'APIM Migration TUI|Resize terminal'
             $output.ToString() | Should -Match ([regex]::Escape(([char]27 + '[H' + [char]27 + '[J')))
+            $output.ToString() | Should -Match ([regex]::Escape(([char]27 + '[0m')))
         } finally {
             [Console]::SetOut($previous)
+            $env:NO_COLOR = $oldNoColor
+            $env:TERM = $oldTerm
             $output.Dispose()
         }
         if ([Console]::IsInputRedirected) {
@@ -524,8 +536,8 @@ Describe 'Select-Tui renderer and interactive loop' {
     It 'catches preview errors and eligibility failures with safe status rather than leaking exception contents' {
         Mock -ModuleName Select-Tui Get-ApimTuiPreview { throw 'SyntheticPrivateCanary' }
         $keys = [Collections.Generic.Queue[ConsoleKeyInfo]]::new([ConsoleKeyInfo[]]@(
-            (ConvertTo-ConsoleKey -Char '/'), (ConvertTo-ConsoleKey -Char 'b'), (ConvertTo-ConsoleKey -Char 'e'),
-            (ConvertTo-ConsoleKey -Char '-'), (ConvertTo-ConsoleKey -Char '1'), (ConvertTo-ConsoleKey -Key ([ConsoleKey]::Enter)),
+            (ConvertTo-ConsoleKey -Char '/'), (ConvertTo-ConsoleKey -Char 's'), (ConvertTo-ConsoleKey -Char 'o'),
+            (ConvertTo-ConsoleKey -Char 'a'), (ConvertTo-ConsoleKey -Char 'p'), (ConvertTo-ConsoleKey -Key ([ConsoleKey]::Enter)),
             (ConvertTo-ConsoleKey -Char ' '), (ConvertTo-ConsoleKey -Char 'p'), (ConvertTo-ConsoleKey -Char 'q')
         ))
         $frames = [Collections.Generic.List[string]]::new()
@@ -546,8 +558,13 @@ Describe 'Select-Tui renderer and interactive loop' {
             (ConvertTo-ConsoleKey -Char 'k'),
             (ConvertTo-ConsoleKey -Char 'p'),
             (ConvertTo-ConsoleKey -Char 's'),
+            (ConvertTo-ConsoleKey -Char 'n'),
+            (ConvertTo-ConsoleKey -Char 'b'),
+            (ConvertTo-ConsoleKey -Key ([ConsoleKey]::Tab)),
+            (ConvertTo-ConsoleKey -Key ([ConsoleKey]::LeftArrow)),
+            (ConvertTo-ConsoleKey -Key ([ConsoleKey]::RightArrow)),
             (ConvertTo-ConsoleKey -Char 't'),
-            (ConvertTo-ConsoleKey -Char 'e'),
+            (ConvertTo-ConsoleKey -Char '1'),
             (ConvertTo-ConsoleKey -Char 'e'),
             (ConvertTo-ConsoleKey -Char 'e'),
             (ConvertTo-ConsoleKey -Char '/'),
@@ -556,12 +573,13 @@ Describe 'Select-Tui renderer and interactive loop' {
             (ConvertTo-ConsoleKey -Key ([ConsoleKey]::Backspace)),
             (ConvertTo-ConsoleKey -Key ([ConsoleKey]::Escape)),
             (ConvertTo-ConsoleKey -Char '/'),
-            (ConvertTo-ConsoleKey -Char 'n'),
+            (ConvertTo-ConsoleKey -Char 'o'),
             (ConvertTo-ConsoleKey -Key ([ConsoleKey]::Enter)),
             (ConvertTo-ConsoleKey -Char ' '),
             (ConvertTo-ConsoleKey -Char 'c'),
             (ConvertTo-ConsoleKey -Char 'a'),
             (ConvertTo-ConsoleKey -Char 'p'),
+            (ConvertTo-ConsoleKey -Char '7'),
             (ConvertTo-ConsoleKey -Char 's')
         ))
         $frames = [Collections.Generic.List[string]]::new()
@@ -688,5 +706,521 @@ Describe 'M4-6.3 API root selection' {
         $review.Issues.Reason | Should -Contain EXCLUDED
         $review.Items.SourceId | Should -Not -Contain $op
         $summary.Executable | Should -BeFalse
+    }
+
+    It 'separates optional access from core API selection in TUI defaults, badges, and preview' {
+        $dir = Get-TuiTestDirectory
+        $null = Initialize-SyntheticTuiInventory -Directory $dir
+        $state = New-ApimTuiSelectionState -Directory $dir
+        ($state.Items | Where-Object LocalId -CEQ 'orders-api').OptionalAccess | Should -BeFalse
+        ($state.Items | Where-Object LocalId -CEQ 'custom-grp').OptionalAccess | Should -BeTrue
+        ($state.Items | Where-Object LocalId -CEQ 'custom-grp').Eligible | Should -BeFalse
+        ($state.Items | Where-Object LocalId -CEQ 'custom-grp').IneligibilityReason | Should -BeExactly 'UNLINKED_GROUP'
+
+        $addedCore = Select-ApimTuiEligible -State $state
+        $addedCore | Should -Be 1
+        $state.SelectedMap[($state.Items | Where-Object LocalId -CEQ 'orders-api').ArmId] | Should -BeTrue
+        $state.SelectedMap[($state.Items | Where-Object LocalId -CEQ 'custom-grp').ArmId] | Should -BeFalse
+
+        $null = Set-ApimTuiFilter -State $state -TypeFilter 'ALL'
+        $screen = Format-ApimTuiScreen -State $state -Width 100 -Height 24
+        $screen | Should -Match 'Optional access'
+
+        $bundleDir = Get-TuiTestDirectory
+        $null = Initialize-SyntheticApiBundleInventory -Directory $bundleDir
+        $keySeq = [Collections.Generic.Queue[object]]::new()
+        $keySeq.Enqueue((ConvertTo-ConsoleKey -Key ([ConsoleKey]::Spacebar) -Char ' '))
+        $keySeq.Enqueue((ConvertTo-ConsoleKey -Char 'p'))
+        $keySeq.Enqueue((ConvertTo-ConsoleKey -Char 'q'))
+        $bundleFrames = [Collections.Generic.List[string]]::new()
+        $null = Invoke-ApimSelectionTui -Directory $bundleDir -ReadKey { $keySeq.Dequeue() } -WriteScreen { param($Text) $bundleFrames.Add($Text) } -GetWindowSize { @(100,24) }
+        ($bundleFrames -join [Environment]::NewLine) | Should -Match 'Preview only; execution not authorized\.'
+    }
+}
+
+Describe 'Guided 7-step TUI wizard cascade, locks, conflicts, and visual styling' {
+    BeforeAll {
+        function Initialize-SyntheticWizardInventory {
+            [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '')]
+            param([string] $Directory)
+            $source = "/subscriptions/$([guid]::NewGuid())/resourceGroups/demo/providers/Microsoft.ApiManagement/service/src-wiz"
+            $target = $source.Replace('src-wiz','tgt-wiz')
+            Mock -ModuleName Inventory-APIm Invoke-ApimInventoryRead {
+                $base = if ($Role -eq 'Source') { $SourceResourceId } else { $TargetResourceId }
+                $Data.Value = @()
+                if ($ResourceType -eq 'Service') {
+                    $Data.Value = @(@{id=$base;name=$base.Split('/')[-1];type='Microsoft.ApiManagement/service';sku=@{name='StandardV2'}})
+                    return @{Status='COMPLETE';Pages=1;Code=$null}
+                }
+                if ($Role -eq 'Source') {
+                    switch ($ResourceType) {
+                        Api {
+                            $apis = @(
+                                @{id="$base/apis/orders";name='orders';type='Microsoft.ApiManagement/service/apis';properties=@{displayName='Orders API';path='orders';type='http';apiRevision='1';isCurrent=$true;protocols=@('https')}}
+                                @{id="$base/apis/payments";name='payments';type='Microsoft.ApiManagement/service/apis';properties=@{displayName='Payments API';path='payments';type='http';apiRevision='1';isCurrent=$true;protocols=@('https')}}
+                                @{id="$base/apis/dyn-api";name='dyn-api';type='Microsoft.ApiManagement/service/apis';properties=@{displayName='Dynamic API';path='dyn';type='http';apiRevision='1';isCurrent=$true;protocols=@('https')}}
+                                @{id="$base/apis/conflict-api";name='conflict-api';type='Microsoft.ApiManagement/service/apis';properties=@{displayName='Conflict API';path='conflict-src';type='http';apiRevision='1';isCurrent=$true;protocols=@('https')}}
+                                @{id="$base/apis/collision-api";name='collision-api';type='Microsoft.ApiManagement/service/apis';properties=@{displayName='Collision API';path='taken-path';type='http';apiRevision='1';isCurrent=$true;protocols=@('https')}}
+                                @{id="$base/apis/schema-api";name='schema-api';type='Microsoft.ApiManagement/service/apis';properties=@{displayName='Schema API';path='schema';type='http';apiRevision='1';isCurrent=$true;protocols=@('https')}}
+                            )
+                            $cleanAid = ([string]$Identifiers['apiId'] -replace ';rev=1$','')
+                            $Data.Value = if ($Operation -eq 'Detail') { ,@($apis | Where-Object name -eq $cleanAid) } else { ,$apis }
+                        }
+                        ApiRevision {
+                            $aid = [string]$Identifiers['apiId']
+                            $Data.Value = @(@{apiId="$base/apis/$aid;rev=1";apiRevision='1';isCurrent=$true;isOnline=$true})
+                        }
+                        Operation {
+                            if ($Identifiers['apiId'] -in 'orders','orders;rev=1') {
+                                $Data.Value = @(@{id="$base/apis/$($Identifiers['apiId'])/operations/get-orders";name='get-orders';type='Microsoft.ApiManagement/service/apis/operations';properties=@{displayName='Get Orders';method='GET';urlTemplate='/'}})
+                            } elseif ($Identifiers['apiId'] -in 'conflict-api','conflict-api;rev=1') {
+                                $Data.Value = @(@{id="$base/apis/$($Identifiers['apiId'])/operations/op-c";name='op-c';type='Microsoft.ApiManagement/service/apis/operations';properties=@{displayName='Op C';method='GET';urlTemplate='/c'}})
+                            } elseif ($Identifiers['apiId'] -in 'collision-api','collision-api;rev=1') {
+                                $Data.Value = @(@{id="$base/apis/$($Identifiers['apiId'])/operations/op-col";name='op-col';type='Microsoft.ApiManagement/service/apis/operations';properties=@{displayName='Op Col';method='POST';urlTemplate='/col'}})
+                            }
+                        }
+                        ApiRelease {
+                            if ($Identifiers['apiId'] -in 'orders','orders;rev=1') {
+                                $Data.Value = @(@{id="$base/apis/$($Identifiers['apiId'])/releases/rel-1";name='rel-1';type='Microsoft.ApiManagement/service/apis/releases';properties=@{apiId="$base/apis/orders;rev=1";notes='Initial'}})
+                            }
+                        }
+                        ApiSchema {
+                            if ($Identifiers['apiId'] -in 'schema-api','schema-api;rev=1') {
+                                $Data.Value = @(@{id="$base/apis/$($Identifiers['apiId'])/schemas/s1";name='s1';type='Microsoft.ApiManagement/service/apis/schemas';properties=@{contentType='application/json';value='{}'}})
+                            }
+                        }
+                        ApiPolicy {
+                            if ($Identifiers['apiId'] -in 'orders','orders;rev=1') {
+                                $Data.Value = @(@{id="$base/apis/$($Identifiers['apiId'])/policies/policy";name='policy';type='Microsoft.ApiManagement/service/apis/policies';properties=@{format='rawxml';value='<policies><inbound><set-header name="x"><value>{{nv-orders}}</value></set-header></inbound></policies>'}})
+                            } elseif ($Identifiers['apiId'] -in 'dyn-api','dyn-api;rev=1') {
+                                $Data.Value = @(@{id="$base/apis/$($Identifiers['apiId'])/policies/policy";name='policy';type='Microsoft.ApiManagement/service/apis/policies';properties=@{format='rawxml';value='<policies><inbound><set-header name="x"><value>@(DateTime.UtcNow.ToString())</value></set-header></inbound></policies>'}})
+                            }
+                        }
+                        Product {
+                            $prods = @(
+                                @{id="$base/products/prod-orders";name='prod-orders';type='Microsoft.ApiManagement/service/products';properties=@{displayName='Orders Product';state='published';subscriptionRequired=$true}}
+                                @{id="$base/products/prod-mixed";name='prod-mixed';type='Microsoft.ApiManagement/service/products';properties=@{displayName='Mixed Product';state='published';subscriptionRequired=$true}}
+                                @{id="$base/products/prod-empty";name='prod-empty';type='Microsoft.ApiManagement/service/products';properties=@{displayName='Empty Product';state='published';subscriptionRequired=$true}}
+                                @{id="$base/products/prod-bad-dep";name='prod-bad-dep';type='Microsoft.ApiManagement/service/products';properties=@{displayName='Bad Dep Product';state='published';subscriptionRequired=$true}}
+                            )
+                            $Data.Value = if ($Operation -eq 'Detail') { ,@($prods | Where-Object name -eq $Identifiers['productId']) } else { ,$prods }
+                        }
+                        ProductPolicy {
+                            if ($Identifiers['productId'] -eq 'prod-orders') {
+                                $Data.Value = @(@{id="$base/products/prod-orders/policies/policy";name='policy';type='Microsoft.ApiManagement/service/products/policies';properties=@{format='rawxml';value='<policies><inbound><set-header name="p"><value>{{nv-prod}}</value></set-header></inbound></policies>'}})
+                            }
+                        }
+                        ProductApi {
+                            if ($Identifiers['productId'] -eq 'prod-orders') {
+                                $Data.Value = @(@{id="$base/apis/orders";name='orders';type='Microsoft.ApiManagement/service/apis'})
+                            } elseif ($Identifiers['productId'] -eq 'prod-mixed') {
+                                $Data.Value = @(
+                                    @{id="$base/apis/orders";name='orders';type='Microsoft.ApiManagement/service/apis'}
+                                    @{id="$base/apis/payments";name='payments';type='Microsoft.ApiManagement/service/apis'}
+                                )
+                            }
+                        }
+                        ProductApiLink {
+                            if ($Identifiers['productId'] -eq 'prod-orders') {
+                                $Data.Value = @(@{id="$base/products/prod-orders/apiLinks/l-orders";name='l-orders';type='Microsoft.ApiManagement/service/products/apiLinks';properties=@{apiId="$base/apis/orders"}})
+                            } elseif ($Identifiers['productId'] -eq 'prod-mixed') {
+                                $Data.Value = @(
+                                    @{id="$base/products/prod-mixed/apiLinks/l-orders";name='l-orders';type='Microsoft.ApiManagement/service/products/apiLinks';properties=@{apiId="$base/apis/orders"}}
+                                    @{id="$base/products/prod-mixed/apiLinks/l-payments";name='l-payments';type='Microsoft.ApiManagement/service/products/apiLinks';properties=@{apiId="$base/apis/payments"}}
+                                )
+                            }
+                        }
+                        Group {
+                            $grps = @(
+                                @{id="$base/groups/developers";name='developers';type='Microsoft.ApiManagement/service/groups';properties=@{displayName='Developers';type='system'}}
+                                @{id="$base/groups/grp-orders";name='grp-orders';type='Microsoft.ApiManagement/service/groups';properties=@{displayName='Orders Partners';type='custom'}}
+                                @{id="$base/groups/grp-loose";name='grp-loose';type='Microsoft.ApiManagement/service/groups';properties=@{displayName='Loose Group';type='custom'}}
+                            )
+                            $Data.Value = if ($Operation -eq 'Detail') { ,@($grps | Where-Object name -eq $Identifiers['groupId']) } else { ,$grps }
+                        }
+                        ProductGroup {
+                            if ($Identifiers['productId'] -eq 'prod-orders') {
+                                $Data.Value = @(
+                                    @{id="$base/groups/developers";name='developers';type='Microsoft.ApiManagement/service/groups'}
+                                    @{id="$base/groups/grp-orders";name='grp-orders';type='Microsoft.ApiManagement/service/groups'}
+                                )
+                            } elseif ($Identifiers['productId'] -eq 'prod-bad-dep') {
+                                $Data.Value = @(@{id="$base/groups/missing-grp";name='missing-grp';type='Microsoft.ApiManagement/service/groups'})
+                            }
+                        }
+                        ProductGroupLink {
+                            if ($Identifiers['productId'] -eq 'prod-orders') {
+                                $Data.Value = @(
+                                    @{id="$base/products/prod-orders/groupLinks/gl-dev";name='gl-dev';type='Microsoft.ApiManagement/service/products/groupLinks';properties=@{groupId="$base/groups/developers"}}
+                                    @{id="$base/products/prod-orders/groupLinks/gl-ord";name='gl-ord';type='Microsoft.ApiManagement/service/products/groupLinks';properties=@{groupId="$base/groups/grp-orders"}}
+                                )
+                            }
+                        }
+                        ProductApi {
+                            if ($Identifiers['productId'] -eq 'prod-bad-dep') {
+                                $Data.Value = @(@{id="$base/apis/missing-api";name='missing-api';type='Microsoft.ApiManagement/service/apis'})
+                            } elseif ($Identifiers['productId'] -eq 'prod-orders') {
+                                $Data.Value = @(@{id="$base/apis/orders";name='orders';type='Microsoft.ApiManagement/service/apis'})
+                            } elseif ($Identifiers['productId'] -eq 'prod-mixed') {
+                                $Data.Value = @(
+                                    @{id="$base/apis/orders";name='orders';type='Microsoft.ApiManagement/service/apis'}
+                                    @{id="$base/apis/payments";name='payments';type='Microsoft.ApiManagement/service/apis'}
+                                )
+                            }
+                        }
+                        User {
+                            $usrs = @(
+                                @{id="$base/users/1";name='1';type='Microsoft.ApiManagement/service/users';properties=@{email='admin@example.invalid';firstName='Admin';lastName='BuiltIn';state='active'}}
+                                @{id="$base/users/u-owner";name='u-owner';type='Microsoft.ApiManagement/service/users';properties=@{email='owner@example.invalid';firstName='Alice';lastName='Owner';state='active'}}
+                                @{id="$base/users/u-member";name='u-member';type='Microsoft.ApiManagement/service/users';properties=@{email='member@example.invalid';firstName='Bob';lastName='Member';state='active'}}
+                                @{id="$base/users/u-loose";name='u-loose';type='Microsoft.ApiManagement/service/users';properties=@{email='loose@example.invalid';firstName='Carol';lastName='Loose';state='active'}}
+                            )
+                            $Data.Value = if ($Operation -eq 'Detail') { ,@($usrs | Where-Object name -eq $Identifiers['userId']) } else { ,$usrs }
+                        }
+                        GroupMember {
+                            if ($Identifiers['groupId'] -eq 'grp-orders') {
+                                $Data.Value = @(@{id="$base/users/u-member";name='u-member';type='Microsoft.ApiManagement/service/users'})
+                            }
+                        }
+                        Subscription {
+                            $subs = @(
+                                @{id="$base/subscriptions/sub-api";name='sub-api';type='Microsoft.ApiManagement/service/subscriptions';properties=@{displayName='Orders API Sub';scope='/apis/orders';ownerId="$base/users/u-owner";state='active'}}
+                                @{id="$base/subscriptions/sub-prod";name='sub-prod';type='Microsoft.ApiManagement/service/subscriptions';properties=@{displayName='Orders Prod Sub';scope='/products/prod-orders';ownerId="$base/users/1";state='active'}}
+                                @{id="$base/subscriptions/sub-payments";name='sub-payments';type='Microsoft.ApiManagement/service/subscriptions';properties=@{displayName='Payments Sub';scope='/apis/payments';state='active'}}
+                                @{id="$base/subscriptions/sub-all";name='sub-all';type='Microsoft.ApiManagement/service/subscriptions';properties=@{displayName='Global Sub';scope='/apis';state='active'}}
+                                @{id="$base/subscriptions/sub-bad-owner";name='sub-bad-owner';type='Microsoft.ApiManagement/service/subscriptions';properties=@{displayName='Bad Owner Sub';scope='/apis/orders';ownerId="$base/users/missing-user";state='active'}}
+                            )
+                            $Data.Value = if ($Operation -eq 'Detail') { ,@($subs | Where-Object name -eq $Identifiers['sid']) } else { ,$subs }
+                        }
+                        NamedValue {
+                            $nvs = @(
+                                @{id="$base/namedValues/nv-orders";name='nv-orders';type='Microsoft.ApiManagement/service/namedValues';properties=@{displayName='nv-orders';value='v1';secret=$false}}
+                                @{id="$base/namedValues/nv-prod";name='nv-prod';type='Microsoft.ApiManagement/service/namedValues';properties=@{displayName='nv-prod';value='v2';secret=$false}}
+                                @{id="$base/namedValues/nv-loose";name='nv-loose';type='Microsoft.ApiManagement/service/namedValues';properties=@{displayName='nv-loose';value='v3';secret=$false}}
+                                @{id="$base/namedValues/nv-kv";name='nv-kv';type='Microsoft.ApiManagement/service/namedValues';properties=@{displayName='nv-kv';secret=$true;keyVault=@{secretIdentifier='https://vault.vault.azure.net/secrets/s1'}}}
+                            )
+                            $Data.Value = if ($Operation -eq 'Detail') { ,@($nvs | Where-Object name -eq $Identifiers['namedValueId']) } else { ,$nvs }
+                        }
+                        Tag {
+                            $tags = @(
+                                @{id="$base/tags/t-orders";name='t-orders';type='Microsoft.ApiManagement/service/tags';properties=@{displayName='Orders Tag'}}
+                                @{id="$base/tags/t-loose";name='t-loose';type='Microsoft.ApiManagement/service/tags';properties=@{displayName='Loose Tag'}}
+                            )
+                            $Data.Value = if ($Operation -eq 'Detail') { ,@($tags | Where-Object name -eq $Identifiers['tagId']) } else { ,$tags }
+                        }
+                        ApiTag {
+                            if ($Identifiers['apiId'] -in 'orders','orders;rev=1') {
+                                $Data.Value = @(@{id="$base/tags/t-orders";name='t-orders';type='Microsoft.ApiManagement/service/tags'})
+                            }
+                        }
+                        TagApiLink {
+                            if ($Identifiers['tagId'] -eq 't-orders') {
+                                $Data.Value = @(@{id="$base/tags/t-orders/apiLinks/tl-orders";name='tl-orders';type='Microsoft.ApiManagement/service/tags/apiLinks';properties=@{apiId="$base/apis/orders"}})
+                            }
+                        }
+                    }
+                } else {
+                    switch ($ResourceType) {
+                        Api {
+                            $tApis = @(
+                                @{id="$base/apis/orders";name='orders';type='Microsoft.ApiManagement/service/apis';properties=@{displayName='Orders API';path='orders';type='http';apiRevision='1';isCurrent=$true;protocols=@('https')}}
+                                @{id="$base/apis/conflict-api";name='conflict-api';type='Microsoft.ApiManagement/service/apis';properties=@{displayName='Different On Target';path='conflict-tgt';type='http';apiRevision='1';isCurrent=$true;protocols=@('https')}}
+                                @{id="$base/apis/existing-other";name='existing-other';type='Microsoft.ApiManagement/service/apis';properties=@{displayName='Other On Target';path='taken-path';type='http';apiRevision='1';isCurrent=$true;protocols=@('https')}}
+                                @{id="$base/apis/collision-api";name='collision-api';type='Microsoft.ApiManagement/service/apis';properties=@{displayName='Collision API';path='taken-path';type='http';apiRevision='1';isCurrent=$true;protocols=@('https')}}
+                            )
+                            $cleanTAid = ([string]$Identifiers['apiId'] -replace ';rev=1$','')
+                            $Data.Value = if ($Operation -eq 'Detail') { ,@($tApis | Where-Object name -eq $cleanTAid) } else { ,$tApis }
+                        }
+                        ApiRevision {
+                            if ($Identifiers['apiId'] -in 'orders','conflict-api','existing-other','collision-api') {
+                                $Data.Value = @(@{apiId="$base/apis/$($Identifiers['apiId']);rev=1";apiRevision='1';isCurrent=$true;isOnline=$true})
+                            }
+                        }
+                        Operation {
+                            if ($Identifiers['apiId'] -in 'orders','orders;rev=1') {
+                                $Data.Value = @(@{id="$base/apis/$($Identifiers['apiId'])/operations/get-orders";name='get-orders';type='Microsoft.ApiManagement/service/apis/operations';properties=@{displayName='Get Orders';method='GET';urlTemplate='/'}})
+                            } elseif ($Identifiers['apiId'] -in 'conflict-api','conflict-api;rev=1') {
+                                $Data.Value = @(@{id="$base/apis/$($Identifiers['apiId'])/operations/op-c";name='op-c';type='Microsoft.ApiManagement/service/apis/operations';properties=@{displayName='Op C';method='POST';urlTemplate='/c'}})
+                            } elseif ($Identifiers['apiId'] -in 'collision-api','collision-api;rev=1') {
+                                $Data.Value = @(@{id="$base/apis/$($Identifiers['apiId'])/operations/op-other";name='op-other';type='Microsoft.ApiManagement/service/apis/operations';properties=@{displayName='Op Other';method='POST';urlTemplate='/col'}})
+                            }
+                        }
+                        Group {
+                            $tGrps = @(@{id="$base/groups/developers";name='developers';type='Microsoft.ApiManagement/service/groups';properties=@{displayName='Developers';type='system'}})
+                            $Data.Value = if ($Operation -eq 'Detail') { ,@($tGrps | Where-Object name -eq $Identifiers['groupId']) } else { ,$tGrps }
+                        }
+                        User {
+                            $tUsrs = @(@{id="$base/users/1";name='1';type='Microsoft.ApiManagement/service/users';properties=@{email='admin@target.invalid';firstName='Admin';lastName='Target';state='active'}})
+                            $Data.Value = if ($Operation -eq 'Detail') { ,@($tUsrs | Where-Object name -eq $Identifiers['userId']) } else { ,$tUsrs }
+                        }
+                    }
+                }
+                return @{Status='COMPLETE';Pages=1;Code=$null}
+            }
+            $invData = $null
+            $null = Invoke-ApimInventory -SourceResourceId $source -TargetResourceId $target -Directory $Directory -Data ([ref]$invData)
+            return @{SourceId=$source;TargetId=$target}
+        }
+    }
+
+    It 'cascades pre-selections, locks mandatory dependencies, blocks loose/conflicting items, and preserves opt-outs across reload' {
+        $dir = Get-TuiTestDirectory
+        $ids = Initialize-SyntheticWizardInventory -Directory $dir
+        $src = $ids.SourceId
+        $state = New-ApimTuiSelectionState -Directory $dir
+
+        $byLocal = @{}
+        foreach ($it in $state.Items) { $byLocal[$it.LocalId] = $it }
+
+        # Step 1: APIs — check conflict/collision/unsupported child blocking & reused child count
+        $byLocal['orders'].Eligible | Should -BeTrue
+        $byLocal['orders'].ReusedChildren | Should -BeGreaterThan 0
+        $byLocal['conflict-api'].Eligible | Should -BeFalse
+        $byLocal['conflict-api'].IneligibilityReason | Should -BeExactly 'TARGET_CONFLICT'
+        $byLocal['collision-api'].Eligible | Should -BeFalse
+        $byLocal['collision-api'].IneligibilityReason | Should -BeExactly 'TARGET_COLLISION'
+        $byLocal['schema-api'].Eligible | Should -BeFalse
+        $byLocal['schema-api'].IneligibilityReason | Should -BeExactly 'UNSUPPORTED_CHILD'
+
+        # Select Orders API -> cascades through Steps 2..6!
+        Switch-ApimTuiSelection -State $state -ArmId "$src/apis/orders" | Should -BeTrue
+
+        # Step 2: Products
+        $state.SelectedMap["$src/products/prod-orders"] | Should -BeTrue
+        $byLocal['prod-orders'].Eligible | Should -BeTrue
+        $byLocal['prod-mixed'].Eligible | Should -BeFalse
+        $byLocal['prod-mixed'].IneligibilityReason | Should -BeExactly 'UNSELECTED_API'
+        $byLocal['prod-empty'].Eligible | Should -BeFalse
+        $byLocal['prod-empty'].IneligibilityReason | Should -BeExactly 'NO_LINKED_APIS'
+        $byLocal['prod-bad-dep'].Eligible | Should -BeFalse
+        $byLocal['prod-bad-dep'].IneligibilityReason | Should -BeExactly 'BLOCKED_DEPENDENCY'
+
+        # Step 3: Subscriptions
+        $state.SelectedMap["$src/subscriptions/sub-api"] | Should -BeTrue
+        $state.SelectedMap["$src/subscriptions/sub-prod"] | Should -BeTrue
+        $byLocal['sub-payments'].Eligible | Should -BeFalse
+        $byLocal['sub-payments'].IneligibilityReason | Should -BeExactly 'UNSELECTED_SCOPE'
+
+        # Step 4: Groups — grp-orders is FIXED [F] by prod-orders; grp-loose is blocked
+        $byLocal['grp-orders'].Locked | Should -BeTrue
+        $state.SelectedMap["$src/groups/grp-orders"] | Should -BeTrue
+        { Switch-ApimTuiSelection -State $state -ArmId "$src/groups/grp-orders" } | Should -Throw 'Resource is required by current selection.'
+        $byLocal['grp-loose'].Eligible | Should -BeFalse
+        $byLocal['grp-loose'].IneligibilityReason | Should -BeExactly 'UNLINKED_GROUP'
+
+        # Step 5: Users — u-owner is FIXED [F] by sub-api; u-member is optional [x] via grp-orders; u-loose is blocked
+        $byLocal['u-owner'].Locked | Should -BeTrue
+        $state.SelectedMap["$src/users/u-owner"] | Should -BeTrue
+        { Switch-ApimTuiSelection -State $state -ArmId "$src/users/u-owner" } | Should -Throw 'Resource is required by current selection.'
+        $byLocal['u-member'].Eligible | Should -BeTrue
+        $byLocal['u-member'].Locked | Should -BeFalse
+        $state.SelectedMap["$src/users/u-member"] | Should -BeTrue
+        $byLocal['u-loose'].Eligible | Should -BeFalse
+        $byLocal['u-loose'].IneligibilityReason | Should -BeExactly 'UNLINKED_USER'
+
+        # Clear visible on Step 5 clears optional u-member but keeps fixed u-owner!
+        $null = Set-ApimTuiStep -State $state -StepIndex 4
+        (Clear-ApimTuiSelection -State $state -VisibleOnly) | Should -Be 1
+        $state.SelectedMap["$src/users/u-owner"] | Should -BeTrue
+        $state.SelectedMap["$src/users/u-member"] | Should -BeFalse
+
+        # Step 6: NamedValues & Auto-Tags
+        $byLocal['nv-orders'].Locked | Should -BeTrue
+        $state.SelectedMap["$src/namedValues/nv-orders"] | Should -BeTrue
+        $byLocal['nv-prod'].Locked | Should -BeTrue
+        $state.SelectedMap["$src/namedValues/nv-prod"] | Should -BeTrue
+        $byLocal['nv-loose'].Eligible | Should -BeFalse
+        $byLocal['nv-loose'].IneligibilityReason | Should -BeExactly 'UNREFERENCED_NAMED_VALUE'
+        $state.SelectedMap["$src/tags/t-orders"] | Should -BeTrue
+        $byLocal['t-orders'].Locked | Should -BeTrue
+        $byLocal['t-loose'].IneligibilityReason | Should -BeExactly 'UNREFERENCED_TAG'
+
+        # Selecting dyn-api unlocks nv-loose as optional [ ]!
+        Switch-ApimTuiSelection -State $state -ArmId "$src/apis/dyn-api" | Should -BeTrue
+        $byLocal['nv-loose'].Eligible | Should -BeTrue
+        $byLocal['nv-loose'].Locked | Should -BeFalse
+        Switch-ApimTuiSelection -State $state -ArmId "$src/namedValues/nv-loose" | Should -BeTrue
+        $state.SelectedMap["$src/namedValues/nv-loose"] | Should -BeTrue
+
+        # Unchecking sub-api in Step 3 unlocks and blocks u-owner!
+        Switch-ApimTuiSelection -State $state -ArmId "$src/subscriptions/sub-api" | Should -BeFalse
+        $byLocal['u-owner'].Locked | Should -BeFalse
+        $state.SelectedMap["$src/users/u-owner"] | Should -BeFalse
+
+        # Save and reload preserves exact opt-out choices (sub-api and u-member remain unchecked!)
+        $saved = Save-ApimTuiSelection -State $state
+        $saved.Saved | Should -BeTrue
+        $reloaded = New-ApimTuiSelectionState -Directory $dir
+        $reloaded.SelectedMap["$src/apis/orders"] | Should -BeTrue
+        $reloaded.SelectedMap["$src/subscriptions/sub-api"] | Should -BeFalse
+        $reloaded.SelectedMap["$src/subscriptions/sub-prod"] | Should -BeTrue
+        $reloaded.SelectedMap["$src/users/u-member"] | Should -BeFalse
+        $reloaded.SelectedMap["$src/namedValues/nv-loose"] | Should -BeTrue
+
+        # Render every step 0..6 and Tag filter to verify all badges, scroll offset, and summary
+        for ($si = 0; $si -lt 7; $si++) {
+            $null = Set-ApimTuiStep -State $reloaded -StepIndex $si
+            $reloaded.CursorIndex = 5
+            $stepScreen = Format-ApimTuiScreen -State $reloaded -Width 110 -Height 12
+            $stepScreen | Should -Not -BeNullOrEmpty
+            $wideStepScreen = Format-ApimTuiScreen -State $reloaded -Width 110 -Height 24
+            $wideStepScreen | Should -Not -BeNullOrEmpty
+        }
+        $null = Set-ApimTuiFilter -State $reloaded -TypeFilter 'Tag'
+        (Format-ApimTuiScreen -State $reloaded -Width 110 -Height 24) | Should -Match 'Orders Tag'
+
+        # Review step & Planner compatibility: saved selection produces 0 dependency issues!
+        $null = Set-ApimTuiStep -State $reloaded -StepIndex 6
+        $revScreen = Format-ApimTuiScreen -State $reloaded -Width 110 -Height 24
+        $revScreen | Should -Match 'Summary: APIs=2 Products=1 Subs=1 Groups=1 Users=0 NamedValues=3 AutoTags=1'
+        $preview = Get-ApimTuiPreview -State $reloaded
+        $preview.Issues | Should -Be 1
+        $preview.GraphClear | Should -BeFalse
+
+        # Test Select-ApimTuiEligible and Clear-ApimTuiSelection variants
+        $null = Set-ApimTuiStep -State $reloaded -StepIndex 5
+        (Clear-ApimTuiSelection -State $reloaded -VisibleOnly) | Should -Be 1
+        (Select-ApimTuiEligible -State $reloaded -VisibleOnly) | Should -Be 1
+        $null = Set-ApimTuiStep -State $reloaded -StepIndex 1
+        (Clear-ApimTuiSelection -State $reloaded -VisibleOnly) | Should -Be 1
+        $null = Set-ApimTuiFilter -State $reloaded -TypeFilter 'ALL'
+        $null = Select-ApimTuiEligible -State $reloaded -VisibleOnly
+        $null = Set-ApimTuiStep -State $reloaded -StepIndex 1
+        (Select-ApimTuiEligible -State $reloaded -VisibleOnly) | Should -Be 1
+        $null = Select-ApimTuiEligible -State $reloaded
+        $reloaded.SelectedMap["$src/users/u-member"] | Should -BeFalse
+
+        # Legacy Product child folding & isolated Product child rejection
+        $selPath = Join-Path $dir 'selection.json'
+        $withProdChild = @{ pairSha256 = $reloaded.PairSha256; include = @("$src/apis/orders","$src/products/prod-orders","$src/products/prod-orders/policies/policy"); exclude = @() }
+        Write-ApimPrivateFile -Path $selPath -Content (ConvertTo-Json $withProdChild)
+        $foldedState = New-ApimTuiSelectionState -Directory $dir
+        $foldedState.FoldedChildCount | Should -Be 1
+
+        $isolatedProdChild = @{ pairSha256 = $reloaded.PairSha256; include = @("$src/products/prod-orders/policies/policy"); exclude = @() }
+        Write-ApimPrivateFile -Path $selPath -Content (ConvertTo-Json $isolatedProdChild)
+        { New-ApimTuiSelectionState -Directory $dir } | Should -Throw 'Invalid existing selection.'
+
+        # Global Select-ApimTuiEligible -IncludeOptionalAccess on a clean copy
+        Write-ApimPrivateFile -Path $selPath -Content (ConvertTo-Json @{ pairSha256 = $reloaded.PairSha256; include = @(); exclude = @() })
+        $cleanState = New-ApimTuiSelectionState -Directory $dir
+        (Select-ApimTuiEligible -State $cleanState -IncludeOptionalAccess) | Should -BeGreaterThan 3
+
+        # Helper unit checks for 100% branch coverage in Select-TuiModel & Select-Tui
+        InModuleScope Select-TuiModel -Parameters @{ CleanState = $cleanState; Src = $src } {
+            param($CleanState, $Src)
+            $null = Set-ApimTuiFilter -State $CleanState -TypeFilter 'ALL'
+            $CleanState.LegacyIneligibleSelected["$Src/backends/be-1"] = $true
+            Update-ApimTuiWizardState -State $CleanState
+            $null = Clear-ApimTuiSelection -State $CleanState -VisibleOnly
+            Get-TuiRelativeId -Value '/other/x' -Base '/src' | Should -BeExactly '/other/x'
+            Get-TuiRelativeId -Value '/src' -Base '/src' | Should -BeExactly ''
+            Resolve-TuiServiceScopedId -Reference '' -ServiceId '/src' | Should -BeNullOrEmpty
+            Resolve-TuiServiceScopedId -Reference 'apis/a1' -ServiceId '/src' | Should -BeExactly '/src/apis/a1'
+            $avail = (Get-ApimConfiguration).Availability
+            $l = @{Type='Subscription';LocalId='s1';ParentId='/src/p1';FieldAvailability=@{'properties.scope'='PRESENT';'properties.ownerId'='PRESENT';'properties.state'='PRESENT'};References=@{'properties.ownerId'='/src/users/u1'};Metadata=@{'properties.scope'='/src/apis/a1';'properties.state'='active'}}
+            Test-TuiProjectionEquivalent -Left $l -Right @{Type='Group'} -SourceBase '/src' -TargetBase '/tgt' -Availability $avail | Should -BeFalse
+            Test-TuiProjectionEquivalent -Left $l -Right @{Type='Subscription';LocalId='s1';ParentId='/tgt/p2';FieldAvailability=$l.FieldAvailability;References=@{'properties.ownerId'='/tgt/users/u1'};Metadata=@{'properties.scope'='/tgt/apis/a1';'properties.state'='active'}} -SourceBase '/src' -TargetBase '/tgt' -Availability $avail | Should -BeFalse
+            Test-TuiProjectionEquivalent -Left $l -Right @{Type='Subscription';LocalId='s1';ParentId=$null;FieldAvailability=$l.FieldAvailability;References=@{'properties.ownerId'='/tgt/users/u1'};Metadata=@{'properties.scope'='/tgt/apis/a1';'properties.state'='active'}} -SourceBase '/src' -TargetBase '/tgt' -Availability $avail | Should -BeFalse
+            Test-TuiProjectionEquivalent -Left $l -Right @{Type='Subscription';LocalId='s1';ParentId='/tgt/p1';FieldAvailability=@{'properties.scope'='MISSING';'properties.ownerId'='PRESENT';'properties.state'='PRESENT'};References=@{'properties.ownerId'='/tgt/users/u1'};Metadata=@{'properties.scope'='/tgt/apis/a1';'properties.state'='active'}} -SourceBase '/src' -TargetBase '/tgt' -Availability $avail | Should -BeFalse
+            Test-TuiProjectionEquivalent -Left $l -Right @{Type='Subscription';LocalId='s1';ParentId='/tgt/p1';FieldAvailability=$l.FieldAvailability;References=@{'properties.ownerId'='/tgt/users/u2'};Metadata=@{'properties.scope'='/tgt/apis/a1';'properties.state'='active'}} -SourceBase '/src' -TargetBase '/tgt' -Availability $avail | Should -BeFalse
+            Test-TuiProjectionEquivalent -Left $l -Right @{Type='Subscription';LocalId='s1';ParentId='/tgt/p1';FieldAvailability=$l.FieldAvailability;References=@{'properties.ownerId'='/tgt/users/u1'};Metadata=@{'properties.scope'='/tgt/apis/a2';'properties.state'='active'}} -SourceBase '/src' -TargetBase '/tgt' -Availability $avail | Should -BeFalse
+            Test-TuiProjectionEquivalent -Left $l -Right @{Type='Subscription';LocalId='s1';ParentId='/tgt/p1';FieldAvailability=@{'properties.scope'='MISSING'};References=@{};Metadata=@{}} -SourceBase '/src' -TargetBase '/tgt' -Availability $avail | Should -BeFalse
+            $lMiss = @{Type='Api';LocalId='a1';ParentId=$null;FieldAvailability=@{'properties.description'='MISSING'};References=@{};Metadata=@{}}
+            Test-TuiProjectionEquivalent -Left $lMiss -Right $lMiss -SourceBase '/src' -TargetBase '/tgt' -Availability $avail | Should -BeTrue
+            Get-TuiCollisionKey -Item @{Type='Api';Metadata=@{'properties.path'=$null}} -Base '/src' -CollisionFields @{Api=@('properties.path')} | Should -BeNullOrEmpty
+            Format-TuiBaseBlockReason -Reason 'CUSTOM_REASON' | Should -Match 'CUSTOM_REASON'
+            Format-TuiNameSummary -Ids @('/s/1','/s/2','/s/3','/s/4') -ItemById @{'/s/1'=@{DisplayName='1';LocalId='1'}} | Should -Match '\(\+1 more\)'
+        }
+        InModuleScope Select-Tui {
+            foreach ($r in 'UNSELECTED_API','NO_LINKED_APIS','UNSELECTED_SCOPE','UNLINKED_USER','UNREFERENCED_NAMED_VALUE','UNSUPPORTED_CHILD','BLOCKED_DEPENDENCY') {
+                Get-TuiBlockLabel -Reason $r | Should -Not -BeNullOrEmpty
+            }
+            $fakeItem1 = [pscustomobject]@{ArmId='u1';Type='User';LocalId='u1';DisplayName='U1';Eligible=$true;Locked=$false;IneligibilityReason='';ReasonText='ok';TargetStatus='UNKNOWN';TargetMode='UNKNOWN';OptionalAccess=$true;HasDynamicPolicy=$false;BundleChildren=0;ReusedChildren=0}
+            $fakeItem2 = [pscustomobject]@{ArmId='g1';Type='Group';LocalId='g1';DisplayName='G1';Eligible=$true;Locked=$true;IneligibilityReason='';ReasonText='ok';TargetStatus='ID_OCCUPIED';TargetMode='EQUIVALENT';OptionalAccess=$true;HasDynamicPolicy=$false;BundleChildren=0;ReusedChildren=0}
+            $fakeState = [pscustomobject]@{Items=@($fakeItem1,$fakeItem2);SelectedMap=@{'u1'=$true;'g1'=$true}}
+            (Format-TuiReviewSummary -State $fakeState) | Should -Match 'Users=1.*Reused=1 Unknown=1'
+        }
+
+        # Synthetic defensive branch coverage for blocked product/subscription/child-conflict/KV-policy edges
+        InModuleScope Select-TuiModel -Parameters @{ Dir = $dir; Src = $src } {
+            param($Dir, $Src)
+            $bState = New-ApimTuiSelectionState -Directory $Dir
+            $bState.SelectedApis["$Src/apis/orders"] = $true
+            $bState.Graph.BadProductDep["$Src/products/prod-orders"] = $true
+            $bState.Graph.BadSubDep["$Src/subscriptions/sub-api"] = $true
+            $bState.Graph.SubScope.Remove("$Src/subscriptions/sub-payments") | Out-Null
+            $bState.Graph.OwnerNamedValues["$Src/apis/orders"].Add("$Src/namedValues/nv-kv")
+            ($bState.Items | Where-Object LocalId -CEQ 'prod-mixed').BaseEligible = $false
+            ($bState.Items | Where-Object LocalId -CEQ 'prod-mixed').BaseReason = 'EXPLICIT_EXCLUDE'
+            ($bState.Items | Where-Object LocalId -CEQ 't-orders').BaseEligible = $false
+            ($bState.Items | Where-Object LocalId -CEQ 't-orders').BaseReason = 'EXPLICIT_EXCLUDE'
+            Update-ApimTuiWizardState -State $bState
+            ($bState.Items | Where-Object LocalId -CEQ 'prod-orders').IneligibilityReason | Should -BeExactly 'BLOCKED_DEPENDENCY'
+            ($bState.Items | Where-Object LocalId -CEQ 'sub-api').IneligibilityReason | Should -BeExactly 'BLOCKED_DEPENDENCY'
+            ($bState.Items | Where-Object LocalId -CEQ 'nv-kv').ReasonText | Should -Match 'plan will block'
+            ($bState.Items | Where-Object LocalId -CEQ 't-orders').Eligible | Should -BeFalse
+
+            # Global Select-ApimTuiEligible without IncludeOptionalAccess when dynamic NamedValue is unlocked
+            $bState.SelectedApis["$Src/apis/dyn-api"] = $true
+            Update-ApimTuiWizardState -State $bState
+            (Select-ApimTuiEligible -State $bState) | Should -BeGreaterThan 0
+            $bState.SelectedMap["$Src/namedValues/nv-loose"] | Should -BeTrue
+            $bState.LegacyIneligibleSelected["$Src/namedValues/nv-kv"] = $true
+            Update-ApimTuiWizardState -State $bState
+            $null = Set-ApimTuiFilter -State $bState -TypeFilter 'ALL'
+            $null = Select-ApimTuiEligible -State $bState -VisibleOnly
+            (Clear-ApimTuiSelection -State $bState -VisibleOnly) | Should -BeGreaterThan 0
+        }
+    }
+
+    It 'renders ANSI styles safely, respects NO_COLOR, and informs user when Spacebar hits a fixed item' {
+        $dir = Get-TuiTestDirectory
+        $null = Initialize-SyntheticWizardInventory -Directory $dir
+        InModuleScope Select-Tui {
+            $esc = [string][char]27
+            Add-TuiAnsiStyle -Line 'APIM Migration TUI | Step 1' -EnableColor $false | Should -BeExactly 'APIM Migration TUI | Step 1'
+            Add-TuiAnsiStyle -Line 'APIM Migration TUI | Step 1' -EnableColor $true | Should -Match ([regex]::Escape("${esc}[1;36m"))
+            Add-TuiAnsiStyle -Line 'Why: Fixed dependency' -EnableColor $true | Should -Match ([regex]::Escape("${esc}[33m"))
+            Add-TuiAnsiStyle -Line '> [F] Fixed item' -EnableColor $true | Should -Match ([regex]::Escape("${esc}[33m"))
+            Add-TuiAnsiStyle -Line '> [x] Selected item' -EnableColor $true | Should -Match ([regex]::Escape("${esc}[32m"))
+            Add-TuiAnsiStyle -Line '  [!] Blocked item' -EnableColor $true | Should -Match ([regex]::Escape("${esc}[90m"))
+            Add-TuiAnsiStyle -Line '> [ ] Optional item' -EnableColor $true | Should -Match ([regex]::Escape("${esc}[1m"))
+            Add-TuiAnsiStyle -Line '---' -EnableColor $true | Should -BeExactly '---'
+            Get-TuiFrameUpdate -Previous '' -Current "APIM Migration TUI`r`n> [x] Item" -Reset $true -EnableColor $true | Should -Match ([regex]::Escape("${esc}[32m"))
+
+            $oldNoColor = $env:NO_COLOR
+            $oldTerm = $env:TERM
+            try {
+                $env:TERM = 'xterm-256color'
+                $env:NO_COLOR = '1'
+                Test-TuiColorSupport | Should -BeFalse
+                $env:NO_COLOR = ''
+                Test-TuiColorSupport | Should -BeTrue
+                $env:TERM = 'dumb'
+                Test-TuiColorSupport | Should -BeFalse
+            } finally {
+                $env:NO_COLOR = $oldNoColor
+                $env:TERM = $oldTerm
+            }
+        }
+
+        $shiftTab = [ConsoleKeyInfo]::new([char]9, [ConsoleKey]::Tab, $true, $false, $false)
+        $keys = [Collections.Generic.Queue[ConsoleKeyInfo]]::new([ConsoleKeyInfo[]]@(
+            (ConvertTo-ConsoleKey -Char '7'),
+            $shiftTab,
+            (ConvertTo-ConsoleKey -Char '1'),
+            (ConvertTo-ConsoleKey -Char '/'), (ConvertTo-ConsoleKey -Char 'o'), (ConvertTo-ConsoleKey -Char 'r'), (ConvertTo-ConsoleKey -Char 'd'), (ConvertTo-ConsoleKey -Key ([ConsoleKey]::Enter)),
+            (ConvertTo-ConsoleKey -Char ' '),
+            (ConvertTo-ConsoleKey -Char '4'),
+            (ConvertTo-ConsoleKey -Char '/'), (ConvertTo-ConsoleKey -Char 'g'), (ConvertTo-ConsoleKey -Char 'r'), (ConvertTo-ConsoleKey -Char 'p'), (ConvertTo-ConsoleKey -Char '-'), (ConvertTo-ConsoleKey -Char 'o'), (ConvertTo-ConsoleKey -Key ([ConsoleKey]::Enter)),
+            (ConvertTo-ConsoleKey -Char ' '),
+            (ConvertTo-ConsoleKey -Char 'q')
+        ))
+        $frames = [Collections.Generic.List[string]]::new()
+        $res = Invoke-ApimSelectionTui -Directory $dir -ReadKey { $keys.Dequeue() } -WriteScreen { param($Text) $frames.Add($Text) } -GetWindowSize { @(110,24) }
+        $res.Saved | Should -BeFalse
+        ($frames -join "`n") | Should -Match 'no resources selected yet'
+        ($frames -join "`n") | Should -Match 'Fixed item: required by current selection'
     }
 }

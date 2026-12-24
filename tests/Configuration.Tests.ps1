@@ -85,7 +85,7 @@ Describe 'M1 inventory configuration' {
         $first.ArmDiagnostic.UnknownCode | Should -BeExactly UNKNOWN_ARM_ERROR
         { $first.ArmDiagnostic.AllowedCodes[0] = 'SyntheticCanary' } | Should -Throw
         { Get-ApimConfiguration -Overrides @{ ArmDiagnostic = @{} } } | Should -Throw
-        foreach ($listName in @('AccessEvidenceTypes','AccessEdgeKinds')) {
+        foreach ($listName in @('AccessEvidenceTypes','AccessEdgeKinds','OptionalAccessTypes')) {
             $list = $first.Planning[$listName]
             $original = $list[0]
             { $list[0] = 'Mutated' } | Should -Throw
@@ -111,6 +111,8 @@ Describe 'M1 inventory configuration' {
         $config = Get-ApimConfiguration
         $config.Files.ExecutionApproval | Should -BeExactly 'execution-approval.json'
         $config.Schemas.ExecutionApproval | Should -Be 1
+        $config.Planning.Compatibility.LoggerMapping | Should -BeExactly 'TARGET_LOGGER_MAPPING_REQUIRED'
+        $config.Planning.Compatibility.ReleaseActivation | Should -BeExactly 'RELEASE_ACTIVATION_EXCLUDED'
         $config.Execution.ApprovalDecision | Should -BeExactly 'APPROVE_EXECUTION_ADDITIVE_ONLY'
         $config.Execution.ApprovalDecision | Should -Not -BeExactly $config.Planning.ApprovalDecision
         $config.Execution.ApprovalScope | Should -BeExactly 'EXECUTION_ADDITIVE_ONLY'

@@ -1111,18 +1111,28 @@ Describe 'M3-4 Execution approval and read-only preflight' {
         $null = Invoke-ApimInventory -SourceResourceId $source -TargetResourceId $script:target -Directory $dAuto -Data ([ref]$pAuto)
         $selRes = Export-ApimDefaultSelection -Directory $dAuto
         $selRes.Created | Should -BeTrue
-        $selRes.IncludedCount | Should -Be 6
+        $selRes.IncludedCount | Should -Be 3
         $selBody = Get-Content -Raw -LiteralPath $selRes.SelectionPath | ConvertFrom-Json
-        $selBody.include | Should -Contain "$source/groups/g1"
         $selBody.include | Should -Contain "$source/namedValues/nv-ok"
         $selBody.include | Should -Contain "$source/apis/a-http"
-        $selBody.include | Should -Contain "$source/subscriptions/s-ok"
+        $selBody.include | Should -Not -Contain "$source/groups/g1"
+        $selBody.include | Should -Not -Contain "$source/subscriptions/s-ok"
         $selBody.include | Should -Not -Contain "$source/groups/administrators"
         $selBody.include | Should -Not -Contain "$source/namedValues/nv-kv"
         $selBody.include | Should -Not -Contain "$source/apis/a-soap"
         $selBody.include | Should -Not -Contain "$source/subscriptions/s-all"
 
         (Export-ApimDefaultSelection -Directory $dAuto).Created | Should -BeFalse
+
+        $dAutoAccess = Get-PrivateTestDirectory
+        $pAutoAccess = $null
+        $null = Invoke-ApimInventory -SourceResourceId $source -TargetResourceId $script:target -Directory $dAutoAccess -Data ([ref]$pAutoAccess)
+        $selAccessRes = Export-ApimDefaultSelection -Directory $dAutoAccess -IncludeOptionalAccess
+        $selAccessRes.Created | Should -BeTrue
+        $selAccessRes.IncludedCount | Should -Be 6
+        $selAccessBody = Get-Content -Raw -LiteralPath $selAccessRes.SelectionPath | ConvertFrom-Json
+        $selAccessBody.include | Should -Contain "$source/groups/g1"
+        $selAccessBody.include | Should -Contain "$source/subscriptions/s-ok"
 
         $appRes = Export-ApimExecutionApproval -Directory $dAuto
         $appRes.Created | Should -BeTrue
@@ -1498,5 +1508,56 @@ Describe 'M4-5 preflight rejects unsafe new users before any plan is executable'
         $res.Code | Should -BeExactly UNSAFE_USER_STATE
         $res.Executable | Should -BeFalse
         $ctx.PlanItems.Count | Should -Be 0
+    }
+}
+
+Describe 'Test-ApimExecutionApproval M4-6.5/M4-6.6 defensive gates' {
+    It 'allows ApiRelease history in OutsideClosure and blocks non-current ApiRevision, child gaps, association gaps, and non-HTTP APIs' {
+        InModuleScope Plan-Approval {
+            $src = '/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-s/providers/Microsoft.ApiManagement/service/s1'
+            $dst = '/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-t/providers/Microsoft.ApiManagement/service/t1'
+            $digest = 'a' * 64
+            $apiId = "$src/apis/a1"
+            $revId = "$src/apis/a1;rev=2"
+            $script:mockChildren = @(@{Type='ApiRelease';OutsideClosure=@("$apiId/releases/r1")})
+            $script:mockAssocs = @()
+            $script:mockApiType = 'http'
+            $script:mockReview = [pscustomobject]@{
+                SourceServiceId=$src; TargetServiceId=$dst
+                Issues=@(); HasCycle=$false
+                Items=@([pscustomobject]@{SourceId=$apiId;TargetId="$dst/apis/a1";Type='Api';TargetEvidence='NOT_OBSERVED'})
+                Scope=[pscustomobject]@{Source=[pscustomobject]@{Children=$script:mockChildren;Associations=$script:mockAssocs}}
+                Compatibility=[pscustomobject]@{GlobalBlockers=@();Items=@()}
+            }
+            $script:mockSourceIndex = @{
+                $apiId = @{Type='Api';ArmId=$apiId;Metadata=@{'properties.type'=$script:mockApiType}}
+                $revId = @{Type='ApiRevision';ArmId=$revId;Metadata=@{isCurrent=$false}}
+            }
+            Mock -ModuleName Plan-Approval Assert-ApimPrivateDirectory {}
+            Mock -ModuleName Plan-Approval Assert-UnoccupiedPlanPath {}
+            Mock -ModuleName Plan-Approval Read-ApprovalEnvelope { return $digest }
+            Mock -ModuleName Plan-Approval Read-ApimPrivateSnapshot { return [byte[]]@(1) }
+            Mock -ModuleName Plan-Approval Get-ApimByteDigest { return $digest }
+            Mock -ModuleName Plan-Approval Get-ApimSelectionReview { param($Directory,$Data) $null = $Directory; $Data.Value = $script:mockReview; return @{} }
+            Mock -ModuleName Plan-Approval Get-PlanSnapshot { return @{Digest=$digest;CapturedAtUtc='2026-12-24T00:00:00.0000000Z'} }
+            Mock -ModuleName Plan-Approval Test-ApimInventoryPair { param($Directory,$Data) $null = $Directory; $Data.Value = @{Source=@{resources=@{};relationships=@()};Target=@{resources=@{};relationships=@();collections=@{GroupMember=@{Completeness=$true}}}}; return $true }
+            Mock -ModuleName Plan-Approval Get-ApimPlanningResourceIndex { return $script:mockSourceIndex }
+
+            (Test-ApimExecutionApproval -Directory $TestDrive).ExecutionApproved | Should -BeTrue
+
+            $script:mockReview.Scope.Source.Children = @(@{Type='ApiRevision';OutsideClosure=@($revId)})
+            { Test-ApimExecutionApproval -Directory $TestDrive } | Should -Throw 'APPROVAL_FAILED'
+
+            $script:mockReview.Scope.Source.Children = @(@{Type='Operation';OutsideClosure=@("$apiId/operations/op1")})
+            { Test-ApimExecutionApproval -Directory $TestDrive } | Should -Throw 'APPROVAL_FAILED'
+
+            $script:mockReview.Scope.Source.Children = @()
+            $script:mockReview.Scope.Source.Associations = @(@{Evidence='INCONSISTENT'})
+            { Test-ApimExecutionApproval -Directory $TestDrive } | Should -Throw 'APPROVAL_FAILED'
+
+            $script:mockReview.Scope.Source.Associations = @()
+            $script:mockSourceIndex[$apiId].Metadata['properties.type'] = 'soap'
+            { Test-ApimExecutionApproval -Directory $TestDrive } | Should -Throw 'APPROVAL_FAILED'
+        }
     }
 }

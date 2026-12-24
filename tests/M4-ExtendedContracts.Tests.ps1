@@ -387,11 +387,13 @@ Describe 'M4-4 candidate contracts fail closed end-to-end' {
         $tui = New-ApimTuiSelectionState -Directory $invDir
         $candidateItems = @($tui.Items | Where-Object { $_.Type -in $candidateTypes })
         @($candidateItems.Type | Sort-Object -Unique).Count | Should -Be 5
-        $hiddenCandidates = @('ApiSchema','ApiRelease','ApiDiagnostic')
+        $hiddenCandidates = @('ApiSchema','ApiDiagnostic')
         foreach ($type in $hiddenCandidates) {
             $pairMeta.resources.$type.Count | Should -BeGreaterThan 0
             $tui.Items.Type | Should -Not -Contain $type
         }
+        $pairMeta.resources.ApiRelease.Count | Should -BeGreaterThan 0
+        $tui.Items.Type | Should -Not -Contain 'ApiRelease'
         @($candidateItems | Where-Object Eligible).Count | Should -Be 0
         $null = Export-ApimDefaultSelection -Directory $invDir
         $selectionPath = Join-Path $invDir 'selection.json'
@@ -418,7 +420,9 @@ Describe 'M4-4 candidate contracts fail closed end-to-end' {
         $rootReview = $null
         $rootSummary = Get-ApimSelectionReview -Directory $invDir -Data ([ref]$rootReview) -SelectionOverride @{include=@("$sourceId/apis/a1");exclude=@()}
         $rootSummary.Issues | Should -BeGreaterThan 0
+        $rootSummary.ReleaseHistory | Should -Be 1
         foreach ($type in $hiddenCandidates) { $rootReview.Items.Type | Should -Contain $type }
+        $rootReview.Items.Type | Should -Not -Contain 'ApiRelease'
         $rootReview.Issues.Reason | Should -Contain 'NO_WRITE_CONTRACT'
         Write-ApimPrivateFile -Path $selectionPath -Content (ConvertTo-Json -InputObject $manualSelection -Depth 6)
 

@@ -224,7 +224,7 @@ Describe 'API root selection boundaries' {
             $pair=@{Source=@{serviceIdentity='/source';collections=@{TagApiLink=@{Completeness=$false};TagOperationLink=@{Completeness=$true}}}}
             $scope=@{Source=@{
                 Children=@(@{ParentId=$api;Type='Operation';CollectionState='DENIED'},@{ParentId='/source/apis/ab';Type='ApiSchema';CollectionState='DENIED'},@{ParentId='/source/products/p';Type='ProductApi';CollectionState='DENIED'})
-                Associations=@(@{From="$api/operations/read";Kind='OperationTag';Evidence='VIEW_ONLY'},@{From='/source/apis/ab';Kind='ApiTag';Evidence='VIEW_ONLY'})
+                Associations=@(@{From="$api/operations/read";Kind='OperationTag';Evidence='VIEW_ONLY'},@{From='/source/apis/ab';Kind='ApiTag';Evidence='VIEW_ONLY'},@{From='/source/tags/t1';Kind='ApiTag';Evidence='VIEW_ONLY'})
             }}
             $issues=Get-ApiBundleEvidenceIssue -Review $review -Pair $pair -Scope $scope -Settings $settings
             $issues.Kind | Should -HaveCount 3
@@ -232,6 +232,75 @@ Describe 'API root selection boundaries' {
             $issues.Kind | Should -Contain TagApiLink
             $issues.Reason | Should -Contain 'INCOMPLETE_TAG_ASSOCIATION'
             $issues.From | Should -Be @($api,$api,$api)
+        }
+    }
+
+    It 'separates ApiRelease history from API bundles and blocks direct ApiRelease activation' {
+        InModuleScope Plan-Migration-APIm {
+            $api='/source/apis/a'; $rel="$api/releases/r1"
+            $resources=@{
+                Api=@(@{Type='Api';ArmId=$api;ParentId='/source'})
+                ApiRelease=@(@{Type='ApiRelease';ArmId=$rel;ParentId=$api})
+            }
+            $collections=@{Api=@{Completeness=$true};ApiRelease=@{Completeness=$true}}
+            $pair=@{Digest='demo';Source=@{resources=$resources;relationships=@();serviceIdentity='/source';status='COMPLETE';relationshipState='COMPLETE'};Target=@{resources=@{};serviceIdentity='/target';collections=$collections}}
+            $bundleReview = Get-DependencyReview $pair @{include=@($api);exclude=@()} (Get-ApimConfiguration)
+            $bundleReview.ReleaseHistoryCount | Should -Be 1
+            $bundleReview.Items.SourceId | Should -Not -Contain $rel
+            $bundleReview.Issues | Should -BeNullOrEmpty
+
+            $directReview = Get-DependencyReview $pair @{include=@($rel);exclude=@()} (Get-ApimConfiguration)
+            $directReview.Issues.Reason | Should -Contain 'RELEASE_ACTIVATION_EXCLUDED'
+            $directReview.Executable | Should -BeFalse
+        }
+    }
+
+    It 'skips tag links with missing API endpoint references in Get-ApimApiBundleIndex' {
+        Import-Module "$PSScriptRoot/../src/modules/Configuration.psm1" -Force
+        Import-Module "$PSScriptRoot/../src/modules/Resource-Catalog.psm1" -Force
+        Import-Module "$PSScriptRoot/../src/modules/Resource-Identity.psm1" -Force
+        $cfg = Get-ApimConfiguration
+        $catEntries = @{}
+        foreach ($entry in (Get-ApimResourceCatalog).Resources) { $catEntries[$entry.ResourceType] = $entry }
+        InModuleScope Resource-Identity -Parameters @{ settings = $cfg; entries = $catEntries } {
+            param($settings, $entries)
+            $sourceIndex = [Collections.Generic.Dictionary[string,object]]::new([StringComparer]::OrdinalIgnoreCase)
+            $sourceIndex.Add('/source/apis/a', @{Type='Api';ArmId='/source/apis/a';ParentId='/source'})
+            $sourceIndex.Add('/source/tags/t1/apiLinks/broken', @{Type='TagApiLink';ArmId='/source/tags/t1/apiLinks/broken';ParentId='/source/tags/t1';References=@{'properties.apiId'=$null}})
+            $bundleIndex = Get-ApimApiBundleIndex $sourceIndex $entries '/source' $settings
+            $bundleIndex.Owners.ContainsKey('/source/tags/t1/apiLinks/broken') | Should -BeFalse
+
+            $sourceIndex.Add('/source/products/p1', @{Type='Product';ArmId='/source/products/p1';ParentId='/source'})
+            $sourceIndex.Add('/source/products/p1/policies/policy', @{Type='ProductPolicy';ArmId='/source/products/p1/policies/policy';ParentId='/source/products/p1'})
+            $sourceIndex.Add('/source/tags/t1/productLinks/ok', @{Type='TagProductLink';ArmId='/source/tags/t1/productLinks/ok';ParentId='/source/tags/t1';References=@{'properties.productId'='/products/p1'}})
+            $sourceIndex.Add('/source/tags/t1/productLinks/broken', @{Type='TagProductLink';ArmId='/source/tags/t1/productLinks/broken';ParentId='/source/tags/t1';References=@{'properties.productId'=$null}})
+            $prodBundle = Get-ApimProductBundleIndex $sourceIndex $entries '/source' $settings
+            $prodBundle.Owners['/source/products/p1/policies/policy'] | Should -BeExactly '/source/products/p1'
+            $prodBundle.Owners['/source/tags/t1/productLinks/ok'] | Should -BeExactly '/source/products/p1'
+            $prodBundle.Owners.ContainsKey('/source/tags/t1/productLinks/broken') | Should -BeFalse
+        }
+    }
+
+    It 'expands owned Product children and reports excluded Product children in Get-DependencyReview' {
+        InModuleScope Plan-Migration-APIm {
+            $api = '/source/apis/a'; $prod = '/source/products/p'; $pol = "$prod/policies/policy"
+            $apiLink = "$prod/apiLinks/l1"; $tag = '/source/tags/t1'; $tagLink = "$tag/productLinks/pl1"
+            $resources = @{
+                Api = @(@{Type='Api';ArmId=$api;ParentId='/source'})
+                Product = @(@{Type='Product';ArmId=$prod;ParentId='/source'})
+                ProductPolicy = @(@{Type='ProductPolicy';ArmId=$pol;ParentId=$prod})
+                ProductApiLink = @(@{Type='ProductApiLink';ArmId=$apiLink;ParentId=$prod;References=@{'properties.apiId'='/apis/a'}})
+                Tag = @(@{Type='Tag';ArmId=$tag;ParentId='/source'})
+                TagProductLink = @(@{Type='TagProductLink';ArmId=$tagLink;ParentId=$tag;References=@{'properties.productId'='/products/p'}})
+            }
+            $collections = @{}; foreach ($t in $resources.Keys) { $collections[$t] = @{Completeness=$true} }
+            $pair = @{Digest='demo';Source=@{resources=$resources;relationships=@(@{From=$prod;To=$api;Kind='ProductApi';Resolution='RESOLVED'});serviceIdentity='/source';status='COMPLETE';relationshipState='COMPLETE'};Target=@{resources=@{};serviceIdentity='/target';collections=$collections}}
+            $rev = Get-DependencyReview $pair @{include=@($api,$prod);exclude=@()} (Get-ApimConfiguration)
+            foreach ($id in $api,$prod,$pol,$apiLink,$tag,$tagLink) { $rev.Items.SourceId | Should -Contain $id }
+            $rev.Issues | Should -BeNullOrEmpty
+
+            $revExcl = Get-DependencyReview $pair @{include=@($api,$prod);exclude=@($pol)} (Get-ApimConfiguration)
+            $revExcl.Issues.Reason | Should -Contain 'EXCLUDED'
         }
     }
 }

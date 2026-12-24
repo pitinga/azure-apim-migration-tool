@@ -233,6 +233,17 @@ function Get-ApimCompatibilityReview {
             UNKNOWN { $capability.LimitUnknown }
         }
         if ($quotaReason) { [void]$row.Reasons.Add($quotaReason) }
+        $needsLoggerMap = $item.Type -in 'Logger','ApiDiagnostic','ServiceDiagnostic'
+        if (-not $needsLoggerMap) {
+            foreach ($dep in $item.Dependencies) {
+                if ($source.ContainsKey($dep) -and $source[$dep].Type -ceq 'Logger') {
+                    $needsLoggerMap = $true
+                    break
+                }
+            }
+        }
+        if ($needsLoggerMap) { [void]$row.Reasons.Add($codes.LoggerMapping) }
+        if ($item.Type -ceq 'ApiRelease') { [void]$row.Reasons.Add($codes.ReleaseActivation) }
     }
     Add-ScopeBlocker -Review $Review -Rows $rows -Settings $settings -Globals $globals
     Resolve-DependencyBlocker -Rows $rows -Items $Review.Items
