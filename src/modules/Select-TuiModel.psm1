@@ -62,6 +62,7 @@ function New-ApimTuiSelectionState {
     foreach ($wc in $catalog.WriteContracts) { $writeByType[$wc.ResourceType] = $wc }
     $sourceIndex = Get-ApimPlanningResourceIndex $pair.Source $entries
     $targetIndex = Get-ApimPlanningResourceIndex $pair.Target $entries
+    $bundleIndex = Get-ApimApiBundleIndex $sourceIndex $entries $pair.Source.serviceIdentity $settings
 
     $dynamicIds = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     foreach ($edge in $pair.Source.relationships) {
@@ -75,6 +76,12 @@ function New-ApimTuiSelectionState {
         if (-not $sourceIndex.ContainsKey($id)) { throw 'Invalid existing selection.' }
     }
     $selected = [Collections.Generic.HashSet[string]]::new([string[]]$existing.include, [StringComparer]::OrdinalIgnoreCase)
+    $folded = 0
+    foreach ($id in $existing.include) {
+        if (-not $bundleIndex.Owners.ContainsKey($id)) { continue }
+        if (-not $selected.Contains($bundleIndex.Owners[$id])) { throw 'API child selection requires reselection.' }
+        $folded++
+    }
     $excluded = [Collections.Generic.HashSet[string]]::new([string[]]$existing.exclude, [StringComparer]::OrdinalIgnoreCase)
     $items = [Collections.Generic.List[object]]::new()
     $keys = [Collections.Generic.List[string]]::new()
@@ -82,6 +89,7 @@ function New-ApimTuiSelectionState {
     $typeSet = [Collections.Generic.SortedSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
 
     foreach ($res in $sourceIndex.psbase.Values) {
+        if ($bundleIndex.Owners.ContainsKey($res.ArmId)) { continue }
         $mapped = $pair.Target.serviceIdentity + $res.ArmId.Substring($pair.Source.serviceIdentity.Length)
         $targetStatus = if (-not $pair.Target.collections[$res.Type].Completeness) { 'UNKNOWN' }
                         elseif ($targetIndex.ContainsKey($mapped)) { 'ID_OCCUPIED' }
@@ -111,6 +119,7 @@ function New-ApimTuiSelectionState {
             IneligibilityReason = $reason
             TargetStatus        = $targetStatus
             HasDynamicPolicy    = $dynamicIds.Contains($res.ArmId)
+            BundleChildren      = if ($bundleIndex.Bundles.ContainsKey($res.ArmId)) { $bundleIndex.Bundles[$res.ArmId].Count } else { 0 }
         })
         $keys.Add("$($res.Type)|$displayName|$($res.LocalId)|$($res.ArmId)")
         $selectedMap[$res.ArmId] = $selected.Contains($res.ArmId)
@@ -128,6 +137,7 @@ function New-ApimTuiSelectionState {
         Directory       = $Directory
         PairSha256      = $pair.Digest
         SelectionSha256 = $existing.Sha256
+        FoldedChildCount = $folded
         ExcludedIds     = [string[]]$existing.exclude
         SourceServiceId = $pair.Source.serviceIdentity
         TargetServiceId = $pair.Target.serviceIdentity

@@ -359,6 +359,9 @@ try {
     $completed = $true
 } catch {
     # Exception messages may contain private paths or response data. Never render them.
+    if ($Mode -eq 'Select' -and $_.Exception.Message -ceq 'API child selection requires reselection.') {
+        $failure = 'SELECT_RESELECTION_REQUIRED'
+    }
     Write-ConsoleLog -Level 'ERROR' -Message $failure
     [Console]::Error.WriteLine($failure)
     exit 1

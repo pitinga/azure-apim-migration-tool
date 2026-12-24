@@ -298,8 +298,6 @@ Describe 'Offline M1-M2-M3 end-to-end pipeline with transport-only fakes' {
             "$sourceId/users/u1",
             "$sourceId/groups/g1",
             "$sourceId/apis/a1",
-            "$sourceId/apis/a1/policies/policy",
-            "$sourceId/apis/a1/operations/op1",
             "$sourceId/products/p1",
             "$sourceId/products/p1/apiLinks/gen-a1",
             "$sourceId/products/p1/groupLinks/gen-administrators",

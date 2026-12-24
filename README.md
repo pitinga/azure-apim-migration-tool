@@ -40,6 +40,12 @@ Exit 0 indicates successful package verification or complete inventory. Exit 2 i
 
 The [selection guide](docs/plans/feature-selection-v1.md) describes the private selection.json input and the AnalyzeSelection mode. It reviews explicit roots, outgoing dependencies, observed descendants, policy scopes, links and access context across a verified inventory pair without Azure access. It also assesses documented SKU features, additive selected-resource estimates against published limits, projection differences, potential alternate-ID collisions and blocked dependents. Effective capacity, policy and access equivalence, and safe writes remain unverified. Results remain BLOCKED with exit 2. AnalyzeSelection emits a machine-readable aggregate JSON summary and generates no files. CreatePlan creates a private, non-replacing plan.json; VerifyApproval checks an explicit local review-only decision bound to the exact plan bytes and revalidated inputs. Even successful verification returns BLOCKED and exit 2; no executable plan or migration authorization is generated.
 
+### API selection (M4)
+
+In the TUI, select the API itself. Its observed operations, policies, schemas, revisions and tag associations are required automatically; shared dependencies resolve through the plan. A missing, excluded or unsupported required resource blocks approval. A current revision alias is evidence only. Release activation and the eight unqualified write contracts remain disabled. A shared Tag with unrelated links may conservatively block approval; effective inherited policy parity is not established.
+
+Legacy selections that contain the API and its children are folded to the API root in memory; save explicitly to persist. If `SELECT_RESELECTION_REQUIRED` occurs, keep the old private files and capture a fresh inventory pair in a new private directory, select the intended API roots and create a fresh plan and approval. Never reuse an old approval after selection changes. Standalone access-resource selection remains available; optional access defaults will be refined in M4-6.5.
+
 ## M5 offline before/after comparison
 
 Compare two separately captured, verified private inventory pairs (the same ordered source and target service identities, baseline first). No Azure CLI or credentials are needed.

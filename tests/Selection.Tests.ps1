@@ -165,3 +165,73 @@ Describe 'Physical link dependencies' {
         }
     }
 }
+
+Describe 'API bundle derivation' {
+    It 'includes owned descendants and reverse tag links, but not optional access or other API roots' {
+        InModuleScope Plan-Migration-APIm {
+            $api='/source/apis/a'; $other='/source/apis/b'; $op="$api/operations/read"; $tag='/source/tags/shared'
+            $policy="$op/policies/policy"; $link="$tag/operationLinks/l"; $otherLink="$tag/apiLinks/other"; $nv='/source/namedValues/n'
+            $resources=@{
+                Api=@(@{Type='Api';ArmId=$api;ParentId='/source'},@{Type='Api';ArmId=$other;ParentId='/source'})
+                Operation=@(@{Type='Operation';ArmId=$op;ParentId=$api})
+                OperationPolicy=@(@{Type='OperationPolicy';ArmId=$policy;ParentId=$op})
+                NamedValue=@(@{Type='NamedValue';ArmId=$nv;ParentId='/source'})
+                Tag=@(@{Type='Tag';ArmId=$tag;ParentId='/source'})
+                TagOperationLink=@(@{Type='TagOperationLink';ArmId=$link;ParentId=$tag;References=@{'properties.operationId'='/apis/a/operations/read'}})
+                TagApiLink=@(@{Type='TagApiLink';ArmId=$otherLink;ParentId=$tag;References=@{'properties.apiId'=$other}})
+                Subscription=@(@{Type='Subscription';ArmId='/source/subscriptions/s';ParentId='/source'})
+            }
+            $edges=@(
+                @{From=$op;To=$api;Kind='Parent';Resolution='RESOLVED'}
+                @{From=$policy;To=$op;Kind='Parent';Resolution='RESOLVED'}
+                @{From=$policy;To=$nv;Kind='NamedValue';Resolution='RESOLVED'}
+            )
+            $collections=@{}; foreach($type in $resources.Keys){$collections[$type]=@{Completeness=$true}}
+            $pair=@{Digest='demo';Source=@{resources=$resources;relationships=$edges;serviceIdentity='/source';status='COMPLETE';relationshipState='COMPLETE'};Target=@{resources=@{};serviceIdentity='/target';collections=$collections}}
+            $review=Get-DependencyReview $pair @{include=@($api);exclude=@()} (Get-ApimConfiguration)
+            $review.Items.SourceId | Should -HaveCount 6
+            foreach($id in $api,$op,$policy,$nv,$tag,$link){$review.Items.SourceId | Should -Contain $id}
+            $review.Items.SourceId | Should -Not -Contain $other
+            $review.Items.SourceId | Should -Not -Contain $otherLink
+            $review.Items.Type | Should -Not -Contain Subscription
+            $review.HasCycle | Should -BeFalse
+        }
+    }
+}
+
+Describe 'API root selection boundaries' {
+    It 'blocks an API reached only through optional access instead of inferring operator consent' {
+        InModuleScope Plan-Migration-APIm {
+            $api='/source/apis/a'; $product='/source/products/p'
+            $pair=@{
+                Digest='demo'
+                Source=@{resources=@{Api=@(@{Type='Api';ArmId=$api;ParentId='/source'});Product=@(@{Type='Product';ArmId=$product;ParentId='/source'})};relationships=@(@{From=$product;To=$api;Kind='ProductApi';Resolution='RESOLVED'});serviceIdentity='/source';status='COMPLETE';relationshipState='COMPLETE'}
+                Target=@{resources=@{};serviceIdentity='/target';collections=@{Api=@{Completeness=$true};Product=@{Completeness=$true}}}
+            }
+            $review=Get-DependencyReview $pair @{include=@($product);exclude=@()} (Get-ApimConfiguration)
+            @($review.Issues | ForEach-Object Reason) | Should -Contain 'API_ROOT_NOT_SELECTED'
+            $review.Executable | Should -BeFalse
+            $review=Get-DependencyReview $pair @{include=@($product,$api);exclude=@()} (Get-ApimConfiguration)
+            $review.Issues | Should -BeNullOrEmpty
+        }
+    }
+
+    It 'blocks incomplete mandatory collections and incomplete tag evidence for the selected API only' {
+        InModuleScope Plan-Migration-APIm {
+            $settings=Get-ApimConfiguration
+            $api='/source/apis/a'
+            $review=@{Items=@(@{Type='Api';SourceId=$api})}
+            $pair=@{Source=@{serviceIdentity='/source';collections=@{TagApiLink=@{Completeness=$false};TagOperationLink=@{Completeness=$true}}}}
+            $scope=@{Source=@{
+                Children=@(@{ParentId=$api;Type='Operation';CollectionState='DENIED'},@{ParentId='/source/apis/ab';Type='ApiSchema';CollectionState='DENIED'},@{ParentId='/source/products/p';Type='ProductApi';CollectionState='DENIED'})
+                Associations=@(@{From="$api/operations/read";Kind='OperationTag';Evidence='VIEW_ONLY'},@{From='/source/apis/ab';Kind='ApiTag';Evidence='VIEW_ONLY'})
+            }}
+            $issues=Get-ApiBundleEvidenceIssue -Review $review -Pair $pair -Scope $scope -Settings $settings
+            $issues.Kind | Should -HaveCount 3
+            $issues.Kind | Should -Contain Operation
+            $issues.Kind | Should -Contain TagApiLink
+            $issues.Reason | Should -Contain 'INCOMPLETE_TAG_ASSOCIATION'
+            $issues.From | Should -Be @($api,$api,$api)
+        }
+    }
+}

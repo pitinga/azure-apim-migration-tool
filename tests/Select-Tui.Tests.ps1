@@ -1,7 +1,7 @@
 #Requires -Version 7.6
 #Requires -Modules @{ ModuleName = 'Pester'; RequiredVersion = '6.3.0' }
 BeforeAll {
-    foreach ($module in 'Configuration','Resource-Catalog','Private-Storage','Azure-Authentication','Arm-Client','Inventory-APIm','Inventory-Output','Plan-Migration-APIm','Select-TuiModel','Select-Tui') {
+    foreach ($module in 'Configuration','Resource-Catalog','Private-Storage','Azure-Authentication','Arm-Client','Inventory-APIm','Inventory-Output','Plan-Migration-APIm','Plan-Approval','Select-TuiModel','Select-Tui') {
         Import-Module "$PSScriptRoot/../src/modules/$module.psm1" -Force -ErrorAction Stop
     }
 
@@ -366,7 +366,8 @@ Describe 'Select-TuiModel' {
         (Select-ApimTuiEligible -State $state -VisibleOnly) | Should -Be 1
         $preview = Get-ApimTuiPreview -State $state
         $preview.Selected | Should -Be 1
-        $preview.GraphClear | Should -BeTrue
+        $preview.GraphClear | Should -BeFalse
+        $preview.Issues | Should -BeGreaterThan 0
         $preview.Executable | Should -BeFalse
 
         $saved = Save-ApimTuiSelection -State $state
@@ -584,5 +585,108 @@ Describe 'Select-Tui renderer and interactive loop' {
             -WriteScreen { param($Text) $null = $Text } `
             -GetWindowSize { @(100, 24) }
         $quitResult.Saved | Should -BeFalse
+    }
+}
+
+Describe 'M4-6.3 API root selection' {
+    BeforeAll {
+        function Initialize-SyntheticApiBundleInventory {
+            param([string] $Directory)
+            $source = "/subscriptions/$([guid]::NewGuid())/resourceGroups/demo/providers/Microsoft.ApiManagement/service/source-demo"
+            $target = $source.Replace('source-demo','target-demo')
+            Mock -ModuleName Inventory-APIm Invoke-ApimInventoryRead {
+                $base = if ($Role -eq 'Source') { $SourceResourceId } else { $TargetResourceId }
+                $Data.Value = @()
+                if ($ResourceType -eq 'Service') {
+                    $Data.Value = @(@{id=$base;name=$base.Split('/')[-1];type='Microsoft.ApiManagement/service';sku=@{name='Developer'}})
+                } elseif ($Role -eq 'Source') {
+                    switch ($ResourceType) {
+                        Api {
+                            $name = if ($Operation -eq 'Detail') { $Identifiers.apiId } else { 'orders-api' }
+                            $Data.Value = @(@{id="$base/apis/$name";name=$name;type='Microsoft.ApiManagement/service/apis';properties=@{displayName='Orders API';path='orders';type='http';apiRevision='1';isCurrent=$true;protocols=@('https')}})
+                        }
+                        ApiRevision { $Data.Value = @(@{apiId="$base/apis/orders-api;rev=1";apiRevision='1';isCurrent=$true;isOnline=$true}) }
+                        Operation { $Data.Value = @(@{id="$base/apis/orders-api/operations/get-orders";name='get-orders';type='Microsoft.ApiManagement/service/apis/operations';properties=@{displayName='Get Orders';method='GET';urlTemplate='/'}}) }
+                    }
+                }
+                @{Status='COMPLETE';Pages=1;Code=$null}
+            }
+            $data = $null
+            $null = Invoke-ApimInventory -SourceResourceId $source -TargetResourceId $target -Directory $Directory -Data ([ref]$data)
+            $pair = $null
+            (Test-ApimInventoryPair -Directory $Directory -Data ([ref]$pair)) | Should -BeTrue
+            $pair.Source.resources.Operation.ArmId | Should -Contain "$source/apis/orders-api/operations/get-orders"
+            return @{SourceId=$source;TargetId=$target}
+        }
+    }
+    It 'derives operations from the API root in both review and saved selection' {
+        $dir = Get-TuiTestDirectory
+        $ids = Initialize-SyntheticApiBundleInventory -Directory $dir
+        $state = New-ApimTuiSelectionState -Directory $dir
+        $api = "$($ids.SourceId)/apis/orders-api"
+        $op = "$api/operations/get-orders"
+        $state.Items.ArmId | Should -Not -Contain $op
+        $null = Export-ApimDefaultSelection -Directory $dir
+        $generated = [IO.File]::ReadAllText((Join-Path $dir 'selection.json')) | ConvertFrom-Json
+        $generated.include | Should -BeExactly @($api)
+        $state = New-ApimTuiSelectionState -Directory $dir
+        (Switch-ApimTuiSelection -State $state -ArmId $api) | Should -BeFalse
+        $state.AvailableTypes | Should -Not -Contain Operation
+        { Switch-ApimTuiSelection -State $state -ArmId $op } | Should -Throw 'Unknown resource.'
+        Switch-ApimTuiSelection -State $state -ArmId $api | Should -BeTrue
+        $preview = Get-ApimTuiPreview -State $state
+        $preview.Dependencies | Should -BeGreaterThan 0
+        $preview.GraphClear | Should -BeTrue
+        (Save-ApimTuiSelection -State $state).IncludedCount | Should -Be 1
+        $review = $null
+        $summary = Get-ApimSelectionReview -Directory $dir -Data ([ref]$review)
+        $summary.Selected | Should -Be 1
+        ($review.Items | Where-Object SourceId -CEQ $op).Explicit | Should -BeFalse
+        $review.HasCycle | Should -BeFalse
+        $review.Items.Type | Should -Not -Contain Subscription
+    }
+
+    It 'folds redundant legacy children into an already selected API without modifying the file until save' {
+        $dir = Get-TuiTestDirectory
+        $ids = Initialize-SyntheticApiBundleInventory -Directory $dir
+        $state = New-ApimTuiSelectionState -Directory $dir
+        $path = Join-Path $dir 'selection.json'
+        $api = "$($ids.SourceId)/apis/orders-api"
+        $request = @{pairSha256=$state.PairSha256; include=@($api,"$api/operations/get-orders");exclude=@()}
+        Write-ApimPrivateFile -Path $path -Content (ConvertTo-Json $request)
+        $previous = [IO.File]::ReadAllText($path)
+        $loaded = New-ApimTuiSelectionState -Directory $dir
+        $loaded.FoldedChildCount | Should -Be 1
+        $frames = [Collections.Generic.List[string]]::new()
+        (Invoke-ApimSelectionTui -Directory $dir -ReadKey { ConvertTo-ConsoleKey -Char 'q' } -WriteScreen { param($Text) $frames.Add($Text) } -GetWindowSize { @(100,24) }).Saved | Should -BeFalse
+        ($frames -join [Environment]::NewLine) | Should -Match 'Legacy child selections folded'
+        [IO.File]::ReadAllText($path) | Should -BeExactly $previous
+        (Save-ApimTuiSelection -State $loaded).IncludedCount | Should -Be 1
+        ([IO.File]::ReadAllText($path) | ConvertFrom-Json).include | Should -BeExactly @($api)
+    }
+
+    It 'does not silently rewrite a legacy child selection' {
+        $dir = Get-TuiTestDirectory
+        $ids = Initialize-SyntheticApiBundleInventory -Directory $dir
+        $state = New-ApimTuiSelectionState -Directory $dir
+        $path = Join-Path $dir 'selection.json'
+        $request = @{pairSha256=$state.PairSha256; include=@("$($ids.SourceId)/apis/orders-api/operations/get-orders");exclude=@()}
+        Write-ApimPrivateFile -Path $path -Content (ConvertTo-Json $request)
+        $previous = [IO.File]::ReadAllText($path)
+        { New-ApimTuiSelectionState -Directory $dir } | Should -Throw 'API child selection requires reselection.'
+        [IO.File]::ReadAllText($path) | Should -BeExactly $previous
+    }
+
+    It 'reports explicit exclusion of a required operation instead of producing a partial bundle' {
+        $dir = Get-TuiTestDirectory
+        $ids = Initialize-SyntheticApiBundleInventory -Directory $dir
+        $api = "$($ids.SourceId)/apis/orders-api"
+        $op = "$api/operations/get-orders"
+        $review = $null
+        $summary = Get-ApimSelectionReview -Directory $dir -Data ([ref]$review) -SelectionOverride @{include=@($api);exclude=@($op)}
+        $summary.Issues | Should -BeGreaterThan 0
+        $review.Issues.Reason | Should -Contain EXCLUDED
+        $review.Items.SourceId | Should -Not -Contain $op
+        $summary.Executable | Should -BeFalse
     }
 }

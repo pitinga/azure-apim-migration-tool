@@ -41,10 +41,14 @@ function Read-ApimSelectionRequest {
 
 function Get-DependencyReview {
     param($Pair,$Request,$Settings)
+    $catalog = Get-ApimResourceCatalog
     $entries = @{}
-    foreach ($entry in (Get-ApimResourceCatalog).Resources) { $entries[$entry.ResourceType] = $entry }
+    foreach ($entry in $catalog.Resources) { $entries[$entry.ResourceType] = $entry }
     $source = Get-ApimPlanningResourceIndex $Pair.Source $entries
     $target = Get-ApimPlanningResourceIndex $Pair.Target $entries
+    $bundleIndex = Get-ApimApiBundleIndex $source $entries $Pair.Source.serviceIdentity $Settings
+    $writeTypes = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($contract in $catalog.WriteContracts) { [void]$writeTypes.Add($contract.ResourceType) }
     $queue = [Collections.Generic.Queue[string]]::new()
     $selected = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     $excluded = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
@@ -63,6 +67,7 @@ function Get-DependencyReview {
     }
     $rows = [Collections.Generic.Dictionary[string,object]]::new([StringComparer]::OrdinalIgnoreCase)
     $issues = [Collections.Generic.List[object]]::new()
+    $hasApi = $false
     while ($queue.Count) {
         $id = $queue.Dequeue()
         if ($rows.ContainsKey($id)) { continue }
@@ -76,6 +81,24 @@ function Get-DependencyReview {
             TargetEvidence=$observation; Dependencies=[Collections.Generic.List[string]]::new()
         }
         $rows.Add($id,$row)
+        if ($bundleIndex.Bundles.ContainsKey($id)) {
+            $hasApi = $true
+            if (-not $selected.Contains($id)) {
+                $issues.Add([pscustomobject]@{From=$id;Kind='Api';Reason='API_ROOT_NOT_SELECTED'})
+                continue
+            }
+            foreach ($child in $bundleIndex.Bundles[$id]) {
+                if ($excluded.Contains($child.ArmId)) {
+                    $issues.Add([pscustomobject]@{From=$id;Kind=$child.Type;Reason='EXCLUDED'})
+                    continue
+                }
+                # Current revision is a verified alias of the API, not a second write.
+                if ($child.Type -ceq 'ApiRevision' -and $child.Metadata.isCurrent -eq $true) { continue }
+                # Membership is not a dependency edge; the actual child -> parent
+                # execution dependency remains intact and does not form a cycle.
+                $queue.Enqueue($child.ArmId)
+            }
+        }
         $outgoing = @(if ($edges.ContainsKey($id)) { foreach ($edge in $edges[$id]) { $edge } })
         if ($item.Type -in $Settings.Planning.LinkTypes.Values) {
             # The inventory graph represents links as logical endpoint-to-endpoint edges.
@@ -108,6 +131,13 @@ function Get-DependencyReview {
             $queue.Enqueue($edge.To)
         }
     }
+    if ($hasApi) {
+        foreach ($item in $rows.Values) {
+            if (-not $writeTypes.Contains($item.Type)) {
+                $issues.Add([pscustomobject]@{From=$item.SourceId;Kind=$item.Type;Reason='NO_WRITE_CONTRACT'})
+            }
+        }
+    }
     # Count incoming edges in the reachable subgraph. Shared dependencies are not cycles.
     $degree = [Collections.Generic.Dictionary[string,int]]::new([StringComparer]::OrdinalIgnoreCase)
     foreach ($id in $rows.Keys) { $degree.Add($id,0) }
@@ -129,6 +159,44 @@ function Get-DependencyReview {
         Selection=$Request; CapturedAtUtc=$null; SourceServiceId=$Pair.Source.serviceIdentity; TargetServiceId=$Pair.Target.serviceIdentity
         HasCycle=($visited -ne $rows.Count); Items=@($rows.Values); Issues=$issues.ToArray(); Scope=$null; Compatibility=$null
     }
+}
+
+function Get-ApiBundleEvidenceIssue {
+    param($Review,$Pair,$Scope,$Settings)
+    $issues = [Collections.Generic.List[object]]::new()
+    $apiIds = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($item in $Review.Items) {
+        if ($item.Type -ceq 'Api') { [void]$apiIds.Add($item.SourceId) }
+    }
+    if ($apiIds.Count -eq 0) { return ,$issues.ToArray() }
+    foreach ($child in $Scope.Source.Children) {
+        if ($child.CollectionState -ceq $Settings.CollectionStates.Complete) { continue }
+        # Scope observations are constructed from verified identities. Restrict
+        # required evidence to API ownership, not optional subscriptions/product access.
+        $relativeId = $child.ParentId.Substring($Pair.Source.serviceIdentity.Length)
+        if ($relativeId -notmatch '^/apis/([^/;]+)(?:;rev=[0-9]+)?(?:/|$)') { continue }
+        $owner = "$($Pair.Source.serviceIdentity)/apis/$($Matches[1])"
+        if ($apiIds.Contains($owner)) {
+            $issues.Add([pscustomobject]@{From=$owner;Kind=$child.Type;Reason='INCOMPLETE_CHILD_COLLECTION'})
+        }
+    }
+    foreach ($association in $Scope.Source.Associations) {
+        if ($association.Kind -notin 'ApiTag','OperationTag' -or $association.Evidence -ceq 'BOTH_OBSERVED') { continue }
+        $relativeId = $association.From.Substring($Pair.Source.serviceIdentity.Length)
+        if ($relativeId -notmatch '^/apis/([^/;]+)(?:;rev=[0-9]+)?(?:/|$)') { continue }
+        $owner = "$($Pair.Source.serviceIdentity)/apis/$($Matches[1])"
+        if ($apiIds.Contains($owner)) {
+            $issues.Add([pscustomobject]@{From=$owner;Kind=$association.Kind;Reason='INCOMPLETE_TAG_ASSOCIATION'})
+        }
+    }
+    # Reverse tag links can be absent when the collection failed even if a related view exists.
+    foreach ($type in $Settings.Planning.LinkTypes.ApiTag,$Settings.Planning.LinkTypes.OperationTag) {
+        if ($Pair.Source.collections[$type].Completeness) { continue }
+        foreach ($apiId in $apiIds) {
+            $issues.Add([pscustomobject]@{From=$apiId;Kind=$type;Reason='INCOMPLETE_CHILD_COLLECTION'})
+        }
+    }
+    return ,$issues.ToArray()
 }
 
 function Get-ApimSelectionReview {
@@ -168,6 +236,8 @@ function Get-ApimSelectionReview {
         $counts = @{UNKNOWN=0;ID_OCCUPIED=0;NOT_OBSERVED=0}
         foreach ($item in $review.Items) { $counts[$item.TargetEvidence]++ }
         $scope = Get-ApimScopeReview -Pair $pair -Review $review -Request $request
+        $bundleIssues = Get-ApiBundleEvidenceIssue -Review $review -Pair $pair -Scope $scope -Settings $settings
+        $review.Issues = @($review.Issues) + @($bundleIssues)
         $scopeCounts = @{}
         foreach ($role in 'Source','Target') {
             $side = $scope[$role]

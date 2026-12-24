@@ -138,6 +138,20 @@ Describe 'M4-3 Policy and Tag additive contracts end-to-end' {
                     $vals = if ($store.Entities.ContainsKey($pk)) { @($store.Entities[$pk]) } else { @() }
                     return ConvertTo-M4JsonResponse -Status 200 -Body @{ value = @($vals) }
                 }
+                if ($rel -match '^/apis/([^/]+)/tags$') {
+                    $aid = $Matches[1]
+                    $vals = @(foreach ($tid in $store.TagApiLinks.Keys) {
+                        if ($store.TagApiLinks[$tid] -contains $aid) { @{ id="$base/tags/$tid";name=$tid;type='Microsoft.ApiManagement/service/tags';properties=$store.Entities["/tags/$tid"].properties } }
+                    })
+                    return ConvertTo-M4JsonResponse -Status 200 -Body @{value=$vals}
+                }
+                if ($rel -match '^/apis/([^/]+)/operations/([^/]+)/tags$') {
+                    $opId = "$base/apis/$($Matches[1])/operations/$($Matches[2])"
+                    $vals = @(foreach ($tid in $store.TagOperationLinks.Keys) {
+                        if ($store.TagOperationLinks[$tid] -contains $opId) { @{ id="$base/tags/$tid";name=$tid;type='Microsoft.ApiManagement/service/tags';properties=$store.Entities["/tags/$tid"].properties } }
+                    })
+                    return ConvertTo-M4JsonResponse -Status 200 -Body @{value=$vals}
+                }
                 if ($rel -match '^/tags/([^/]+)/apiLinks$') {
                     $tid = $Matches[1]
                     $aids = if ($store.TagApiLinks.ContainsKey($tid)) { @($store.TagApiLinks[$tid]) } else { @() }
@@ -226,12 +240,10 @@ Describe 'M4-3 Policy and Tag additive contracts end-to-end' {
         Write-M4PrivateJson -Path (Join-Path $invDir 'selection.json') -Value @{
             pairSha256 = $pairMeta.pairSha256
             include = @(
-                "$sourceId/apis/a1/operations/op1/policies/policy",
+                "$sourceId/apis/a1",
                 "$sourceId/products/p1/policies/policy",
-                "$sourceId/apis/a1/tagDescriptions/t1",
-                "$sourceId/tags/t1/apiLinks/l-a1",
                 "$sourceId/tags/t1/productLinks/l-p1",
-                "$sourceId/tags/t1/operationLinks/l-op1"
+                "$sourceId/products/p1"
             )
             exclude = @()
         }
@@ -374,7 +386,12 @@ Describe 'M4-4 candidate contracts fail closed end-to-end' {
         $candidateTypes = @($catalog.CandidateWriteContracts.ResourceType)
         $tui = New-ApimTuiSelectionState -Directory $invDir
         $candidateItems = @($tui.Items | Where-Object { $_.Type -in $candidateTypes })
-        @($candidateItems.Type | Sort-Object -Unique).Count | Should -Be 8
+        @($candidateItems.Type | Sort-Object -Unique).Count | Should -Be 5
+        $hiddenCandidates = @('ApiSchema','ApiRelease','ApiDiagnostic')
+        foreach ($type in $hiddenCandidates) {
+            $pairMeta.resources.$type.Count | Should -BeGreaterThan 0
+            $tui.Items.Type | Should -Not -Contain $type
+        }
         @($candidateItems | Where-Object Eligible).Count | Should -Be 0
         $null = Export-ApimDefaultSelection -Directory $invDir
         $selectionPath = Join-Path $invDir 'selection.json'
@@ -397,6 +414,12 @@ Describe 'M4-4 candidate contracts fail closed end-to-end' {
             exclude = @()
         }
 
+        foreach ($id in $manualSelection.include) { $defaultSelection.include | Should -Not -Contain $id }
+        $rootReview = $null
+        $rootSummary = Get-ApimSelectionReview -Directory $invDir -Data ([ref]$rootReview) -SelectionOverride @{include=@("$sourceId/apis/a1");exclude=@()}
+        $rootSummary.Issues | Should -BeGreaterThan 0
+        foreach ($type in $hiddenCandidates) { $rootReview.Items.Type | Should -Contain $type }
+        $rootReview.Issues.Reason | Should -Contain 'NO_WRITE_CONTRACT'
         Write-ApimPrivateFile -Path $selectionPath -Content (ConvertTo-Json -InputObject $manualSelection -Depth 6)
 
         $null = Export-ApimExecutionApproval -Directory $invDir

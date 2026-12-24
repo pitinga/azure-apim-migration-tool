@@ -612,7 +612,11 @@ Describe 'M3-4 Execution approval and read-only preflight' {
             $Data.Value = @()
             if ($ResourceType -eq 'Service') { $Data.Value = @(@{ id = $base; name = $base.Split('/')[-1]; type = 'Microsoft.ApiManagement/service'; sku = @{ name = 'Developer' } }) }
             elseif ($ResourceType -eq 'Product' -and $Role -eq 'Source') { $Data.Value = @(@{ id = "$base/products/p1"; name = 'p1'; type = 'Microsoft.ApiManagement/service/products'; properties = @{ displayName = 'P1'; subscriptionRequired = $true } }) }
-            elseif ($ResourceType -eq 'Api' -and $Role -eq 'Source') { $Data.Value = @(@{ id = "$base/apis/a1"; name = 'a1'; type = 'Microsoft.ApiManagement/service/apis'; properties = @{ displayName = 'A1'; path = 'a1'; type = 'http'; protocols = @('https') } }) }
+            elseif ($ResourceType -eq 'Api' -and $Role -eq 'Source') {
+                $name = if ($Operation -eq 'Detail') { $Identifiers.apiId } else { 'a1' }
+                $Data.Value = @(@{ id = "$base/apis/$name"; name = $name; type = 'Microsoft.ApiManagement/service/apis'; properties = @{ displayName = 'A1'; path = 'a1'; type = 'http'; apiRevision = '1'; isCurrent = $true; protocols = @('https') } })
+            }
+            elseif ($ResourceType -eq 'ApiRevision' -and $Role -eq 'Source') { $Data.Value = @(@{ apiId = "$base/apis/a1;rev=1"; apiRevision = '1'; isCurrent = $true; isOnline = $true }) }
             elseif ($ResourceType -eq 'Group' -and $Role -eq 'Source') { $Data.Value = @(@{ id = "$base/groups/g1"; name = 'g1'; type = 'Microsoft.ApiManagement/service/groups'; properties = @{ displayName = 'G1'; type = 'custom' } }) }
             elseif ($ResourceType -eq 'ProductApi' -and $Role -eq 'Source') { $Data.Value = @(@{ id = "$base/apis/a1"; name = 'a1'; type = 'Microsoft.ApiManagement/service/apis' }) }
             elseif ($ResourceType -eq 'ProductApiLink' -and $Role -eq 'Source') { $Data.Value = @(@{ id = "$base/products/p1/apiLinks/a1"; name = 'a1'; type = 'Microsoft.ApiManagement/service/products/apiLinks'; properties = @{ apiId = "$base/apis/a1" } }) }
@@ -623,7 +627,7 @@ Describe 'M3-4 Execution approval and read-only preflight' {
         $pLink = $null
         $null = Invoke-ApimInventory -SourceResourceId $source -TargetResourceId $script:target -Directory $dLink -Data ([ref]$pLink)
         $pdLink = ([IO.File]::ReadAllText((Join-Path $dLink 'source.json')) | ConvertFrom-Json).pairSha256
-        Write-PrivateTestFile -Path (Join-Path $dLink $settings.Files.Selection) -Text (@{ pairSha256 = $pdLink; include = @("$source/products/p1/apiLinks/a1","$source/products/p1/groupLinks/g1"); exclude = @() } | ConvertTo-Json)
+        Write-PrivateTestFile -Path (Join-Path $dLink $settings.Files.Selection) -Text (@{ pairSha256 = $pdLink; include = @("$source/apis/a1","$source/products/p1/apiLinks/a1","$source/products/p1/groupLinks/g1"); exclude = @() } | ConvertTo-Json)
         $null = Export-ApimReviewPlan -Directory $dLink
         Write-TestExecutionApproval -Directory $dLink -Digest (Get-TestPlanDigest $dLink)
         $ctxLink = $null
@@ -633,7 +637,7 @@ Describe 'M3-4 Execution approval and read-only preflight' {
             if ($ResourceType -eq 'Service') { $Data.Value = @(@{ id = $base; sku = @{ name = 'Developer' } }); return @{ Status = 'COMPLETE'; Pages = 1; Code = $null } }
             if ($Role -eq 'Target') { $Data.Value = @(); return @{ Status = if ($Operation -eq 'Detail') { 'NOT_FOUND' } else { 'COMPLETE' }; Pages = 1; Code = $null } }
             if ($ResourceType -eq 'Product') { $Data.Value = @(@{ id = "$base/products/p1"; properties = @{ displayName = 'P1'; subscriptionRequired = $true } }) }
-            elseif ($ResourceType -eq 'Api') { $Data.Value = @(@{ id = "$base/apis/a1"; properties = @{ displayName = 'A1'; path = 'a1'; type = 'http'; protocols = @('https') } }) }
+            elseif ($ResourceType -eq 'Api') { $Data.Value = @(@{ id = "$base/apis/a1"; properties = @{ displayName = 'A1'; path = 'a1'; type = 'http'; apiRevision = '1'; isCurrent = $true; protocols = @('https') } }) }
             elseif ($ResourceType -eq 'Group') { $Data.Value = @(@{ id = "$base/groups/g1"; properties = @{ displayName = 'G1'; type = 'custom' } }) }
             elseif ($ResourceType -eq 'ProductGroupLink') { $Data.Value = @(@{ id = "$base/products/p1/groupLinks/g1" }) }
             else { $Data.Value = @(@{ id = "$base/products/p1/apiLinks/other" }, @{ id = "$base/products/p1/apiLinks/a1" }) }
@@ -850,7 +854,7 @@ Describe 'M3-4 Execution approval and read-only preflight' {
         $chkSvcMiss = Invoke-ApimLiveResourceCheck -SourceId $source -TargetId $script:target -Role 'Source' -Entry $catEntries['Service'] -ExpectedArmId $source -WriteIds @{}
         $chkSvcMiss.Exists | Should -BeFalse
 
-        # A2: Selected Api without its Source ApiPolicy (ChildGap / OutsideClosure) and GlobalBlockers/Soap API are blocked
+        # A2: Explicitly excluding an owned ApiPolicy must block approval, even with a matching digest.
         $dApiPol = Get-PrivateTestDirectory
         Mock -ModuleName Inventory-APIm Invoke-ApimInventoryRead {
             $base = if ($Role -eq 'Source') { $SourceResourceId } else { $TargetResourceId }
@@ -872,7 +876,7 @@ Describe 'M3-4 Execution approval and read-only preflight' {
         $pApiPol = $null
         $null = Invoke-ApimInventory -SourceResourceId $source -TargetResourceId $script:target -Directory $dApiPol -Data ([ref]$pApiPol)
         $pdApiPol = ([IO.File]::ReadAllText((Join-Path $dApiPol 'source.json')) | ConvertFrom-Json).pairSha256
-        Write-PrivateTestFile -Path (Join-Path $dApiPol $settings.Files.Selection) -Text (@{ pairSha256 = $pdApiPol; include = @("$source/apis/a1"); exclude = @() } | ConvertTo-Json)
+        Write-PrivateTestFile -Path (Join-Path $dApiPol $settings.Files.Selection) -Text (@{ pairSha256 = $pdApiPol; include = @("$source/apis/a1"); exclude = @("$source/apis/a1/policies/policy") } | ConvertTo-Json)
         $null = Export-ApimReviewPlan -Directory $dApiPol
         Write-TestExecutionApproval -Directory $dApiPol -Digest (Get-TestPlanDigest $dApiPol)
         { Test-ApimExecutionApproval -Directory $dApiPol } | Should -Throw -ExpectedMessage 'APPROVAL_FAILED'
@@ -1091,6 +1095,7 @@ Describe 'M3-4 Execution approval and read-only preflight' {
                         if ($null -ne $hit -and $rawId -like '*;rev=*') {
                             $copy = $hit.Clone()
                             $copy['id'] = "$base/apis/$rawId"
+                            $copy['name'] = $rawId
                             $Data.Value = @($copy)
                         } else {
                             $Data.Value = @($hit)

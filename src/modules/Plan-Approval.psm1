@@ -735,9 +735,10 @@ function Export-ApimDefaultSelection {
     $writeByType = @{}
     foreach ($wc in $catalog.WriteContracts) { $writeByType[$wc.ResourceType] = $wc }
     $sourceIndex = Get-ApimPlanningResourceIndex $pair.Source $entries
+    $bundleIndex = Get-ApimApiBundleIndex $sourceIndex $entries $pair.Source.serviceIdentity $settings
     $include = [Collections.Generic.SortedSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     foreach ($res in $sourceIndex.psbase.Values) {
-        if (-not $writeByType.ContainsKey($res.Type)) { continue }
+        if ($bundleIndex.Owners.ContainsKey($res.ArmId) -or -not $writeByType.ContainsKey($res.Type)) { continue }
         $wc = $writeByType[$res.Type]
         if ($wc.BlockedIdentifiers -contains $res.LocalId) { continue }
         if ($res.Type -ceq 'NamedValue' -and $res.FieldAvailability['properties.keyVault.secretIdentifier'] -ceq 'PRESENT') { continue }

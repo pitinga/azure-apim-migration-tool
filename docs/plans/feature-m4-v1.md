@@ -166,3 +166,11 @@ P0 remains absolute: ZERO AZURE DELETIONS, NO SOURCE MUTATIONS, NO OVERWRITES. N
 | M4-6.6 | Synthetic regression, exact combined command coverage, security review and private operator validation. Compare 1/4/8 concurrency, completeness, throttling and native rendering. |
 
 An API release publishes or changes the current revision; it is not an ordinary additive copy. See [revisions](https://learn.microsoft.com/azure/api-management/api-management-revisions) and [release list](https://learn.microsoft.com/rest/api/apimanagement/api-release/list-by-service?view=rest-apimanagement-2024-05-01). No change to activation qualification. API ownership is distinct from shared dependencies and optional access. A root-only UI without corresponding planner and approval enforcement is insufficient. Existing child-scope gates must remain fail-closed throughout this work.
+
+### M4-6.3 — API-root selection (offline implementation)
+
+Select an API once. The shared ownership index includes its physical descendants and reverse tag links; shared dependencies are resolved through the existing graph. The TUI hides independent toggles for owned children, displays their count, and previews blocked plans. Planner and approval enforce the same closure, including for hand-edited selections. Do not automatically expand an API reached only from an access resource. Current revision aliases remain evidence only; historical release/revision resources without qualified contracts block approval. Source child collections and tag evidence must be complete.
+
+Retain the selection envelope. An old selection with its API root and owned children is normalized in memory; saving explicitly persists the root-only selection. An isolated child selection requires explicit reselection. Recreate the plan and approval for any changed selection. Existing direct access selections remain possible until M4-6.5 separates optional access defaults.
+
+The conservative shared Tag child-scope gate may block approval for a selected API when unrelated links exist. Do not remove that gate without qualified evidence. Inherited service-level policy equivalence, live drift, target completeness and logger mapping are not proved by this offline implementation. M4-6.6 must retain private operator validation and exact combined coverage gates. No new writes or Azure requests.

@@ -92,6 +92,7 @@ function Format-ApimTuiScreen {
             $badges.Add($(switch ($item.TargetStatus) { 'ID_OCCUPIED' { 'ID exists' } 'NOT_OBSERVED' { 'Not found' } default { 'Target unknown' } }))
             if ($item.HasDynamicPolicy) { $badges.Add('DYNAMIC') }
             $label = if ($item.DisplayName -and $item.DisplayName -ine $item.LocalId) { "$($item.DisplayName) ($($item.LocalId))" } else { $item.LocalId }
+            if ($item.Type -ceq 'Api') { $label += " (+$($item.BundleChildren) owned)" }
             $row = "$cursor $mark [$($item.Type)] [$($badges -join ', ')] $label"
             $lines.Add((Format-TuiLine $row $w))
         }
@@ -152,7 +153,7 @@ function Invoke-ApimSelectionTui {
     )
     $state = New-ApimTuiSelectionState -Directory $Directory -Overrides $Overrides
     $filterMode = $false
-    $statusMsg = ''
+    $statusMsg = if ($state.FoldedChildCount -gt 0) { 'Legacy child selections folded into API roots; save to apply.' } else { '' }
     $preview = $null
     $previousScreen = ''
     $previousSize = ''
@@ -236,7 +237,7 @@ function Invoke-ApimSelectionTui {
         } elseif ($key.KeyChar -ceq 'p') {
             try {
                 $preview = Get-ApimTuiPreview -State $state
-                $statusMsg = if ($preview.Selected -eq 0) { 'No items selected.' } else { 'Preview only; execution not authorized.' }
+                $statusMsg = if ($preview.Selected -eq 0) { 'No items selected.' } elseif (-not $preview.GraphClear) { 'Review blocked: required dependencies or evidence.' } else { 'Preview only; execution not authorized.' }
             } catch {
                 $statusMsg = 'Preview failed; verify inventory and selection.'
             }
