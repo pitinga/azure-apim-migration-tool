@@ -939,6 +939,7 @@ public sealed class SyntheticDetailPair : HttpMessageHandler {
     public int[] Codes = {200,200,200};
     public int Calls, Active, Peak, FirstFinished;
     public bool HoldFirst;
+    public int HoldUntil;
     readonly TaskCompletionSource<bool> sibling = new(TaskCreationOptions.RunContinuationsAsynchronously);
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) {
         int n = Interlocked.Increment(ref Calls);
@@ -948,6 +949,10 @@ public sealed class SyntheticDetailPair : HttpMessageHandler {
             if (request.Method != HttpMethod.Get || request.Content != null ||
                 request.RequestUri.Host != "management.azure.com" || request.Headers.Authorization.Scheme != "Bearer")
                 throw new InvalidOperationException();
+            if (HoldUntil > 0) {
+                if (n == HoldUntil) sibling.TrySetResult(true);
+                await sibling.Task.WaitAsync(TimeSpan.FromSeconds(5),ct).ConfigureAwait(false);
+            }
             if (HoldFirst && n==1) await sibling.Task.WaitAsync(TimeSpan.FromSeconds(5),ct).ConfigureAwait(false);
             Interlocked.CompareExchange(ref FirstFinished,n,0);
             if (Codes[n-1]==0) throw new HttpRequestException("SyntheticFailure");
@@ -982,6 +987,25 @@ public sealed class SyntheticDetailPair : HttpMessageHandler {
         $handler.FirstFinished | Should -Be 2
         $handler.Active | Should -Be 0
         Should -Invoke Get-ApimReadToken -ModuleName Arm-Client -Exactly -Times 1
+    }
+    It 'reads up to eight validated siblings and drains a throttled batch without publication' {
+        $pairRead.AdditionalIdentifiers = @('three','four','five','six','seven','eight' | ForEach-Object { @{userId=$_} })
+        $handler.Codes = @(200,200,200,200,200,200,200,200)
+        $handler.HoldUntil = 8
+        (Invoke-ApimInventoryRead @pairRead -Overrides @{MaxDetailConcurrency=8}).Status | Should -Be COMPLETE
+        $records.name | Should -BeExactly @('one','two','three','four','five','six','seven','eight')
+        $handler.Active | Should -Be 0
+        $handler.Calls | Should -Be 8
+        $handler.Peak | Should -Be 8
+        $handler.HoldUntil = 0
+        (Invoke-ApimInventoryRead @pairRead -Overrides @{MaxDetailConcurrency=4}).Code | Should -Be INVALID_INPUT
+        $handler.Calls | Should -Be 8
+        $handler.Codes = @(200,200,200,200,200,200,200,200,200,429,403,200,200,200,200,200)
+        (Invoke-ApimInventoryRead @pairRead -Overrides @{MaxDetailConcurrency=8}).Code | Should -Be RETRY_EXHAUSTED
+        $pairRead.ReadSession.ThrottleBlocked | Should -BeTrue
+        $handler.Active | Should -Be 0
+        $records | Should -BeNullOrEmpty
+        $handler.Calls | Should -Be 16
     }
     It 'rejects serial limits, discovery, duplicate or unsafe sibling bindings before auth' {
         (Invoke-ApimInventoryRead @pairRead -Overrides @{MaxDetailConcurrency=1}).Code | Should -Be INVALID_INPUT

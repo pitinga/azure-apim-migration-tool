@@ -184,7 +184,7 @@ function Get-ArmPage {
 }
 
 # Only asynchronous HTTP overlaps. The coordinator owns tokens, retries and results.
-function Get-ArmDetailPair {
+function Get-ArmDetailBatch {
     param($Client, [string[]] $Addresses, $Token, $Settings)
     $pending = [Collections.Generic.List[object]]::new()
     $pages = [Collections.Generic.List[object]]::new()
@@ -203,9 +203,10 @@ function Get-ArmDetailPair {
     }
     if ($failed) { throw 'Detail transport failed.' }
     # Never retry one sibling while another is throttled or has failed.
-    if ($pages[0].Status -ne 200 -and $pages[1].Status -ne 200) {
+    $rejected = @($pages | Where-Object { $_.Status -ne 200 })
+    if ($rejected.Count -gt 1) {
         if ($Client.ThrottleBlocked) { return @{Status=429;Failure=$Settings.Errors.RetryExhausted} }
-        return $pages[0]
+        return $rejected[0]
     }
     for ($i=0; $i -lt $pages.Count; $i++) {
         if ($pages[$i].Status -ne 200) {
@@ -214,7 +215,7 @@ function Get-ArmDetailPair {
             $Client.ThrottleBlocked = $false
         }
     }
-    return @{Status=200; Bodies=@($pages[0].Body,$pages[1].Body)}
+    return @{Status=200; Bodies=@($pages.Body)}
 }
 
 function ConvertFrom-ArmPage {
@@ -308,7 +309,8 @@ function Invoke-ApimInventoryRead {
         [hashtable] $TokenCache = $null,
         [object] $Overrides = @{},
         [object] $ReadSession = $null,
-        [hashtable] $SecondIdentifiers = $null
+        [hashtable] $SecondIdentifiers = $null,
+        [hashtable[]] $AdditionalIdentifiers = @()
     )
     $Data.Value = $null
     $settings = Get-ApimConfiguration -Overrides $Overrides
@@ -337,13 +339,23 @@ function Invoke-ApimInventoryRead {
         $path = Resolve-OperationPath $spec.Path $Identifiers
         $base = $settings.ArmEndpoint + $selected.Path + $path
         $address = $base + '?api-version=' + $catalog.ApiVersion
-        $second = $null
-        if ($null -ne $SecondIdentifiers) {
+        $batchAddresses = [Collections.Generic.List[string]]::new()
+        $batchAddresses.Add($address)
+        $siblings = @()
+        if ($null -ne $SecondIdentifiers) { $siblings += $SecondIdentifiers }
+        $siblings += $AdditionalIdentifiers
+        if ($siblings.Count) {
             if ($Operation -cne 'Detail' -or $spec.Shape -cne 'Singleton' -or $ownsClient -or
-                $settings.Limits.MaxDetailConcurrency -lt 2) { return $result }
-            $secondBase = $settings.ArmEndpoint + $selected.Path + (Resolve-OperationPath $spec.Path $SecondIdentifiers)
-            $second = $secondBase + '?api-version=' + $catalog.ApiVersion
-            if ($second -eq $address -or -not (Test-PageAddress -Address $second -Base $secondBase -Version $catalog.ApiVersion)) { return $result }
+                $siblings.Count + 1 -gt $settings.Limits.MaxDetailConcurrency -or
+                $siblings.Count + 1 -gt $settings.Limits.MaxPagesPerCollection) { return $result }
+            $unique = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+            [void]$unique.Add($address)
+            foreach ($sibling in $siblings) {
+                $siblingBase = $settings.ArmEndpoint + $selected.Path + (Resolve-OperationPath $spec.Path $sibling)
+                $siblingAddress = $siblingBase + '?api-version=' + $catalog.ApiVersion
+                if (-not $unique.Add($siblingAddress) -or -not (Test-PageAddress -Address $siblingAddress -Base $siblingBase -Version $catalog.ApiVersion)) { return $result }
+                $batchAddresses.Add($siblingAddress)
+            }
         }
         $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
         $records = [Collections.Generic.List[object]]::new()
@@ -368,8 +380,8 @@ function Invoke-ApimInventoryRead {
                 $token = Get-ApimReadToken -Subscription $selected.Subscription -PeerSubscription $peer.Subscription -TokenCache $TokenCache -Overrides $Overrides
             }
             $result.Code = $codes.TransportFailed
-            $page = if ($second) {
-                Get-ArmDetailPair -Client $client -Addresses @($address,$second) -Token $token -Settings $settings
+            $page = if ($siblings.Count) {
+                Get-ArmDetailBatch -Client $client -Addresses $batchAddresses.ToArray() -Token $token -Settings $settings
             } else { Get-ArmPage -Client $client -Address $address -Token $token -Settings $settings }
             $result.HttpStatus = $page.Status
             if ($page.Status -ne 200) {
@@ -385,7 +397,7 @@ function Invoke-ApimInventoryRead {
                 return $result
             }
             $result.Code = $codes.InvalidResponse
-            $bodies = if ($second) { $page.Bodies } else { $page.Body }
+            $bodies = if ($siblings.Count) { $page.Bodies } else { $page.Body }
             foreach ($body in $bodies) {
                 $batch = ConvertFrom-ArmPage -Body $body -Shape $spec.Shape -Pagination $catalog.Pagination
                 $records.AddRange([object[]]$batch.Items)

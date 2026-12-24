@@ -14,6 +14,19 @@ function Get-TuiItemDisplayName {
     return [string]$Item.LocalId
 }
 
+function Get-TuiQualifiedItemName {
+    param($Item, $SourceIndex)
+    $displayName = Get-TuiItemDisplayName $Item
+    $parentId = $Item.ParentId
+    for ($depth = 0; $depth -lt 4 -and $parentId -and $SourceIndex.ContainsKey($parentId); $depth++) {
+        $parent = $SourceIndex[$parentId]
+        $displayName = "$(Get-TuiItemDisplayName $parent) / $displayName"
+        if ($parent.Type -ceq 'Api') { break }
+        $parentId = $parent.ParentId
+    }
+    return $displayName
+}
+
 function Get-TuiExistingSelection {
     param([string] $Directory, $Settings, [string] $PairDigest)
     $selPath = [IO.Path]::Combine($Directory, $Settings.Files.Selection)
@@ -88,7 +101,7 @@ function New-ApimTuiSelectionState {
             $reason = 'ALL_APIS_SUBSCRIPTION'
         }
         $eligible = [string]::IsNullOrEmpty($reason)
-        $displayName = Get-TuiItemDisplayName $res
+        $displayName = Get-TuiQualifiedItemName $res $sourceIndex
         $items.Add([pscustomobject]@{
             ArmId               = $res.ArmId
             Type                = $res.Type

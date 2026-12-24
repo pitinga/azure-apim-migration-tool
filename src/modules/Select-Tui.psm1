@@ -52,7 +52,7 @@ function Format-ApimTuiScreen {
     if ($Width -lt 40 -or $Height -lt 12) {
         return (Format-TuiLine 'Resize terminal (40x12 minimum); q quits.' $Width)
     }
-    $w = $Width
+    $w = $Width - 1
     $h = $Height
     $selectedCount = 0
     foreach ($v in $State.SelectedMap.Values) { if ($v) { $selectedCount++ } }
@@ -65,10 +65,10 @@ function Format-ApimTuiScreen {
         if ($State.CursorIndex -lt 0) { $State.CursorIndex = 0 }
     }
 
-    $reserved = 7
+    $reserved = 8
     if ($null -ne $Preview) { $reserved += 1 }
     if (-not [string]::IsNullOrWhiteSpace($StatusMessage)) { $reserved += 1 }
-    $listRows = [Math]::Max(3, $h - $reserved)
+    $listRows = [Math]::Max(1, $h - $reserved)
     if ($State.CursorIndex -lt $State.ScrollOffset) { $State.ScrollOffset = $State.CursorIndex }
     if ($State.CursorIndex -ge ($State.ScrollOffset + $listRows)) { $State.ScrollOffset = $State.CursorIndex - $listRows + 1 }
 
@@ -88,8 +88,8 @@ function Format-ApimTuiScreen {
             $cursor = if ($i -eq $State.CursorIndex) { '>' } else { ' ' }
             $mark = if ($State.SelectedMap[$item.ArmId]) { '[x]' } else { '[ ]' }
             $badges = [Collections.Generic.List[string]]::new()
-            if (-not $item.Eligible) { $badges.Add($item.IneligibilityReason) }
-            $badges.Add($item.TargetStatus)
+            if (-not $item.Eligible) { $badges.Add($(if ($item.IneligibilityReason -ceq 'NO_WRITE_CONTRACT') { 'Write blocked' } else { $item.IneligibilityReason })) }
+            $badges.Add($(switch ($item.TargetStatus) { 'ID_OCCUPIED' { 'ID exists' } 'NOT_OBSERVED' { 'Not found' } default { 'Target unknown' } }))
             if ($item.HasDynamicPolicy) { $badges.Add('DYNAMIC') }
             $label = if ($item.DisplayName -and $item.DisplayName -ine $item.LocalId) { "$($item.DisplayName) ($($item.LocalId))" } else { $item.LocalId }
             $row = "$cursor $mark [$($item.Type)] [$($badges -join ', ')] $label"
@@ -104,10 +104,27 @@ function Format-ApimTuiScreen {
     if (-not [string]::IsNullOrWhiteSpace($StatusMessage)) {
         $lines.Add((Format-TuiLine "Status: $StatusMessage" $w))
     }
-    $lines.Add((Format-TuiLine 'Arrows Move [Space] Toggle [t] Type' $w))
-    $lines.Add((Format-TuiLine '[/] Filter [e] Eligible [a] SelectVis' $w))
-    $lines.Add((Format-TuiLine '[c] Clear [p] Review [s] Save [q] Quit' $w))
+    $lines.Add((Format-TuiLine 'Arrows Move [Space] Check [t] Type' $w))
+    $lines.Add((Format-TuiLine '[/] Search [e] Hide blocked' $w))
+    $lines.Add((Format-TuiLine '[a] Mark shown [c] Clear shown' $w))
+    $lines.Add((Format-TuiLine '[p] Review [s] Save [q] Quit' $w))
     return ($lines -join [Environment]::NewLine)
+}
+
+function Get-TuiFrameUpdate {
+    param([string] $Previous, [string] $Current, [bool] $Reset)
+    $escape = [string][char]27
+    if ($Reset) { return $escape + '[H' + $escape + '[J' + $Current }
+    $oldRows = $Previous.Split([string[]]@([Environment]::NewLine), [StringSplitOptions]::None)
+    $newRows = $Current.Split([string[]]@([Environment]::NewLine), [StringSplitOptions]::None)
+    $buffer = [Text.StringBuilder]::new()
+    for ($i = 0; $i -lt [Math]::Max($oldRows.Length, $newRows.Length); $i++) {
+        $old = if ($i -lt $oldRows.Length) { $oldRows[$i] } else { '' }
+        $new = if ($i -lt $newRows.Length) { $newRows[$i] } else { '' }
+        if ($old -ceq $new) { continue }
+        [void]$buffer.Append($escape).Append('[').Append($i + 1).Append(';1H').Append($escape).Append('[2K').Append($new)
+    }
+    return $buffer.ToString()
 }
 
 function Get-TuiConsoleSize {
@@ -129,7 +146,7 @@ function Invoke-ApimSelectionTui {
     param(
         [Parameter(Mandatory)][string] $Directory,
         [scriptblock] $ReadKey = { [Console]::ReadKey($true) },
-        [scriptblock] $WriteScreen = { param([string] $Text) [Console]::Out.Write(([char]27 + '[H' + [char]27 + '[J' + $Text)) },
+        [scriptblock] $WriteScreen,
         [scriptblock] $GetWindowSize = { @(Get-TuiConsoleSize) },
         [object] $Overrides = @{}
     )
@@ -137,11 +154,21 @@ function Invoke-ApimSelectionTui {
     $filterMode = $false
     $statusMsg = ''
     $preview = $null
+    $previousScreen = ''
+    $previousSize = ''
 
     while ($true) {
         $size = $GetWindowSize.InvokeReturnAsIs()
         $screen = Format-ApimTuiScreen -State $state -Width ([int]$size[0]) -Height ([int]$size[1]) -FilterMode:$filterMode -StatusMessage $statusMsg -Preview $preview
-        $null = $WriteScreen.Invoke($screen)
+        if ($null -ne $WriteScreen) {
+            $null = $WriteScreen.Invoke($screen)
+        } else {
+            $sizeKey = "$($size[0])x$($size[1])"
+            $update = Get-TuiFrameUpdate -Previous $previousScreen -Current $screen -Reset ($sizeKey -cne $previousSize)
+            if ($update.Length -gt 0) { [Console]::Out.Write($update) }
+            $previousScreen = $screen
+            $previousSize = $sizeKey
+        }
         try {
             $key = $ReadKey.InvokeReturnAsIs()
         } catch {

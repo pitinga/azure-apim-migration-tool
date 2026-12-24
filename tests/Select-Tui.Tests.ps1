@@ -416,6 +416,32 @@ Describe 'Select-Tui renderer and interactive loop' {
         $emptyScreen | Should -Match '\(no matching resources\)'
     }
 
+    It 'updates only changed rows and clears removed rows without a full-screen erase' {
+        InModuleScope Select-Tui {
+            $esc = [string][char]27
+            $nl = [Environment]::NewLine
+            $first = "Header${nl}> One${nl}  Two${nl}Footer"
+            $next = "Header${nl}  One${nl}> Two${nl}Footer"
+            Get-TuiFrameUpdate -Previous '' -Current $first -Reset $true | Should -BeExactly ($esc + '[H' + $esc + '[J' + $first)
+            Get-TuiFrameUpdate -Previous $first -Current $next -Reset $false | Should -BeExactly ($esc + '[2;1H' + $esc + '[2K  One' + $esc + '[3;1H' + $esc + '[2K> Two')
+            Get-TuiFrameUpdate -Previous 'Header' -Current "Header${nl}New" -Reset $false | Should -BeExactly ($esc + '[2;1H' + $esc + '[2KNew')
+            Get-TuiFrameUpdate -Previous $next -Current $next -Reset $false | Should -BeExactly ''
+            Get-TuiFrameUpdate -Previous $next -Current "Header${nl}  One" -Reset $false | Should -BeExactly ($esc + '[3;1H' + $esc + '[2K' + $esc + '[4;1H' + $esc + '[2K')
+        }
+    }
+
+    It 'qualifies policy labels with API and operation ownership' {
+        InModuleScope Select-TuiModel {
+            $api = @{ Type='Api'; LocalId='orders'; Metadata=@{'properties.displayName'='Orders API'}; ParentId=$null }
+            $op = @{ Type='Operation'; LocalId='get-orders'; Metadata=@{'properties.displayName'='Get Orders'}; ParentId='api' }
+            $index = @{ api=$api; op=$op }
+            $policy = @{ Type='ApiPolicy'; LocalId='policy'; Metadata=@{}; ParentId='api' }
+            Get-TuiQualifiedItemName $policy $index | Should -BeExactly 'Orders API / policy'
+            $policy.ParentId = 'op'
+            Get-TuiQualifiedItemName $policy $index | Should -BeExactly 'Orders API / Get Orders / policy'
+        }
+    }
+
     It 'keeps Unicode text elements intact within conservative terminal widths' {
         InModuleScope Select-Tui {
             $wide = [string][char]0x4E2D

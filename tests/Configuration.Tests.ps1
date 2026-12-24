@@ -36,7 +36,7 @@ Describe 'M1 inventory configuration' {
     }
 
     It 'accepts inclusive boundaries for <Name>' -ForEach @(
-        @{ Name='MaxDetailConcurrency'; Low=1; High=2 }
+        @{ Name='MaxDetailConcurrency'; Low=1; High=8 }
         @{ Name='MaxRetries'; Low=0; High=5 }
         @{ Name='RequestTimeoutSeconds'; Low=1; High=300 }
         @{ Name='MaxRetryDelaySeconds'; Low=1; High=300 }

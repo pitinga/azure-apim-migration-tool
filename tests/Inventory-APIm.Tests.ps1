@@ -548,6 +548,7 @@ Describe 'Inventory and GET transport integration' {
 Describe 'M4-5.3.3 ordered inventory detail consumption' {
     It 'handles <Case> without publishing unverified siblings' -ForEach @(
         @{Case='odd batch';Mode='pair';Limit=2;Calls=2;Complete=$true}
+        @{Case='larger batch';Mode='pair';Limit=8;Calls=1;Complete=$true}
         @{Case='serial';Mode='pair';Limit=1;Calls=3;Complete=$true}
         @{Case='missing response';Mode='short';Limit=2;Calls=1;Complete=$false}
         @{Case='swapped response';Mode='swap';Limit=2;Calls=1;Complete=$false}
@@ -567,6 +568,9 @@ Describe 'M4-5.3.3 ordered inventory detail consumption' {
                     $Data.Value=@($script:discovered | Where-Object { $_.name -eq $Identifiers.apiId })
                     if ($SecondIdentifiers -and $script:batchMode -ne 'short') {
                         $Data.Value += @($script:discovered | Where-Object { $_.name -eq $SecondIdentifiers.apiId })
+                        foreach ($extra in $AdditionalIdentifiers) {
+                            $Data.Value += @($script:discovered | Where-Object { $_.name -eq $extra.apiId })
+                        }
                         if ($script:batchMode -eq 'swap') { [array]::Reverse($Data.Value) }
                     }
                 }

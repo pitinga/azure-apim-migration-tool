@@ -150,3 +150,19 @@ The table is a qualification backlog, not authorization to run provider experime
 - **M4-5.4.3 — Independent review:** request review on the final draft PR head; triage actual findings and resolve relevant ones before closure. Request acceptance is not a completed review. Native terminal testing and bundled authorized non-production acceptance remain open.
 
 - Final native [CI run 51330040913](https://github.com/pitinga/azure-apim-migration-tool/actions/runs/51330040913), code commit `fabff3956dd417340926e3c6036628d190c50bd1`: Linux 450/450, Windows 437/450 (13 established skips), zero failures, package verified and PSSA zero findings on both runners. The 1 Linux-only miss and 20 Windows-only misses are disjoint, giving 5,443/5,443 combined commands (100%). Copilot returned insufficient quota rather than a substantive review; independent review and operator live acceptance remain open. Do not enable any of the eight candidate contracts.
+
+
+## M4-6 — Inventory throughput and operator-centered selection
+
+P0 remains absolute: ZERO AZURE DELETIONS, NO SOURCE MUTATIONS, NO OVERWRITES. No candidate write contract is enabled by this work.
+
+| Stage | Scope |
+|---|---|
+| M4-6.1 | Bounded asynchronous singleton-detail GET batches (1–8), ordered coordinator projection, no concurrent JSON writers, drain before retries and global throttle stop. Serial default until private provider validation. |
+| M4-6.2 | Incremental terminal row rendering, clear keyboard commands, readable target/write status and API parent labels. Apply the PowerShell Skills 0.4.0 TUI guidance. Native terminal acceptance remains required. |
+| M4-6.3 | Design API-root selection and mandatory closure in the planner, not just in the screen. Include operations, policies, schemas, revisions, tag descriptions, physical associations and required shared dependencies. Preserve existing selection envelopes or reject incompatible old selections explicitly. Missing, excluded, unqualified or ambiguous required items block the entire API. No silent partial migration. |
+| M4-6.4 | Human-readable user labels in volatile memory only. Show a clear unavailable label until a safe, explicit user-label resolution flow exists. No email/name persistence, diagnostic output or public evidence. |
+| M4-6.5 | Separate optional access migration (subscriptions, users and access relationships) from mandatory API completeness. Qualify target-specific logger mapping; do not infer identity or overwrite a logger. Treat release history and current revision activation separately; do not replay releases automatically. |
+| M4-6.6 | Synthetic regression, exact combined command coverage, security review and private operator validation. Compare 1/4/8 concurrency, completeness, throttling and native rendering. |
+
+An API release publishes or changes the current revision; it is not an ordinary additive copy. See [revisions](https://learn.microsoft.com/azure/api-management/api-management-revisions) and [release list](https://learn.microsoft.com/rest/api/apimanagement/api-release/list-by-service?view=rest-apimanagement-2024-05-01). No change to activation qualification. API ownership is distinct from shared dependencies and optional access. A root-only UI without corresponding planner and approval enforcement is insufficient. Existing child-scope gates must remain fail-closed throughout this work.

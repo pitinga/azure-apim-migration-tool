@@ -239,7 +239,7 @@ function Read-InventoryScope {
         if ($items -isnot [array] -or ($entry.Discovery.Shape -eq 'Singleton' -and $items.Count -ne 1)) { return $result }
         $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
         $projected = [Collections.Generic.List[object]]::new()
-        $prefetched = $null
+        $prefetched = [Collections.Generic.Queue[object]]::new()
         for ($index=0; $index -lt $items.Count; $index++) {
             $item = $items[$index]
             $result.Code = $errors.IdentityMismatch
@@ -278,23 +278,30 @@ function Read-InventoryScope {
             }
             $records = @($item)
             if ($null -ne $entry.Detail) {
-                if ($null -ne $prefetched) {
-                    $detail = @($prefetched)
-                    $prefetched = $null
+                if ($prefetched.Count) {
+                    $detail = @($prefetched.Dequeue())
                 } else {
                     $bindings = $route.Clone()
                     $pair = @{}
                     if ($entry.Detail.Path -match '/\{(\w+)\}$') {
                         $slot = $Matches[1]
                         $bindings[$slot] = $item['name']
-                        if ($read.ContainsKey('ReadSession') -and $settings.Limits.MaxDetailConcurrency -eq 2 -and
-                            $index + 1 -lt $items.Count -and $entry.Detail.Shape -ceq 'Singleton') {
-                            $next = $items[$index+1]
-                            if ((Test-ResourceIdentity -Record $next -Entry $entry -ServiceId $serviceId -Bindings $route) -and
-                                -not $seen.Contains($next['id']) -and $next['name'] -ne $item['name']) {
-                                $pair.SecondIdentifiers = $route.Clone()
-                                $pair.SecondIdentifiers[$slot] = $next['name']
+                        if ($read.ContainsKey('ReadSession') -and $settings.Limits.MaxDetailConcurrency -gt 1 -and
+                            $entry.Detail.Shape -ceq 'Singleton') {
+                            $limit = [Math]::Min($settings.Limits.MaxDetailConcurrency,$settings.Limits.MaxPagesPerCollection)
+                            $names = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+                            [void]$names.Add($item['name'])
+                            $additional = [Collections.Generic.List[hashtable]]::new()
+                            for ($j=$index+1; $j -lt $items.Count -and $j -lt $index+$limit; $j++) {
+                                $next = $items[$j]
+                                if (-not (Test-ResourceIdentity -Record $next -Entry $entry -ServiceId $serviceId -Bindings $route) -or
+                                    $seen.Contains($next['id']) -or -not $names.Add($next['name'])) { break }
+                                $nextBindings = $route.Clone()
+                                $nextBindings[$slot] = $next['name']
+                                if (-not $pair.Count) { $pair.SecondIdentifiers = $nextBindings }
+                                else { $additional.Add($nextBindings) }
                             }
+                            if ($additional.Count) { $pair.AdditionalIdentifiers = $additional.ToArray() }
                         }
                     }
                     $detail = $null
@@ -305,8 +312,10 @@ function Read-InventoryScope {
                         return $result
                     }
                     if ($pair.Count) {
-                        if ($detail -isnot [array] -or $detail.Count -ne 2) { return $result }
-                        $prefetched = $detail[1]
+                        $expected = 2
+                        if ($pair.ContainsKey('AdditionalIdentifiers')) { $expected += $pair.AdditionalIdentifiers.Count }
+                        if ($detail -isnot [array] -or $detail.Count -ne $expected) { return $result }
+                        for ($j=1; $j -lt $detail.Count; $j++) { $prefetched.Enqueue($detail[$j]) }
                         $detail = @($detail[0])
                     }
                 }
