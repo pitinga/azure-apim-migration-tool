@@ -51,7 +51,8 @@ function Invoke-ArmGuardedHttp {
         [securestring] $Token,
         [hashtable] $Headers = @{},
         [string] $Body = $null,
-        [switch] $RequireIfNoneMatch
+        [switch] $RequireIfNoneMatch,
+        [Collections.Generic.List[object]] $Pending
     )
     if (-not $Address.IsAbsoluteUri -or $Address.UserInfo -or $Address.Fragment -or
         -not [string]::Equals($Address.GetLeftPart([UriPartial]::Authority),(Get-ApimConfiguration).ArmEndpoint,[StringComparison]::Ordinal)) {
@@ -69,8 +70,8 @@ function Invoke-ArmGuardedHttp {
             throw 'P0 guard blocked path.'
         }
     }
-    $catalog = Get-ApimResourceCatalog
     if ($Method -ceq 'POST') {
+        $catalog = Get-ApimResourceCatalog
         foreach ($forbidden in $catalog.ForbiddenActions) {
             if ($Address.AbsolutePath -match "(?i)/$forbidden(?:/|\z)") { throw 'P0 guard blocked action.' }
         }
@@ -89,7 +90,6 @@ function Invoke-ArmGuardedHttp {
     if ($RequireIfNoneMatch -and -not $hasIfNoneMatch) { throw 'P0 guard missing precondition.' }
     if ($Method -ceq 'POST' -and -not [string]::IsNullOrEmpty($Body)) { throw 'P0 guard blocked body.' }
     $request = [Net.Http.HttpRequestMessage]::new($httpMethod, $Address)
-    $response = $null
     try {
         $request.Headers.Authorization = [Net.Http.Headers.AuthenticationHeaderValue]::new(
             'Bearer', [Net.NetworkCredential]::new('', $Token).Password)
@@ -97,7 +97,22 @@ function Invoke-ArmGuardedHttp {
         if ($Method -ceq 'PUT' -and $null -ne $Body) {
             $request.Content = [Net.Http.StringContent]::new($Body, [Text.UTF8Encoding]::new($false), 'application/json')
         }
-        $response = $Client.SendAsync($request).GetAwaiter().GetResult()
+        $task = $Client.SendAsync($request)
+        if ($null -ne $Pending) {
+            $Pending.Add(@{Request=$request; Task=$task})
+            $request = $null
+            return
+        }
+        return Receive-ArmResponse -Task $task
+    } finally {
+        if ($null -ne $request) { $request.Dispose() }
+    }
+}
+
+function Receive-ArmResponse {
+    param($Task)
+    $response = $Task.GetAwaiter().GetResult()
+    try {
         $page = @{ Status = [int]$response.StatusCode }
         if ($page.Status -in 200,201,202) {
             $page.Body = $response.Content.ReadAsStringAsync().GetAwaiter().GetResult()
@@ -107,8 +122,17 @@ function Invoke-ArmGuardedHttp {
                 if (-not [string]::IsNullOrWhiteSpace($errBody)) {
                     $errObj = ConvertFrom-Json -InputObject $errBody -AsHashtable -ErrorAction Stop
                     if ($errObj -is [System.Collections.IDictionary] -and $errObj.ContainsKey('error') -and $errObj['error'] -is [System.Collections.IDictionary] -and $errObj['error'].ContainsKey('code')) {
-                        $errCode = [string]$errObj['error']['code']
-                        if ($errCode -cmatch '\A[A-Za-z0-9_.-]{1,80}\z') { $page.ArmErrorCode = $errCode }
+                        $errCode = $errObj['error']['code']
+                        $diagnostic = (Get-ApimConfiguration).ArmDiagnostic
+                        $page.ArmErrorCode = $diagnostic.UnknownCode
+                        if ($errCode -is [string]) {
+                            foreach ($knownCode in $diagnostic.AllowedCodes) {
+                                if ([string]::Equals($errCode,$knownCode,[StringComparison]::Ordinal)) {
+                                    $page.ArmErrorCode = $knownCode
+                                    break
+                                }
+                            }
+                        }
                     }
                 }
             } catch { $null = $_ }
@@ -122,7 +146,6 @@ function Invoke-ArmGuardedHttp {
         return $page
     } finally {
         if ($null -ne $response) { $response.Dispose() }
-        $request.Dispose()
     }
 }
 
@@ -132,10 +155,11 @@ function Invoke-ArmPage {
 }
 
 function Get-ArmPage {
-    param($Client, $Address, $Token, $Settings)
+    param($Client, $Address, $Token, $Settings, $InitialPage = $null)
     $limits = $Settings.Limits
     for ($attempt = 0; ; $attempt++) {
-        $page = Invoke-ArmPage -Client $Client -Address $Address -Token $Token
+        $page = if ($attempt -eq 0 -and $null -ne $InitialPage) { $InitialPage }
+                else { Invoke-ArmPage -Client $Client -Address $Address -Token $Token }
         if ($page.Status -notin 429,500,502,503,504) { return $page }
         if ($attempt -ge $limits.MaxRetries) {
             $page.Failure = $Settings.Errors.RetryExhausted
@@ -157,6 +181,41 @@ function Get-ArmPage {
         }
         Start-Sleep -Seconds $delay
     }
+}
+
+# Only asynchronous HTTP overlaps. The coordinator owns tokens, retries and results.
+function Get-ArmDetailBatch {
+    param($Client, [string[]] $Addresses, $Token, $Settings)
+    $pending = [Collections.Generic.List[object]]::new()
+    $pages = [Collections.Generic.List[object]]::new()
+    $failed = $false
+    try {
+        foreach ($uri in $Addresses) {
+            Invoke-ArmGuardedHttp -Client $Client -Method GET -Address $uri -Token $Token -Pending $pending
+        }
+    } finally {
+        foreach ($work in $pending) {
+            try { $pages.Add((Receive-ArmResponse -Task $work.Task)) }
+            catch { $failed = $true }
+            finally { $work.Request.Dispose() }
+        }
+        if ($pages.Count -and $pages.Status -contains 429) { $Client.ThrottleBlocked = $true }
+    }
+    if ($failed) { throw 'Detail transport failed.' }
+    # Never retry one sibling while another is throttled or has failed.
+    $rejected = @($pages | Where-Object { $_.Status -ne 200 })
+    if ($rejected.Count -gt 1) {
+        if ($Client.ThrottleBlocked) { return @{Status=429;Failure=$Settings.Errors.RetryExhausted} }
+        return $rejected[0]
+    }
+    for ($i=0; $i -lt $pages.Count; $i++) {
+        if ($pages[$i].Status -ne 200) {
+            $pages[$i] = Get-ArmPage -Client $Client -Address $Addresses[$i] -Token $Token -Settings $Settings -InitialPage $pages[$i]
+            if ($pages[$i].Status -ne 200) { return $pages[$i] }
+            $Client.ThrottleBlocked = $false
+        }
+    }
+    return @{Status=200; Bodies=@($pages.Body)}
 }
 
 function ConvertFrom-ArmPage {
@@ -202,6 +261,34 @@ function Get-ArmHandler {
     return $handler
 }
 
+# A run-owned client, constructed only with the reviewed handler. No generic
+# HttpClient injection or process-global pool; credentials remain request-local.
+class ApimInventoryReadClient : System.Net.Http.HttpClient {
+    [bool] $ThrottleBlocked = $false
+
+    static [Net.Http.HttpMessageHandler] CreateReviewedHandler() {
+        return Get-ArmHandler
+    }
+
+    ApimInventoryReadClient([int] $TimeoutSeconds) : base([ApimInventoryReadClient]::CreateReviewedHandler()) {
+        $this.Timeout = [TimeSpan]::FromSeconds($TimeoutSeconds)
+    }
+}
+
+function Get-ApimInventoryReadSession {
+    <#
+    .SYNOPSIS
+        Constructs a run-owned read-only ARM client.
+    .DESCRIPTION
+        The caller owns disposal. The session holds no tokens or response bodies.
+        Do not share across concurrent inventory runs or use for writes.
+    #>
+    [OutputType([Net.Http.HttpClient])]
+    param([object] $Overrides = @{})
+    $settings = Get-ApimConfiguration -Overrides $Overrides
+    return [ApimInventoryReadClient]::new($settings.Limits.RequestTimeoutSeconds)
+}
+
 function Invoke-ApimInventoryRead {
     <#
     .SYNOPSIS
@@ -220,7 +307,10 @@ function Invoke-ApimInventoryRead {
         [string] $Operation = 'Discovery',
         [hashtable] $Identifiers = @{},
         [hashtable] $TokenCache = $null,
-        [object] $Overrides = @{}
+        [object] $Overrides = @{},
+        [object] $ReadSession = $null,
+        [hashtable] $SecondIdentifiers = $null,
+        [hashtable[]] $AdditionalIdentifiers = @()
     )
     $Data.Value = $null
     $settings = Get-ApimConfiguration -Overrides $Overrides
@@ -228,15 +318,17 @@ function Invoke-ApimInventoryRead {
     $codes = $settings.Errors
     $result = [pscustomobject]@{ Status = $states.Error; Code = $codes.InvalidInput; HttpStatus = $null; Pages = 0 }
     $client = $token = $null
+    $ownsClient = $null -eq $ReadSession
     try {
         $source = Resolve-ApimServiceIdentity $SourceResourceId
         $target = Resolve-ApimServiceIdentity $TargetResourceId
         if ($source.Path -eq $target.Path -or $Role -notmatch '\A(?:Source|Target)\z' -or
-            $Operation -cnotmatch '\A(?:Discovery|Detail)\z') { return $result }
+            $Operation -cnotmatch '\A(?:Discovery|Detail|Preflight)\z') { return $result }
         $selected, $peer = if ($Role -eq 'Source') { $source, $target } else { $target, $source }
         $catalog = Get-ApimResourceCatalog
         $requestedType = $ResourceType
-        $entry = $catalog.Resources.Where({ [string]::Equals($_.ResourceType,$requestedType,[StringComparison]::Ordinal) }, 'First') | Select-Object -First 1
+        $readEntries = @(if ($Operation -ceq 'Preflight') { $catalog.UserIdentityPreflight } else { $catalog.Resources })
+        $entry = $readEntries.Where({ [string]::Equals($_.ResourceType,$requestedType,[StringComparison]::Ordinal) }, 'First') | Select-Object -First 1
         if ($null -eq $entry -or $entry.AssessmentOnly -or $entry.ContractStatus -ne 'Documented' -or
             $null -eq $entry[$Operation] -or $catalog.Method -cne [Net.Http.HttpMethod]::Get.Method) {
             $result.Status = $states.NotImplemented
@@ -247,10 +339,34 @@ function Invoke-ApimInventoryRead {
         $path = Resolve-OperationPath $spec.Path $Identifiers
         $base = $settings.ArmEndpoint + $selected.Path + $path
         $address = $base + '?api-version=' + $catalog.ApiVersion
+        $batchAddresses = [Collections.Generic.List[string]]::new()
+        $batchAddresses.Add($address)
+        $siblings = @()
+        if ($null -ne $SecondIdentifiers) { $siblings += $SecondIdentifiers }
+        $siblings += $AdditionalIdentifiers
+        if ($siblings.Count) {
+            if ($Operation -cne 'Detail' -or $spec.Shape -cne 'Singleton' -or $ownsClient -or
+                $siblings.Count + 1 -gt $settings.Limits.MaxDetailConcurrency -or
+                $siblings.Count + 1 -gt $settings.Limits.MaxPagesPerCollection) { return $result }
+            $unique = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+            [void]$unique.Add($address)
+            foreach ($sibling in $siblings) {
+                $siblingBase = $settings.ArmEndpoint + $selected.Path + (Resolve-OperationPath $spec.Path $sibling)
+                $siblingAddress = $siblingBase + '?api-version=' + $catalog.ApiVersion
+                if (-not $unique.Add($siblingAddress) -or -not (Test-PageAddress -Address $siblingAddress -Base $siblingBase -Version $catalog.ApiVersion)) { return $result }
+                $batchAddresses.Add($siblingAddress)
+            }
+        }
         $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
         $records = [Collections.Generic.List[object]]::new()
-        $client = [Net.Http.HttpClient]::new((Get-ArmHandler))
-        $client.Timeout = [TimeSpan]::FromSeconds($settings.Limits.RequestTimeoutSeconds)
+        if ($ownsClient) {
+            $client = Get-ApimInventoryReadSession -Overrides $Overrides
+        } else {
+            if ($ReadSession.GetType() -ne [ApimInventoryReadClient] -or
+                $ReadSession.Timeout.TotalSeconds -ne $settings.Limits.RequestTimeoutSeconds) { return $result }
+            $client = $ReadSession
+        }
+        if ($client.ThrottleBlocked) { $result.Code = $codes.RetryExhausted; return $result }
         while ($address) {
             $result.HttpStatus = $null
             $result.Code = $codes.InvalidContinuation
@@ -264,9 +380,14 @@ function Invoke-ApimInventoryRead {
                 $token = Get-ApimReadToken -Subscription $selected.Subscription -PeerSubscription $peer.Subscription -TokenCache $TokenCache -Overrides $Overrides
             }
             $result.Code = $codes.TransportFailed
-            $page = Get-ArmPage -Client $client -Address $address -Token $token -Settings $settings
+            $page = if ($siblings.Count) {
+                Get-ArmDetailBatch -Client $client -Addresses $batchAddresses.ToArray() -Token $token -Settings $settings
+            } else { Get-ArmPage -Client $client -Address $address -Token $token -Settings $settings }
             $result.HttpStatus = $page.Status
             if ($page.Status -ne 200) {
+                # Never continue to another collection after an exhausted or unsafe
+                # throttle response. New inventories require a fresh operator run.
+                if ($page.Status -eq 429) { $client.ThrottleBlocked = $true }
                 $result.Code = $codes.HttpFailed
                 if ($page.ContainsKey("Failure")) { $result.Code = $page.Failure }
                 elseif ($page.Status -eq 401) { $result.Code = $codes.AuthenticationFailed; if (!$result.Pages) { $result.Status = $states.Denied } }
@@ -276,9 +397,12 @@ function Invoke-ApimInventoryRead {
                 return $result
             }
             $result.Code = $codes.InvalidResponse
-            $batch = ConvertFrom-ArmPage -Body $page.Body -Shape $spec.Shape -Pagination $catalog.Pagination
-            $records.AddRange([object[]]$batch.Items)
-            $result.Pages++
+            $bodies = if ($siblings.Count) { $page.Bodies } else { $page.Body }
+            foreach ($body in $bodies) {
+                $batch = ConvertFrom-ArmPage -Body $body -Shape $spec.Shape -Pagination $catalog.Pagination
+                $records.AddRange([object[]]$batch.Items)
+                $result.Pages++
+            }
             $result.Status = $states.Partial
             $address = $batch.Next
         }
@@ -289,8 +413,90 @@ function Invoke-ApimInventoryRead {
     } catch {
         return $result
     } finally {
-        if ($null -ne $client) { $client.Dispose() }
+        if ($ownsClient -and $null -ne $client) { $client.Dispose() }
         if ($null -ne $token) { $token.Dispose() }
+    }
+}
+
+function Test-AadTenantLabel {
+    param($Value)
+    if ($Value -isnot [string]) { return $false }
+    $id = [guid]::Empty
+    if ([guid]::TryParseExact($Value,'D',[ref]$id)) { return $id -ne [guid]::Empty }
+    return $Value -cmatch '\A(?i:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?i:[a-z]{2,63})\z'
+}
+
+function Get-AadProviderEvidence {
+    param($Record,[string] $ServiceId,$Contract,[switch] $Target)
+    if ($Record -isnot [System.Collections.IDictionary] -or
+        $Record['id'] -isnot [string] -or $Record['name'] -isnot [string] -or $Record['type'] -isnot [string] -or
+        -not [string]::Equals($Record['id'],($ServiceId + $Contract.Preflight.Path),[StringComparison]::OrdinalIgnoreCase) -or
+        -not [string]::Equals($Record['name'],$Contract.ProviderName,[StringComparison]::OrdinalIgnoreCase) -or
+        -not [string]::Equals($Record['type'],$Contract.ArmType,[StringComparison]::OrdinalIgnoreCase)) { return $null }
+    $props = $Record['properties']
+    if ($props -isnot [System.Collections.IDictionary] -or $props['type'] -isnot [string] -or
+        -not [string]::Equals($props['type'],$Contract.ProviderName,[StringComparison]::OrdinalIgnoreCase)) { return $null }
+    $appId = [guid]::Empty
+    if ($props['clientId'] -isnot [string] -or -not [guid]::TryParseExact($props['clientId'],'D',[ref]$appId) -or $appId -eq [guid]::Empty) { return $null }
+    $authority = $props['authority']
+    if ($authority -isnot [string] -or -not ([string[]]$Contract.AuthorityHosts).Contains($authority.ToLowerInvariant())) { return $null }
+    if ($Target -and ($props['clientLibrary'] -isnot [string] -or $Contract.TargetClientLibraries -cnotcontains $props['clientLibrary'])) { return $null }
+    # Without Graph or a trusted tenant mapping, do not resolve domain/GUID aliases
+    # or infer a user's tenant from an opaque identity ID.
+    $tenants = $props['allowedTenants']
+    if ($tenants -isnot [array] -or $tenants.Count -ne 1 -or -not (Test-AadTenantLabel $tenants[0])) { return $null }
+    $tenant = $tenants[0]
+    $signin = $props['signinTenant']
+    if ($null -ne $signin -and ($signin -isnot [string] -or
+        ($signin.Length -ne 0 -and -not [string]::Equals($signin,$tenant,[StringComparison]::OrdinalIgnoreCase)))) { return $null }
+    return @{ Tenant = $tenant.ToLowerInvariant(); Authority = $authority.ToLowerInvariant() }
+}
+
+function Get-ApimUserCreateBlockCode {
+    <#
+    .SYNOPSIS
+        Returns a fixed failure code or null for a candidate new user.
+    .DESCRIPTION
+        Reads only the cataloged Entra provider configuration on each side. Checks
+        configured single-tenant compatibility, not the user's actual tenant or login.
+        Never returns provider configuration, secrets or identifiers.
+    #>
+    [OutputType([string])]
+    param([string] $SourceResourceId,[string] $TargetResourceId,$Properties,[hashtable] $TokenCache = $null,[object] $Overrides = @{})
+    $settings = Get-ApimConfiguration -Overrides $Overrides
+    $codes = $settings.Errors
+    $contract = (Get-ApimResourceCatalog).UserIdentityPreflight
+    try {
+        if ($Properties -isnot [System.Collections.IDictionary]) { return $codes.InvalidUserIdentity }
+        if ($Properties.Contains('state') -and ($Properties['state'] -isnot [string] -or $contract.AllowedUserStates -cnotcontains $Properties['state'])) {
+            return $codes.UnsafeUserState
+        }
+        if (-not $Properties.Contains('identities')) { return $null }
+        $identities = $Properties['identities']
+        if ($identities -isnot [array]) { return $codes.InvalidUserIdentity }
+        $providers = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        foreach ($identity in $identities) {
+            if ($identity -isnot [System.Collections.IDictionary] -or $identity.psbase.Count -ne 2 -or
+                $identity['provider'] -isnot [string] -or $identity['id'] -isnot [string] -or
+                [string]::IsNullOrWhiteSpace($identity['id']) -or $identity['id'] -match '[\p{Cc}\p{Cf}]' -or
+                -not $providers.Add($identity['provider'])) { return $codes.InvalidUserIdentity }
+            if (-not [string]::Equals($identity['provider'],$contract.LocalProviderName,[StringComparison]::OrdinalIgnoreCase) -and
+                -not [string]::Equals($identity['provider'],$contract.ProviderName,[StringComparison]::OrdinalIgnoreCase)) { return $codes.IdentityProviderUnsupported }
+        }
+        if (-not $providers.Contains($contract.ProviderName)) { return $null }
+        $evidence = @{}
+        foreach ($role in 'Source','Target') {
+            $data = $null
+            $read = Invoke-ApimInventoryRead -SourceResourceId $SourceResourceId -TargetResourceId $TargetResourceId -Role $role -ResourceType $contract.ResourceType -Operation 'Preflight' -Data ([ref]$data) -TokenCache $TokenCache -Overrides $Overrides
+            if ($read.Status -cne $settings.CollectionStates.Complete -or @($data).Count -ne 1) { return $codes.IdentityProviderUnverified }
+            $serviceId = if ($role -ceq 'Source') { $SourceResourceId } else { $TargetResourceId }
+            $evidence[$role] = Get-AadProviderEvidence -Record $data[0] -ServiceId $serviceId -Contract $contract -Target:($role -ceq 'Target')
+            if ($null -eq $evidence[$role]) { return $codes.IdentityProviderUnverified }
+        }
+        if ($evidence.Source.Tenant -cne $evidence.Target.Tenant -or $evidence.Source.Authority -cne $evidence.Target.Authority) { return $codes.IdentityProviderMismatch }
+        return $null
+    } catch {
+        return $codes.IdentityProviderUnverified
     }
 }
 
@@ -336,7 +542,7 @@ function Invoke-ApimSecretRead {
     $settings = Get-ApimConfiguration -Overrides $Overrides
     $states = $settings.CollectionStates
     $codes = $settings.Errors
-    $result = [pscustomobject]@{ Status = $settings.Execution.Blocked; Code = $codes.P0GuardBlocked; HttpStatus = $null }
+    $result = [pscustomobject]@{ Status = $settings.Execution.Blocked; Code = $codes.P0GuardBlocked; HttpStatus = $null; ArmErrorCode = $null }
     $client = $token = $null
     try {
         $source = Resolve-ApimServiceIdentity $SourceResourceId
@@ -456,7 +662,7 @@ function Invoke-ApimTargetCreate {
             if ($contract.ResourceType -ceq 'Group' -and $Properties.ContainsKey('type') -and [string]$Properties['type'] -ieq 'system') {
                 return $result
             }
-            if ($contract.ResourceType -ceq 'ApiPolicy' -and (-not $Properties.ContainsKey('format') -or ([string]$Properties['format'] -cnotin 'rawxml','xml'))) {
+            if ($contract.ResourceType -cin 'ApiPolicy','OperationPolicy','ProductPolicy' -and (-not $Properties.ContainsKey('format') -or ([string]$Properties['format'] -cnotin 'rawxml','xml'))) {
                 return $result
             }
             if ($contract.ResourceType -ceq 'Api' -and $Properties.ContainsKey('apiType') -and [string]$Properties['apiType'] -ine 'http') {
@@ -472,6 +678,10 @@ function Invoke-ApimTargetCreate {
                 if ($Properties.ContainsKey('ownerId') -and [string]$Properties['ownerId'] -cnotmatch '\A/users/[A-Za-z0-9_.~@-]+\z') {
                     return $result
                 }
+            }
+            if ($contract.ResourceType -ceq 'User') {
+                $blockCode = Get-ApimUserCreateBlockCode -SourceResourceId $SourceResourceId -TargetResourceId $TargetResourceId -Properties $Properties -TokenCache $TokenCache -Overrides $Overrides
+                if ($blockCode) { $result.Code = $blockCode; return $result }
             }
             $bodyJson = ConvertTo-Json -InputObject @{ properties = $Properties } -Depth 16 -Compress -WarningAction Stop -ErrorAction Stop
         }
@@ -544,7 +754,7 @@ function Invoke-ApimTargetCreate {
         $result.Code = $codes.HttpFailed
         return $result
     } catch {
-        if ($null -eq $result.ArmErrorCode) { $result.ArmErrorCode = $_.Exception.GetType().Name }
+        if ($null -eq $result.ArmErrorCode) { $result.ArmErrorCode = $codes.TransportFailed }
         return $result
     } finally {
         if ($null -ne $client) { $client.Dispose() }
@@ -552,4 +762,4 @@ function Invoke-ApimTargetCreate {
     }
 }
 
-Export-ModuleMember -Function Invoke-ApimInventoryRead,Invoke-ApimSecretRead,Invoke-ApimTargetCreate
+Export-ModuleMember -Function Get-ApimInventoryReadSession,Get-ApimUserCreateBlockCode,Invoke-ApimInventoryRead,Invoke-ApimSecretRead,Invoke-ApimTargetCreate

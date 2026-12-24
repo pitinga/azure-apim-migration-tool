@@ -54,8 +54,30 @@ Describe 'Private storage boundaries' {
                 Get-WindowsOwnerId | Should -Match '^S-'
                 Get-WindowsAccessList $Folder | Should -Not -BeNullOrEmpty
                 Test-WindowsElevated | Should -BeOfType [bool]
+                $child = $Folder.CreateSubdirectory('native-acl')
+                $original = Get-WindowsAccessList $child
+                $acl = Get-WindowsAccessList $child
+                try {
+                    $owner = [Security.Principal.SecurityIdentifier]::new((Get-WindowsOwnerId))
+                    $acl.SetOwner($owner)
+                    $acl.SetAccessRuleProtection($true,$false)
+                    $allow = [Security.AccessControl.FileSystemAccessRule]::new($owner,'FullControl','ContainerInherit,ObjectInherit','None','Allow')
+                    $acl.AddAccessRule($allow)
+                    [IO.FileSystemAclExtensions]::SetAccessControl($child,$acl)
+                    { Assert-ApimPrivateAccess $child } | Should -Not -Throw
+                    $everyone = [Security.Principal.SecurityIdentifier]::new('S-1-1-0')
+                    $foreign = [Security.AccessControl.FileSystemAccessRule]::new($everyone,'ReadAndExecute','ContainerInherit,ObjectInherit','None','Allow')
+                    $acl.AddAccessRule($foreign)
+                    [IO.FileSystemAclExtensions]::SetAccessControl($child,$acl)
+                    { Assert-ApimPrivateAccess $child } | Should -Throw -ExpectedMessage 'Private permissions required.'
+                    $nested = $child.CreateSubdirectory('inherited')
+                    { Assert-ApimPrivateAccess $nested } | Should -Throw -ExpectedMessage 'Private permissions required.'
+                } finally {
+                    [IO.FileSystemAclExtensions]::SetAccessControl($child,$original)
+                }
             } else {
                 ({ Get-WindowsOwnerId } | Should -Throw -PassThru).Exception.GetBaseException() | Should -BeOfType ([PlatformNotSupportedException])
+                ({ Test-WindowsElevated } | Should -Throw -PassThru).Exception.GetBaseException() | Should -BeOfType ([PlatformNotSupportedException])
                 ({ Get-WindowsAccessList $Folder } | Should -Throw -PassThru).Exception.GetBaseException() | Should -BeOfType ([PlatformNotSupportedException])
             }
         }

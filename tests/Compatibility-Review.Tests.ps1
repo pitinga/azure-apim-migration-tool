@@ -181,4 +181,20 @@ Describe 'Selection compatibility evidence' {
         $pair.Target.capabilities.Sku='Consumption'
         (Get-ApimCompatibilityReview -Pair $pair -Review (Get-TestReview $pair @($a))).Items[0].TargetFeature | Should -Be UNSUPPORTED
     }
+
+    It 'flags Logger mapping requirements and excludes ApiRelease activation' {
+        $logger = Add-TestFixture -Body $pair.Source -Type Logger -Suffix '/loggers/l1'
+        $diag = Add-TestFixture -Body $pair.Source -Type ApiDiagnostic -Suffix '/apis/a/diagnostics/azuremonitor' -Parent '/apis/a'
+        $svcDiag = Add-TestFixture -Body $pair.Source -Type ServiceDiagnostic -Suffix '/diagnostics/azuremonitor'
+        $rel = Add-TestFixture -Body $pair.Source -Type ApiRelease -Suffix '/apis/a/releases/r1' -Parent '/apis/a'
+        $policy = Add-TestFixture -Body $pair.Source -Type ApiPolicy -Suffix '/apis/a/policies/policy' -Parent '/apis/a'
+        $review = Get-TestReview $pair @($logger,$diag,$svcDiag,$rel,$policy)
+        $policyRow = $review.Items | Where-Object SourceId -eq $policy.ArmId
+        $policyRow.Dependencies = @($logger.ArmId)
+        $result = Get-ApimCompatibilityReview -Pair $pair -Review $review
+        foreach ($id in $logger.ArmId,$diag.ArmId,$svcDiag.ArmId,$policy.ArmId) {
+            ($result.Items | Where-Object SourceId -eq $id).Reasons | Should -Contain TARGET_LOGGER_MAPPING_REQUIRED
+        }
+        ($result.Items | Where-Object SourceId -eq $rel.ArmId).Reasons | Should -Contain RELEASE_ACTIVATION_EXCLUDED
+    }
 }

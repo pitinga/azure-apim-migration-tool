@@ -295,7 +295,7 @@ function Write-ApimInventoryPair {
             if ([IO.Path]::Exists($paths[$role] + $config.Files.PendingSuffix)) { throw 'Pending output.' }
         }
     } catch {
-        if ($null -ne $OnErrorDetail) { $OnErrorDetail.Invoke($_.Exception.Message) }
+        if ($null -ne $OnErrorDetail) { $OnErrorDetail.Invoke($config.Errors.OutputFailed) }
         throw $config.Errors.OutputFailed
     }
 }

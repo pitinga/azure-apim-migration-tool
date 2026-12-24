@@ -47,4 +47,76 @@ function Get-ApimPlanningResourceIndex {
     return $index
 }
 
-Export-ModuleMember -Function Resolve-ApimServiceIdentity,Test-ApimResourceSegment,Get-ApimPlanningResourceIndex
+function Get-ApimApiBundleIndex {
+    <#
+    .SYNOPSIS
+        Maps physical API descendants and API/operation tag links to their owning API.
+    #>
+    param($SourceIndex,$Entries,$ServiceId,$Settings)
+    $owners = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $bundles = [Collections.Generic.Dictionary[string,object]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($item in $SourceIndex.Values) {
+        if ($item.Type -ceq 'Api') {
+            $bundles.Add($item.ArmId,[Collections.Generic.List[object]]::new())
+        }
+    }
+    foreach ($item in $SourceIndex.Values) {
+        if ($Entries[$item.Type].ParentType -in 'Service',$null) { continue }
+        $parentId = $item.ParentId
+        # Tag links are physically under a shared Tag, but owned by their API endpoint.
+        if ($item.Type -in $Settings.Planning.LinkTypes.ApiTag,$Settings.Planning.LinkTypes.OperationTag) {
+            $field = @($Entries[$item.Type].ReferenceFields.psbase.Keys)[0]
+            $parentId = $item.References[$field]
+            if (-not $parentId) { continue }
+            if (-not $parentId.StartsWith("$ServiceId/",[StringComparison]::OrdinalIgnoreCase)) {
+                $parentId = $ServiceId + $parentId
+            }
+        }
+        $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        while ($parentId -and $SourceIndex.ContainsKey($parentId) -and $seen.Add($parentId)) {
+            if ($bundles.ContainsKey($parentId)) {
+                $owners.Add($item.ArmId,$parentId)
+                $bundles[$parentId].Add($item)
+                break
+            }
+            $parent = $SourceIndex[$parentId]
+            if ($Entries[$parent.Type].ParentType -in 'Service',$null) { break }
+            $parentId = $parent.ParentId
+        }
+    }
+    return @{Owners=$owners;Bundles=$bundles}
+}
+
+function Get-ApimProductBundleIndex {
+    <#
+    .SYNOPSIS
+        Maps physical Product descendants and Product tag links to their owning Product.
+    #>
+    param($SourceIndex,$Entries,$ServiceId,$Settings)
+    $owners = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $bundles = [Collections.Generic.Dictionary[string,object]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($item in $SourceIndex.Values) {
+        if ($item.Type -ceq 'Product') {
+            $bundles.Add($item.ArmId,[Collections.Generic.List[object]]::new())
+        }
+    }
+    foreach ($item in $SourceIndex.Values) {
+        if ($Entries[$item.Type].ParentType -in 'Service',$null) { continue }
+        $parentId = $item.ParentId
+        if ($item.Type -ceq $Settings.Planning.LinkTypes.ProductTag) {
+            $field = @($Entries[$item.Type].ReferenceFields.psbase.Keys)[0]
+            $parentId = $item.References[$field]
+            if (-not $parentId) { continue }
+            if (-not $parentId.StartsWith("$ServiceId/",[StringComparison]::OrdinalIgnoreCase)) {
+                $parentId = $ServiceId + $parentId
+            }
+        }
+        if ($parentId -and $bundles.ContainsKey($parentId)) {
+            $owners.Add($item.ArmId,$parentId)
+            $bundles[$parentId].Add($item)
+        }
+    }
+    return @{Owners=$owners;Bundles=$bundles}
+}
+
+Export-ModuleMember -Function Resolve-ApimServiceIdentity,Test-ApimResourceSegment,Get-ApimPlanningResourceIndex,Get-ApimApiBundleIndex,Get-ApimProductBundleIndex

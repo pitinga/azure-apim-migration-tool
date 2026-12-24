@@ -163,7 +163,11 @@ function Invoke-ApimMigrationExecution {
         $writeByType = @{}
         foreach ($wc in $catalog.WriteContracts) { $writeByType[$wc.ResourceType] = $wc }
         $ordered = [Collections.Generic.List[hashtable]]::new()
-        for ($ord = 1; $ord -le 11; $ord++) {
+        $maxOrder = 0
+        foreach ($wc in $catalog.WriteContracts) {
+            if ([int]$wc.Order -gt $maxOrder) { $maxOrder = [int]$wc.Order }
+        }
+        for ($ord = 1; $ord -le $maxOrder; $ord++) {
             $bucket = @($preflight.PlanItems | Where-Object { [int]$_.Order -eq $ord })
             if ($bucket.Count -gt 1) {
                 $sorted = [Collections.Generic.SortedDictionary[string, hashtable]]::new([StringComparer]::OrdinalIgnoreCase)

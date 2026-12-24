@@ -33,6 +33,7 @@ The PowerShell 7.6 LTS line is the runtime target. The [Microsoft ARM versions i
 | IdentityKind, RelatedResourceType | ARM object, related-resource view, or revision summary; RelatedResourceType is set only for the related-resource view |
 | Discovery, Detail | Relative Path, Shape and Documentation; null means no verified/necessary operation in this catalog |
 | MetadataFields | Candidate exact scalar or validated leaf paths for private inventory; allow only after type and value validation |
+| SelectionLabelFields | Optional User private selection label paths included in MetadataFields by the catalog factory; excluded from offline reuse projection comparison, not from live source drift checks |
 | ReferenceFields | Candidate structured reference field to resource type; validate actual identity and scope |
 | RequiredFields | Additional project-required fields for useful discovery, on the combined list/detail result; absent or ambiguous fields cause an explicit completeness gap, even if an Azure contract permits omission |
 | MemoryOnlyFields | Illustrative known sensitive/unstructured fields excluded from persistent metadata and logs; not exhaustive and not permission to retrieve secrets |

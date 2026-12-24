@@ -13,6 +13,7 @@ Describe 'M1 inventory configuration' {
         $config.Mode | Should -BeExactly 'Inventory'
         $config.ArmEndpoint | Should -BeExactly 'https://management.azure.com'
         $config.Limits.RequestTimeoutSeconds | Should -Be 60
+        $config.Limits.MaxDetailConcurrency | Should -Be 1
         $config.Limits.MaxRetries | Should -Be 3
         $config.Limits.MaxRetryDelaySeconds | Should -Be 60
         $config.Limits.MaxPagesPerCollection | Should -Be 1000
@@ -24,7 +25,7 @@ Describe 'M1 inventory configuration' {
         $config.Files.Target | Should -BeExactly 'target.json'
         $config.Files.PrivateLog | Should -BeExactly 'migration-private.log'
         $config.Files.AiLog | Should -BeExactly 'migration-ai.jsonl'
-        $config.Schemas.Inventory | Should -Be 1
+        $config.Schemas.Inventory | Should -Be 2
         $config.Schemas.Event | Should -Be 1
         $config.Schemas.AiLog | Should -Be 1
         $config.CollectionStates.Values | Sort-Object | Should -Be @(
@@ -35,6 +36,7 @@ Describe 'M1 inventory configuration' {
     }
 
     It 'accepts inclusive boundaries for <Name>' -ForEach @(
+        @{ Name='MaxDetailConcurrency'; Low=1; High=8 }
         @{ Name='MaxRetries'; Low=0; High=5 }
         @{ Name='RequestTimeoutSeconds'; Low=1; High=300 }
         @{ Name='MaxRetryDelaySeconds'; Low=1; High=300 }
@@ -74,12 +76,16 @@ Describe 'M1 inventory configuration' {
         $options.maxretries = 2
         $first.Limits.MaxRetries | Should -Be 0
         { $first['Mode'] = 'Other' } | Should -Throw
-        foreach ($section in @('Limits','Schemas','Files','Planning','CollectionStates','Availability','CapabilityIssues','Events','Errors')) {
+        foreach ($section in @('Limits','Schemas','Files','Planning','CollectionStates','Availability','CapabilityIssues','Events','ArmDiagnostic','Errors')) {
             $map = $first[$section]
             $key = @($map.Keys)[0]
             { $map[$key] = 42 } | Should -Throw
         }
-        foreach ($listName in @('AccessEvidenceTypes','AccessEdgeKinds')) {
+        $first.ArmDiagnostic.AllowedCodes | Should -Contain InternalServerError
+        $first.ArmDiagnostic.UnknownCode | Should -BeExactly UNKNOWN_ARM_ERROR
+        { $first.ArmDiagnostic.AllowedCodes[0] = 'SyntheticCanary' } | Should -Throw
+        { Get-ApimConfiguration -Overrides @{ ArmDiagnostic = @{} } } | Should -Throw
+        foreach ($listName in @('AccessEvidenceTypes','AccessEdgeKinds','OptionalAccessTypes')) {
             $list = $first.Planning[$listName]
             $original = $list[0]
             { $list[0] = 'Mutated' } | Should -Throw
@@ -105,6 +111,8 @@ Describe 'M1 inventory configuration' {
         $config = Get-ApimConfiguration
         $config.Files.ExecutionApproval | Should -BeExactly 'execution-approval.json'
         $config.Schemas.ExecutionApproval | Should -Be 1
+        $config.Planning.Compatibility.LoggerMapping | Should -BeExactly 'TARGET_LOGGER_MAPPING_REQUIRED'
+        $config.Planning.Compatibility.ReleaseActivation | Should -BeExactly 'RELEASE_ACTIVATION_EXCLUDED'
         $config.Execution.ApprovalDecision | Should -BeExactly 'APPROVE_EXECUTION_ADDITIVE_ONLY'
         $config.Execution.ApprovalDecision | Should -Not -BeExactly $config.Planning.ApprovalDecision
         $config.Execution.ApprovalScope | Should -BeExactly 'EXECUTION_ADDITIVE_ONLY'

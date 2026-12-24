@@ -215,6 +215,12 @@ Describe 'M3-5 Execute-Migration-APIm additive execution engine' {
         $rPart.Remaining | Should -Be 7
         $rPart.StoppedTargetId | Should -BeExactly "$($script:targetId)/apis/api-1"
         Should -Invoke Invoke-ApimTargetCreate -ModuleName Execute-Migration-APIm -Times 5 -Exactly
+        Mock -ModuleName Execute-Migration-APIm Invoke-ApimTargetCreate {
+            return [pscustomobject]@{ Status = 'UNCERTAIN'; Code = 'UNCERTAIN_WRITE_OUTCOME' }
+        }
+        $noHttp = Invoke-ApimMigrationExecution -InventoryDirectory $invDir -LogDirectory (Get-TempExecDir)
+        $noHttp.Status | Should -BeExactly 'UNCERTAIN'
+        $noHttp.PSObject.Properties['HttpStatus'] | Should -BeNullOrEmpty
     }
 
     It 'aborts safely and closes handles whenever audit writes or close fail across lifecycle stages' {
@@ -355,9 +361,10 @@ Describe 'M3-5 Execute-Migration-APIm additive execution engine' {
     It 'reports safe HttpStatus and ArmErrorCode on UNCERTAIN_WRITE_OUTCOME without leaking error message body' {
         Import-Module "$PSScriptRoot/../src/modules/Arm-Client.psm1" -Force
         class ExecErrorArmHandler : System.Net.Http.HttpMessageHandler {
+            [string] $ErrorCode = 'InternalServerError'
             [System.Threading.Tasks.Task[System.Net.Http.HttpResponseMessage]] SendAsync([System.Net.Http.HttpRequestMessage]$req, [System.Threading.CancellationToken]$ct) {
                 $resp = [System.Net.Http.HttpResponseMessage]::new([System.Net.HttpStatusCode]::InternalServerError)
-                $resp.Content = [System.Net.Http.StringContent]::new('{"error":{"code":"InternalServerError","message":"SyntheticSecretValue"}}', [Text.Encoding]::UTF8, 'application/json')
+                $resp.Content = [System.Net.Http.StringContent]::new(('{"error":{"code":"' + $this.ErrorCode + '","message":"SyntheticSecretValue"}}'), [Text.Encoding]::UTF8, 'application/json')
                 return [System.Threading.Tasks.Task]::FromResult($resp)
             }
         }
@@ -394,5 +401,22 @@ Describe 'M3-5 Execute-Migration-APIm additive execution engine' {
         ($msgs -join "`n") | Should -Match 'ERROR:\[Execute\] User stopped: status=UNCERTAIN code=UNCERTAIN_WRITE_OUTCOME http=500 armError=InternalServerError'
         ($msgs -join "`n") | Should -Not -Match 'SyntheticSecretValue'
         (Get-Content -Raw -LiteralPath (Join-Path $logDir 'migration-private.log')) | Should -Not -Match 'SyntheticSecretValue'
+        Mock -ModuleName Arm-Client Get-ArmHandler {
+            $handler = [ExecErrorArmHandler]::new()
+            $handler.ErrorCode = 'SyntheticSecretValue'
+            return $handler
+        }
+        $wr = Invoke-ApimTargetCreate -SourceResourceId $script:sourceId -TargetResourceId $script:targetId -ResourceType 'User' -Identifiers @{ userId = 'u-500' } -PlanItem $planItem -Properties @{ email = 'u@example.com'; firstName = 'U'; lastName = 'Five' }
+        $wr.ArmErrorCode | Should -BeExactly 'UNKNOWN_ARM_ERROR'
+        $msgs.Clear()
+        $logDir = Get-TempExecDir
+        $res = Invoke-ApimMigrationExecution -InventoryDirectory $invDir -LogDirectory $logDir -OnProgress { param($lvl, $msg) $msgs.Add("$lvl`:$msg") }
+        $res.ArmErrorCode | Should -BeExactly 'UNKNOWN_ARM_ERROR'
+        ($msgs -join "`n") | Should -Match 'armError=UNKNOWN_ARM_ERROR'
+        ($msgs -join "`n") | Should -Not -Match 'SyntheticSecretValue'
+        ($res | ConvertTo-Json) | Should -Not -Match 'SyntheticSecretValue'
+        foreach ($log in 'migration-private.log','migration-ai.jsonl') {
+            (Get-Content -Raw -LiteralPath (Join-Path $logDir $log)) | Should -Not -Match 'SyntheticSecretValue'
+        }
     }
 }

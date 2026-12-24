@@ -591,6 +591,13 @@ Describe 'M3-2 P0 pre-execution transport guard' {
         Mock -ModuleName Arm-Client Invoke-ArmGuardedHttp { @{ Status = 200; Body = '{"primaryKey":"SyntheticK1","secondaryKey":"SyntheticK2"}' } }
         (Invoke-ApimSecretRead -SourceResourceId $sourceId -TargetResourceId $targetId -Role Target -ActionId SubscriptionListSecrets -Mode Validate -Identifiers @{ sid = 's1' } -Data ([ref]$data)).Status | Should -BeExactly 'COMPLETE'
 
+        Mock -ModuleName Arm-Client Invoke-ArmGuardedHttp { @{ Status = 403; Body = ''; ArmErrorCode = 'AuthorizationFailed' } }
+        $denied = Invoke-ApimSecretRead -SourceResourceId $sourceId -TargetResourceId $targetId -Role Source -ActionId SubscriptionListSecrets -Mode Execute -Identifiers @{ sid = 's1' } -Data ([ref]$data)
+        $denied.Status | Should -BeExactly 'DENIED'
+        $denied.Code | Should -BeExactly 'ACCESS_DENIED'
+        $denied.ArmErrorCode | Should -BeExactly 'AuthorizationFailed'
+        $data | Should -BeNullOrEmpty
+
         foreach ($case in @(
             @{ Http = 401; Code = 'AUTHENTICATION_FAILED' }
             @{ Http = 403; Code = 'ACCESS_DENIED' }
@@ -635,13 +642,14 @@ public sealed class SyntheticLroArmHandler : System.Net.Http.HttpMessageHandler 
     public string Method, IfNoneMatch, AsyncHeader, LocationHeader, RetrySeconds;
     public int ResponseCode = 201;
     public bool HasContent;
+    public string ResponseBody = "{\"name\":\"p1\"}";
     protected override System.Threading.Tasks.Task<System.Net.Http.HttpResponseMessage> SendAsync(
         System.Net.Http.HttpRequestMessage request, System.Threading.CancellationToken cancellationToken) {
         Method = request.Method.Method;
         HasContent = request.Content != null;
         IfNoneMatch = request.Headers.Contains("If-None-Match") ? string.Join(",", request.Headers.GetValues("If-None-Match")) : null;
         var resp = new System.Net.Http.HttpResponseMessage((System.Net.HttpStatusCode)ResponseCode);
-        resp.Content = new System.Net.Http.StringContent("{\"name\":\"p1\"}");
+        resp.Content = new System.Net.Http.StringContent(ResponseBody);
         if (!string.IsNullOrEmpty(AsyncHeader)) { resp.Headers.TryAddWithoutValidation("Azure-AsyncOperation", AsyncHeader); }
         if (!string.IsNullOrEmpty(LocationHeader)) { resp.Headers.Location = new System.Uri(LocationHeader); }
         if (!string.IsNullOrEmpty(RetrySeconds)) { resp.Headers.TryAddWithoutValidation("Retry-After", RetrySeconds); }
@@ -670,10 +678,368 @@ public sealed class SyntheticLroArmHandler : System.Net.Http.HttpMessageHandler 
                 $handler.LocationHeader = 'https://management.azure.com/ops/2'
                 $resLoc = Invoke-ArmGuardedHttp -Client $client -Method 'PUT' -Address $uri -Token $token -Headers @{ 'If-None-Match' = '*' } -Body '{"properties":{"displayName":"P1"}}' -RequireIfNoneMatch
                 $resLoc.AsyncOperation | Should -BeExactly 'https://management.azure.com/ops/2'
+                $handler.ResponseCode = 502
+                $handler.ResponseBody = 'not-json-SyntheticSecret'
+                $bad = Invoke-ArmGuardedHttp -Client $client -Method 'PUT' -Address $uri -Token $token -Headers @{ 'If-None-Match' = '*' } -Body '{}' -RequireIfNoneMatch
+                $bad.Status | Should -Be 502
+                $bad.ContainsKey('ArmErrorCode') | Should -BeFalse
+                ($bad | ConvertTo-Json) | Should -Not -Match 'SyntheticSecret'
+                foreach ($codeJson in '"SyntheticSecretErrorCode"','"internalservererror"','"InternalServerError\u200B"','["InternalServerError"]','null') {
+                    $handler.ResponseBody = '{"error":{"code":' + $codeJson + ',"message":"SyntheticSecret"}}'
+                    $unknown = Invoke-ArmGuardedHttp -Client $client -Method 'PUT' -Address $uri -Token $token -Headers @{ 'If-None-Match' = '*' } -Body '{}' -RequireIfNoneMatch
+                    $unknown.Status | Should -Be 502
+                    $unknown.ArmErrorCode | Should -BeExactly 'UNKNOWN_ARM_ERROR'
+                    ($unknown | ConvertTo-Json) | Should -Not -Match 'SyntheticSecret'
+                }
             } finally {
                 $client.Dispose()
                 $token.Dispose()
             }
         }
+    }
+}
+
+Describe 'M4-5 Entra configuration and user create safety' {
+    BeforeEach {
+        $script:src = '/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/demo/providers/Microsoft.ApiManagement/service/source-demo'
+        $script:dst = $src.Replace('11111111','22222222').Replace('source-demo','target-demo')
+        $script:requests = [Collections.Generic.List[hashtable]]::new()
+        $tenant = '33333333-3333-3333-3333-333333333333'
+        $script:policies = @{
+            Source = @{ id="$src/identityProviders/Aad"; name='Aad'; type='Microsoft.ApiManagement/service/identityProviders'; properties=@{ type='aad'; authority='login.microsoftonline.com'; clientId='44444444-4444-4444-4444-444444444444'; clientLibrary='ADAL'; allowedTenants=@($tenant) } }
+            Target = @{ id="$dst/identityProviders/Aad"; name='Aad'; type='Microsoft.ApiManagement/service/identityProviders'; properties=@{ type='aad'; authority='login.microsoftonline.com'; clientId='55555555-5555-5555-5555-555555555555'; clientLibrary='MSAL-2'; allowedTenants=@($tenant); signinTenant=$tenant; clientSecret='SyntheticSecretMustNotLeak' } }
+        }
+        $script:statusOverride = $null
+        $script:props = @{ email='synthetic@example.invalid'; firstName='Sample'; lastName='User'; state='active'; identities=@(@{ provider='Aad'; id='SyntheticOpaqueId' }) }
+        $script:writeArgs = @{ SourceResourceId=$src; TargetResourceId=$dst; ResourceType='User'; Identifiers=@{userId='u1'}; PlanItem=@{Approved=$true;PreflightVerified=$true;Decision='APPROVE_EXECUTION_ADDITIVE_ONLY';Action='Create';ResourceType='User';TargetArmId="$dst/users/u1"}; Properties=$props; Overrides=@{MaxRetries=0} }
+        Mock -ModuleName Arm-Client Get-ApimReadToken { [Net.NetworkCredential]::new('', 'SyntheticToken').SecurePassword }
+        Mock -ModuleName Arm-Client Invoke-ArmGuardedHttp {
+            $script:requests.Add(@{ Method=$Method; Address=$Address.ToString(); Body=$Body; Headers=$Headers })
+            if ($Method -ceq 'PUT') { return @{ Status=201; Body='{}' } }
+            if ($script:statusOverride) { return @{ Status=$script:statusOverride; Body='{}' } }
+            $role = if ($Address.AbsolutePath -match '/source-demo/') { 'Source' } else { 'Target' }
+            return @{ Status=200; Body=($script:policies[$role] | ConvertTo-Json -Depth 10 -Compress) }
+        }
+    }
+
+    It 'checks only pinned singleton GET routes on each side before a user PUT with unchanged identity' {
+        $result = Invoke-ApimTargetCreate @writeArgs
+        $result.Status | Should -BeExactly CREATED
+        $requests.Count | Should -Be 3
+        @($requests.Method) | Should -BeExactly @('GET','GET','PUT')
+        $requests[0].Address | Should -BeExactly "https://management.azure.com$src/identityProviders/aad?api-version=2024-05-01"
+        $requests[1].Address | Should -BeExactly "https://management.azure.com$dst/identityProviders/aad?api-version=2024-05-01"
+        $requests[2].Address | Should -BeExactly "https://management.azure.com$dst/users/u1?notify=false&api-version=2024-05-01"
+        $requests[2].Headers['If-None-Match'] | Should -BeExactly '*'
+        ($requests[2].Body | ConvertFrom-Json).properties.identities[0].id | Should -BeExactly 'SyntheticOpaqueId'
+        ($result | ConvertTo-Json) | Should -Not -Match 'Synthetic|33333333|44444444|55555555'
+        $requests[2].Body | Should -Not -Match 'SyntheticSecretMustNotLeak|33333333|55555555'
+    }
+
+    It 'allows a domain tenant label when both sides use the identical label' {
+        foreach ($role in 'Source','Target') {
+            $policies[$role].properties.allowedTenants = @('tenant.example.invalid')
+            $policies[$role].properties.signinTenant = 'TENANT.EXAMPLE.INVALID'
+        }
+        (Invoke-ApimTargetCreate @writeArgs).Status | Should -BeExactly CREATED
+    }
+
+    It 'does not extend inventory discovery or provider write/secret routes' {
+        $d = $null
+        $argsRead = @{ SourceResourceId=$src; TargetResourceId=$dst; Role='Target'; ResourceType='AadIdentityProvider'; Data=[ref]$d }
+        (Invoke-ApimInventoryRead @argsRead).Code | Should -Be UNVERIFIED_OPERATION
+        (Invoke-ApimInventoryRead @argsRead -Operation Preflight -Identifiers @{extra='aad'}).Code | Should -Be INVALID_INPUT
+        $argsRead.ResourceType = 'User'
+        (Invoke-ApimInventoryRead @argsRead -Operation Preflight).Code | Should -Be UNVERIFIED_OPERATION
+        $argsRead.ResourceType = 'AadIdentityProvider'
+        (Invoke-ApimInventoryRead @argsRead -Operation Preflight).Status | Should -Be COMPLETE
+        $requests.Count | Should -Be 1
+        $requests[0].Method | Should -BeExactly GET
+    }
+
+    It 'blocks destructive or unknown user states and malformed or unsupported identities before any transport' {
+        (Get-ApimUserCreateBlockCode -SourceResourceId $src -TargetResourceId $dst -Properties $null) | Should -BeExactly INVALID_USER_IDENTITY
+        foreach ($state in 'deleted','DELETED','unknown',42,$null) {
+            $props.state = $state
+            (Invoke-ApimTargetCreate @writeArgs).Code | Should -BeExactly UNSAFE_USER_STATE
+        }
+        $props.state = 'active'
+        foreach ($invalid in @(
+            @{ identities = $null }, @{ identities = 'Aad' }, @{ identities = @('Aad') },
+            @{ identities = @(@{provider='Aad';id=42}) }, @{ identities = @(@{provider='Aad';id=''}) },
+            @{ identities = @(@{provider='Aad';id='opaque';extra='bad'}) },
+            @{ identities = @(@{provider='Aad';id='opaque'},@{provider='aad';id='other'}) }
+        )) {
+            $props.identities = $invalid.identities
+            (Invoke-ApimTargetCreate @writeArgs).Code | Should -BeExactly INVALID_USER_IDENTITY
+        }
+        $props.identities = @(@{provider='AadB2C';id='opaque'})
+        (Invoke-ApimTargetCreate @writeArgs).Code | Should -BeExactly IDENTITY_PROVIDER_UNSUPPORTED
+        $requests.Count | Should -Be 0
+        Should -Invoke Get-ApimReadToken -ModuleName Arm-Client -Times 0 -Exactly
+    }
+
+    It 'allows Basic or absent identities and only the safe existing user states without provider reads' {
+        foreach ($state in 'active','blocked','pending') {
+            $props.state = $state
+            $props.identities = @(@{provider='Basic';id='opaque'})
+            (Invoke-ApimTargetCreate @writeArgs).Status | Should -BeExactly CREATED
+        }
+        $props.Remove('identities')
+        (Invoke-ApimTargetCreate @writeArgs).Status | Should -BeExactly CREATED
+        $props.identities = @()
+        (Invoke-ApimTargetCreate @writeArgs).Status | Should -BeExactly CREATED
+        @($requests | Where-Object Method -NE 'PUT').Count | Should -Be 0
+    }
+
+    It 'blocks absent, denied, throttled or failed provider GET before any PUT' {
+        foreach ($code in 401,403,404,429,502) {
+            $script:statusOverride = $code
+            $result = Invoke-ApimTargetCreate @writeArgs
+            $result.Status | Should -BeExactly BLOCKED
+            $result.Code | Should -BeExactly IDENTITY_PROVIDER_UNVERIFIED
+        }
+        $requests.Count | Should -Be 5
+        @($requests | Where-Object Method -NE 'GET').Count | Should -Be 0
+    }
+
+    It 'rejects provider metadata that is incomplete, mismatched or ambiguous before PUT' {
+        $original = $policies.Target | ConvertTo-Json -Depth 10 -Compress
+        foreach ($case in @(
+            @{ field='id'; value="$src/identityProviders/Aad"; outer=$true },
+            @{ field='name'; value='Google'; outer=$true },
+            @{ field='type'; value='Microsoft.ApiManagement/service/authorizationProviders'; outer=$true },
+            @{ field='properties'; value='invalid'; outer=$true },
+            @{ field='type'; value='aadB2C'; outer=$false },
+            @{ field='clientId'; value='invalid'; outer=$false },
+            @{ field='clientId'; value='00000000-0000-0000-0000-000000000000'; outer=$false },
+            @{ field='authority'; value='https://login.microsoftonline.com'; outer=$false },
+            @{ field='clientLibrary'; value='ADAL'; outer=$false },
+            @{ field='allowedTenants'; value=@(); outer=$false },
+            @{ field='allowedTenants'; value=@('common'); outer=$false },
+            @{ field='allowedTenants'; value=@(42); outer=$false },
+            @{ field='allowedTenants'; value=@('00000000-0000-0000-0000-000000000000'); outer=$false },
+            @{ field='allowedTenants'; value=@('a.example.invalid','b.example.invalid'); outer=$false },
+            @{ field='signinTenant'; value='different.example.invalid'; outer=$false },
+            @{ field='signinTenant'; value=42; outer=$false }
+        )) {
+            $policies.Target = ConvertFrom-Json $original -AsHashtable
+            if ($case.outer) { $policies.Target[$case.field] = $case.value } else { $policies.Target.properties[$case.field] = $case.value }
+            (Invoke-ApimTargetCreate @writeArgs).Code | Should -BeExactly IDENTITY_PROVIDER_UNVERIFIED
+        }
+        $policies.Target = ConvertFrom-Json $original -AsHashtable
+        $policies.Target.properties.allowedTenants = @('66666666-6666-6666-6666-666666666666')
+        $policies.Target.properties.signinTenant = $policies.Target.properties.allowedTenants[0]
+        (Invoke-ApimTargetCreate @writeArgs).Code | Should -BeExactly IDENTITY_PROVIDER_MISMATCH
+        $policies.Target = ConvertFrom-Json $original -AsHashtable
+        $policies.Target.properties.authority = 'login.windows.net'
+        (Invoke-ApimTargetCreate @writeArgs).Code | Should -BeExactly IDENTITY_PROVIDER_MISMATCH
+        @($requests | Where-Object Method -NE 'GET').Count | Should -Be 0
+    }
+
+    It 'fails closed on an unexpected provider read exception' {
+        Mock -ModuleName Arm-Client Invoke-ApimInventoryRead { throw 'SyntheticPrivateCanary' }
+        $result = Invoke-ApimTargetCreate @writeArgs
+        $result.Code | Should -BeExactly IDENTITY_PROVIDER_UNVERIFIED
+        ($result | ConvertTo-Json) | Should -Not -Match 'SyntheticPrivateCanary'
+        $requests.Count | Should -Be 0
+    }
+}
+
+Describe 'M4-5.3 run-owned read transport' {
+    BeforeEach {
+        $src = '/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/demo/providers/Microsoft.ApiManagement/service/source-demo'
+        $dst = $src.Replace('11111111','22222222').Replace('source-demo','target-demo')
+        $data = $null
+        $script:read = @{SourceResourceId=$src;TargetResourceId=$dst;Role='Source';ResourceType='User';Data=[ref]$data;Overrides=@{MaxRetries=0}}
+        Mock -ModuleName Arm-Client Get-ApimReadToken { [Net.NetworkCredential]::new('','SyntheticToken').SecurePassword }
+        Mock -ModuleName Arm-Client Invoke-ArmPage { @{Status=200;Body='{"value":[]}'} }
+    }
+
+    It 'reuses a single guarded client across the two roles, with fresh request tokens' {
+        $session = Get-ApimInventoryReadSession -Overrides $read.Overrides
+        $read.ReadSession = $session
+        try {
+            foreach ($role in 'Source','Target','Source') {
+                $read.Role = $role
+                (Invoke-ApimInventoryRead @read).Status | Should -BeExactly COMPLETE
+                $data.Count | Should -Be 0
+            }
+            Should -Invoke Invoke-ArmPage -ModuleName Arm-Client -Times 3 -Exactly -ParameterFilter { [object]::ReferenceEquals($Client,$session) }
+            Should -Invoke Get-ApimReadToken -ModuleName Arm-Client -Times 3 -Exactly
+        } finally { $session.Dispose() }
+    }
+
+    It 'blocks all later collections after terminal throttling without additional token or HTTP acquisition' {
+        $session = Get-ApimInventoryReadSession -Overrides $read.Overrides
+        $read.ReadSession = $session
+        Mock -ModuleName Arm-Client Invoke-ArmPage { @{Status=429;Delay=[Net.Http.Headers.RetryConditionHeaderValue]::Parse('120')} }
+        try {
+            (Invoke-ApimInventoryRead @read).Code | Should -BeExactly RETRY_EXHAUSTED
+            $read.Role = 'Target'
+            $data = 'stale'
+            (Invoke-ApimInventoryRead @read).Code | Should -BeExactly RETRY_EXHAUSTED
+            $data | Should -BeNullOrEmpty
+            Should -Invoke Invoke-ArmPage -ModuleName Arm-Client -Times 1 -Exactly
+            Should -Invoke Get-ApimReadToken -ModuleName Arm-Client -Times 1 -Exactly
+        } finally { $session.Dispose() }
+    }
+
+    It 'refuses arbitrary injected HTTP clients at the module boundary' {
+        $client = [Net.Http.HttpClient]::new()
+        $read.ReadSession = $client
+        try {
+            (Invoke-ApimInventoryRead @read).Code | Should -BeExactly INVALID_INPUT
+            Should -Invoke Get-ApimReadToken -ModuleName Arm-Client -Times 0 -Exactly
+            Should -Invoke Invoke-ArmPage -ModuleName Arm-Client -Times 0 -Exactly
+        } finally { $client.Dispose() }
+    }
+
+    It 'resumes later collections only after a retry succeeds' {
+        $read.Overrides.MaxRetries = 1
+        $session = Get-ApimInventoryReadSession -Overrides $read.Overrides
+        $read.ReadSession = $session
+        $script:pageCalls = 0
+        Mock -ModuleName Arm-Client Start-Sleep {}
+        Mock -ModuleName Arm-Client Invoke-ArmPage {
+            $script:pageCalls++
+            if ($script:pageCalls -eq 1) { return @{Status=429;Delay=[Net.Http.Headers.RetryConditionHeaderValue]::Parse('2')} }
+            return @{Status=200;Body='{"value":[]}'}
+        }
+        try {
+            (Invoke-ApimInventoryRead @read).Status | Should -BeExactly COMPLETE
+            $read.Role = 'Target'
+            (Invoke-ApimInventoryRead @read).Status | Should -BeExactly COMPLETE
+            Should -Invoke Start-Sleep -ModuleName Arm-Client -Times 1 -Exactly -ParameterFilter { $Seconds -eq 2 }
+            Should -Invoke Invoke-ArmPage -ModuleName Arm-Client -Times 3 -Exactly
+        } finally { $session.Dispose() }
+    }
+
+    It 'refuses a reused session with different timeout settings' {
+        $session = Get-ApimInventoryReadSession -Overrides @{RequestTimeoutSeconds=10}
+        $read.ReadSession = $session
+        try {
+            (Invoke-ApimInventoryRead @read).Code | Should -BeExactly INVALID_INPUT
+            Should -Invoke Invoke-ArmPage -ModuleName Arm-Client -Times 0 -Exactly
+            Should -Invoke Get-ApimReadToken -ModuleName Arm-Client -Times 0 -Exactly
+        } finally { $session.Dispose() }
+    }
+}
+
+Describe 'M4-5.3.3 bounded singleton reads' {
+    BeforeAll {
+        if (-not ('SyntheticDetailPair' -as [type])) {
+            Add-Type -TypeDefinition @'
+using System;
+using System.Net;
+using System.Net.Http;
+using System.Threading;
+using System.Threading.Tasks;
+public sealed class SyntheticDetailPair : HttpMessageHandler {
+    public int[] Codes = {200,200,200};
+    public int Calls, Active, Peak, FirstFinished;
+    public bool HoldFirst;
+    public int HoldUntil;
+    readonly TaskCompletionSource<bool> sibling = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) {
+        int n = Interlocked.Increment(ref Calls);
+        int active = Interlocked.Increment(ref Active);
+        Peak = Math.Max(Peak,active);
+        try {
+            if (request.Method != HttpMethod.Get || request.Content != null ||
+                request.RequestUri.Host != "management.azure.com" || request.Headers.Authorization.Scheme != "Bearer")
+                throw new InvalidOperationException();
+            if (HoldUntil > 0) {
+                if (n == HoldUntil) sibling.TrySetResult(true);
+                await sibling.Task.WaitAsync(TimeSpan.FromSeconds(5),ct).ConfigureAwait(false);
+            }
+            if (HoldFirst && n==1) await sibling.Task.WaitAsync(TimeSpan.FromSeconds(5),ct).ConfigureAwait(false);
+            Interlocked.CompareExchange(ref FirstFinished,n,0);
+            if (Codes[n-1]==0) throw new HttpRequestException("SyntheticFailure");
+            var reply = new HttpResponseMessage((HttpStatusCode)Codes[n-1]);
+            reply.Headers.RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(TimeSpan.FromSeconds(2));
+            reply.Content = new StringContent("{\"name\":\"" + request.RequestUri.Segments[^1] + "\"}");
+            return reply;
+        } finally { Interlocked.Decrement(ref Active); if(n==2) sibling.TrySetResult(true); }
+    }
+}
+'@
+        }
+    }
+    BeforeEach {
+        $script:handler = [SyntheticDetailPair]::new()
+        Mock -ModuleName Arm-Client Get-ArmHandler { $script:handler }
+        Mock -ModuleName Arm-Client Get-ApimReadToken { [Net.NetworkCredential]::new('','SyntheticToken').SecurePassword }
+        Mock -ModuleName Arm-Client Start-Sleep {}
+        $src = '/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/demo/providers/Microsoft.ApiManagement/service/source-demo'
+        $script:records = 'stale'
+        $script:pairRead = @{SourceResourceId=$src;TargetResourceId=$src.Replace('source-demo','target-demo');Role='Source'
+            ResourceType='User';Operation='Detail';Identifiers=@{userId='one'};SecondIdentifiers=@{userId='two'}
+            ReadSession=(Get-ApimInventoryReadSession);Data=[ref]$script:records;Overrides=@{MaxDetailConcurrency=2}}
+    }
+    AfterEach { $pairRead.ReadSession.Dispose() }
+
+    It 'overlaps two GETs, drains and preserves input order' {
+        $handler.HoldFirst = $true
+        (Invoke-ApimInventoryRead @pairRead).Status | Should -Be COMPLETE
+        $records.name | Should -BeExactly @('one','two')
+        $handler.Peak | Should -Be 2
+        $handler.FirstFinished | Should -Be 2
+        $handler.Active | Should -Be 0
+        Should -Invoke Get-ApimReadToken -ModuleName Arm-Client -Exactly -Times 1
+    }
+    It 'reads up to eight validated siblings and drains a throttled batch without publication' {
+        $pairRead.AdditionalIdentifiers = @('three','four','five','six','seven','eight' | ForEach-Object { @{userId=$_} })
+        $handler.Codes = @(200,200,200,200,200,200,200,200)
+        $handler.HoldUntil = 8
+        (Invoke-ApimInventoryRead @pairRead -Overrides @{MaxDetailConcurrency=8}).Status | Should -Be COMPLETE
+        $records.name | Should -BeExactly @('one','two','three','four','five','six','seven','eight')
+        $handler.Active | Should -Be 0
+        $handler.Calls | Should -Be 8
+        $handler.Peak | Should -Be 8
+        $handler.HoldUntil = 0
+        (Invoke-ApimInventoryRead @pairRead -Overrides @{MaxDetailConcurrency=4}).Code | Should -Be INVALID_INPUT
+        $handler.Calls | Should -Be 8
+        $handler.Codes = @(200,200,200,200,200,200,200,200,200,429,403,200,200,200,200,200)
+        (Invoke-ApimInventoryRead @pairRead -Overrides @{MaxDetailConcurrency=8}).Code | Should -Be RETRY_EXHAUSTED
+        $pairRead.ReadSession.ThrottleBlocked | Should -BeTrue
+        $handler.Active | Should -Be 0
+        $records | Should -BeNullOrEmpty
+        $handler.Calls | Should -Be 16
+    }
+    It 'rejects serial limits, discovery, duplicate or unsafe sibling bindings before auth' {
+        (Invoke-ApimInventoryRead @pairRead -Overrides @{MaxDetailConcurrency=1}).Code | Should -Be INVALID_INPUT
+        $pairRead.Operation = 'Discovery'
+        $pairRead.Identifiers = @{}
+        (Invoke-ApimInventoryRead @pairRead).Code | Should -Be INVALID_INPUT
+        $pairRead.Operation = 'Detail'
+        $pairRead.Identifiers = @{userId='one'}
+        foreach ($id in 'one','../other') {
+            $pairRead.SecondIdentifiers.userId = $id
+            (Invoke-ApimInventoryRead @pairRead).Code | Should -Be INVALID_INPUT
+        }
+        Should -Invoke Get-ApimReadToken -ModuleName Arm-Client -Times 0 -Exactly
+    }
+    It 'retries only the throttled sibling after waiting and draining' {
+        $handler.Codes = @(200,429,200)
+        (Invoke-ApimInventoryRead @pairRead).Status | Should -Be COMPLETE
+        $records.name | Should -BeExactly @('one','two')
+        Should -Invoke Start-Sleep -ModuleName Arm-Client -Times 1 -Exactly -ParameterFilter { $Seconds -eq 2 }
+        $handler.Calls | Should -Be 3
+        $pairRead.ReadSession.ThrottleBlocked | Should -BeFalse
+    }
+    It 'drains and publishes no partial detail pair for <Case>' -ForEach @(
+        @{Case='fault';Codes=@(0,200);Expected='TRANSPORT_FAILED';Blocked=$false}
+        @{Case='fault and throttle';Codes=@(0,429);Expected='TRANSPORT_FAILED';Blocked=$true}
+        @{Case='two denials';Codes=@(403,403);Expected='ACCESS_DENIED';Blocked=$false}
+        @{Case='dual failure';Codes=@(403,429);Expected='RETRY_EXHAUSTED';Blocked=$true}
+        @{Case='one throttle';Codes=@(429,200);Expected='RETRY_EXHAUSTED';Blocked=$true}
+    ) {
+        $handler.Codes = $Codes
+        (Invoke-ApimInventoryRead @pairRead -Overrides @{MaxRetries=0;MaxDetailConcurrency=2}).Code | Should -BeExactly $Expected
+        $handler.Active | Should -Be 0
+        $handler.Calls | Should -Be 2
+        $records | Should -BeNullOrEmpty
+        $pairRead.ReadSession.ThrottleBlocked | Should -Be $Blocked
     }
 }

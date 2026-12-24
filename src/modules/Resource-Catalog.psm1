@@ -11,7 +11,8 @@ function Get-ApimResourceCatalog {
         Documentation values are operation paths under DocumentationRoot.
         Feature evidence describes documented tier features, not observed access
         or migration compatibility. AssessmentOnly entries require further scope
-        review before an inventory client can execute them.
+        review before an inventory client can execute them. Only WriteContracts
+        authorizes execution. CandidateWriteContracts is research metadata only.
     .OUTPUTS
         System.Management.Automation.OrderedHashtable
     .EXAMPLE
@@ -199,8 +200,9 @@ function Get-ApimResourceCatalog {
             "Discovery": {"Path":"/users","Shape":"PagedCollection","Documentation":"user/list-by-service"},
             "Detail": {"Path":"/users/{userId}","Shape":"Singleton","Documentation":"user/get"},
             "MetadataFields": ["properties.state"],
+            "SelectionLabelFields": ["properties.email","properties.firstName","properties.lastName"],
             "ReferenceFields": {},
-            "MemoryOnlyFields": ["properties.email","properties.firstName","properties.lastName","properties.identities","properties.note"],
+            "MemoryOnlyFields": ["properties.identities","properties.note","properties.password"],
             "DependencyCandidates": [],
             "RequiredFields": []
         },
@@ -1650,8 +1652,277 @@ function Get-ApimResourceCatalog {
             "BlockedIdentifiers": ["master"],
             "PreservesSideEffects": false,
             "Documentation": "subscription/create-or-update"
+        },
+        {
+            "ResourceType": "OperationPolicy",
+            "Order": 12,
+            "Method": "PUT",
+            "Path": "/apis/{apiId}/operations/{operationId}/policies/policy",
+            "ApiVersion": "2024-05-01",
+            "Precondition": "IfNoneMatchWildcard",
+            "ForbiddenHeaders": ["If-Match"],
+            "AllowedQueryParameters": {"api-version": "2024-05-01"},
+            "SupportsLro": false,
+            "EmptyBodyRequired": false,
+            "AllowedProperties": ["format", "value"],
+            "ForbiddenProperties": [],
+            "BlockedIdentifiers": [],
+            "PreservesSideEffects": false,
+            "Documentation": "api-operation-policy/create-or-update"
+        },
+        {
+            "ResourceType": "ProductPolicy",
+            "Order": 13,
+            "Method": "PUT",
+            "Path": "/products/{productId}/policies/policy",
+            "ApiVersion": "2024-05-01",
+            "Precondition": "IfNoneMatchWildcard",
+            "ForbiddenHeaders": ["If-Match"],
+            "AllowedQueryParameters": {"api-version": "2024-05-01"},
+            "SupportsLro": false,
+            "EmptyBodyRequired": false,
+            "AllowedProperties": ["format", "value"],
+            "ForbiddenProperties": [],
+            "BlockedIdentifiers": [],
+            "PreservesSideEffects": false,
+            "Documentation": "product-policy/create-or-update"
+        },
+        {
+            "ResourceType": "Tag",
+            "Order": 14,
+            "Method": "PUT",
+            "Path": "/tags/{tagId}",
+            "ApiVersion": "2024-05-01",
+            "Precondition": "IfNoneMatchWildcard",
+            "ForbiddenHeaders": ["If-Match"],
+            "AllowedQueryParameters": {"api-version": "2024-05-01"},
+            "SupportsLro": false,
+            "EmptyBodyRequired": false,
+            "AllowedProperties": ["displayName"],
+            "ForbiddenProperties": [],
+            "BlockedIdentifiers": [],
+            "PreservesSideEffects": false,
+            "Documentation": "tag/create-or-update"
+        },
+        {
+            "ResourceType": "TagApiLink",
+            "Order": 15,
+            "Method": "PUT",
+            "Path": "/apis/{apiId}/tags/{tagId}",
+            "ApiVersion": "2024-05-01",
+            "Precondition": "LinkOnlyAdditive",
+            "ForbiddenHeaders": ["If-Match"],
+            "AllowedQueryParameters": {"api-version": "2024-05-01"},
+            "SupportsLro": false,
+            "EmptyBodyRequired": true,
+            "AllowedProperties": [],
+            "ForbiddenProperties": [],
+            "BlockedIdentifiers": [],
+            "PreservesSideEffects": false,
+            "Documentation": "tag/assign-to-api"
+        },
+        {
+            "ResourceType": "TagProductLink",
+            "Order": 16,
+            "Method": "PUT",
+            "Path": "/products/{productId}/tags/{tagId}",
+            "ApiVersion": "2024-05-01",
+            "Precondition": "LinkOnlyAdditive",
+            "ForbiddenHeaders": ["If-Match"],
+            "AllowedQueryParameters": {"api-version": "2024-05-01"},
+            "SupportsLro": false,
+            "EmptyBodyRequired": true,
+            "AllowedProperties": [],
+            "ForbiddenProperties": [],
+            "BlockedIdentifiers": [],
+            "PreservesSideEffects": false,
+            "Documentation": "tag/assign-to-product"
+        },
+        {
+            "ResourceType": "TagOperationLink",
+            "Order": 17,
+            "Method": "PUT",
+            "Path": "/apis/{apiId}/operations/{operationId}/tags/{tagId}",
+            "ApiVersion": "2024-05-01",
+            "Precondition": "LinkOnlyAdditive",
+            "ForbiddenHeaders": ["If-Match"],
+            "AllowedQueryParameters": {"api-version": "2024-05-01"},
+            "SupportsLro": false,
+            "EmptyBodyRequired": true,
+            "AllowedProperties": [],
+            "ForbiddenProperties": [],
+            "BlockedIdentifiers": [],
+            "PreservesSideEffects": false,
+            "Documentation": "tag/assign-to-operation"
+        },
+        {
+            "ResourceType": "ApiTagDescription",
+            "Order": 18,
+            "Method": "PUT",
+            "Path": "/apis/{apiId}/tagDescriptions/{tagDescriptionId}",
+            "ApiVersion": "2024-05-01",
+            "Precondition": "IfNoneMatchWildcard",
+            "ForbiddenHeaders": ["If-Match"],
+            "AllowedQueryParameters": {"api-version": "2024-05-01"},
+            "SupportsLro": false,
+            "EmptyBodyRequired": false,
+            "AllowedProperties": ["description", "externalDocsUrl", "externalDocsDescription"],
+            "ForbiddenProperties": [],
+            "BlockedIdentifiers": [],
+            "PreservesSideEffects": false,
+            "Documentation": "api-tag-description/create-or-update"
         }
     ],
+    "CandidateWriteContracts": [
+        {
+            "ResourceType": "ApiVersionSet",
+            "Order": 19,
+            "Method": "PUT",
+            "Path": "/apiVersionSets/{versionSetId}",
+            "ApiVersion": "2024-05-01",
+            "Precondition": "IfNoneMatchWildcard",
+            "ForbiddenHeaders": ["If-Match"],
+            "AllowedQueryParameters": {"api-version": "2024-05-01"},
+            "SupportsLro": false,
+            "EmptyBodyRequired": false,
+            "AllowedProperties": ["displayName", "description", "versioningScheme", "versionHeaderName", "versionQueryName"],
+            "ForbiddenProperties": [],
+            "BlockedIdentifiers": [],
+            "PreservesSideEffects": false,
+            "Documentation": "api-version-set/create-or-update"
+        },
+        {
+            "ResourceType": "ApiSchema",
+            "Order": 20,
+            "Method": "PUT",
+            "Path": "/apis/{apiId}/schemas/{schemaId}",
+            "ApiVersion": "2024-05-01",
+            "Precondition": "IfNoneMatchWildcard",
+            "ForbiddenHeaders": ["If-Match"],
+            "AllowedQueryParameters": {"api-version": "2024-05-01"},
+            "SupportsLro": true,
+            "EmptyBodyRequired": false,
+            "AllowedProperties": ["contentType", "document", "value", "components"],
+            "ForbiddenProperties": [],
+            "BlockedIdentifiers": [],
+            "PreservesSideEffects": false,
+            "Documentation": "api-schema/create-or-update"
+        },
+        {
+            "ResourceType": "ApiRelease",
+            "Order": 21,
+            "Method": "PUT",
+            "Path": "/apis/{apiId}/releases/{releaseId}",
+            "ApiVersion": "2024-05-01",
+            "Precondition": "IfNoneMatchWildcard",
+            "ForbiddenHeaders": ["If-Match"],
+            "AllowedQueryParameters": {"api-version": "2024-05-01"},
+            "SupportsLro": false,
+            "EmptyBodyRequired": false,
+            "AllowedProperties": ["apiId", "notes"],
+            "ForbiddenProperties": [],
+            "BlockedIdentifiers": [],
+            "PreservesSideEffects": false,
+            "Documentation": "api-release/create-or-update"
+        },
+        {
+            "ResourceType": "Backend",
+            "Order": 22,
+            "Method": "PUT",
+            "Path": "/backends/{backendId}",
+            "ApiVersion": "2024-05-01",
+            "Precondition": "IfNoneMatchWildcard",
+            "ForbiddenHeaders": ["If-Match"],
+            "AllowedQueryParameters": {"api-version": "2024-05-01"},
+            "SupportsLro": false,
+            "EmptyBodyRequired": false,
+            "AllowedProperties": ["title", "description", "url", "protocol", "resourceId", "properties", "tls", "type", "pool", "circuitBreaker"],
+            "ForbiddenProperties": ["credentials", "proxy"],
+            "BlockedIdentifiers": [],
+            "PreservesSideEffects": false,
+            "Documentation": "backend/create-or-update"
+        },
+        {
+            "ResourceType": "Logger",
+            "Order": 23,
+            "Method": "PUT",
+            "Path": "/loggers/{loggerId}",
+            "ApiVersion": "2024-05-01",
+            "Precondition": "IfNoneMatchWildcard",
+            "ForbiddenHeaders": ["If-Match"],
+            "AllowedQueryParameters": {"api-version": "2024-05-01"},
+            "SupportsLro": false,
+            "EmptyBodyRequired": false,
+            "AllowedProperties": ["loggerType", "description", "credentials", "isBuffered", "resourceId"],
+            "ForbiddenProperties": [],
+            "BlockedIdentifiers": [],
+            "PreservesSideEffects": false,
+            "Documentation": "logger/create-or-update"
+        },
+        {
+            "ResourceType": "ServiceDiagnostic",
+            "Order": 24,
+            "Method": "PUT",
+            "Path": "/diagnostics/{diagnosticId}",
+            "ApiVersion": "2024-05-01",
+            "Precondition": "IfNoneMatchWildcard",
+            "ForbiddenHeaders": ["If-Match"],
+            "AllowedQueryParameters": {"api-version": "2024-05-01"},
+            "SupportsLro": false,
+            "EmptyBodyRequired": false,
+            "AllowedProperties": ["alwaysLog", "loggerId", "sampling", "frontend", "backend", "logClientIp", "httpCorrelationProtocol", "verbosity", "operationNameFormat", "metrics"],
+            "ForbiddenProperties": [],
+            "BlockedIdentifiers": [],
+            "PreservesSideEffects": false,
+            "Documentation": "diagnostic/create-or-update"
+        },
+        {
+            "ResourceType": "ApiDiagnostic",
+            "Order": 25,
+            "Method": "PUT",
+            "Path": "/apis/{apiId}/diagnostics/{diagnosticId}",
+            "ApiVersion": "2024-05-01",
+            "Precondition": "IfNoneMatchWildcard",
+            "ForbiddenHeaders": ["If-Match"],
+            "AllowedQueryParameters": {"api-version": "2024-05-01"},
+            "SupportsLro": false,
+            "EmptyBodyRequired": false,
+            "AllowedProperties": ["alwaysLog", "loggerId", "sampling", "frontend", "backend", "logClientIp", "httpCorrelationProtocol", "verbosity", "operationNameFormat", "metrics"],
+            "ForbiddenProperties": [],
+            "BlockedIdentifiers": [],
+            "PreservesSideEffects": false,
+            "Documentation": "api-diagnostic/create-or-update"
+        },
+        {
+            "ResourceType": "PolicyFragment",
+            "Order": 26,
+            "Method": "PUT",
+            "Path": "/policyFragments/{id}",
+            "ApiVersion": "2024-05-01",
+            "Precondition": "IfNoneMatchWildcard",
+            "ForbiddenHeaders": ["If-Match"],
+            "AllowedQueryParameters": {"api-version": "2024-05-01"},
+            "SupportsLro": true,
+            "EmptyBodyRequired": false,
+            "AllowedProperties": ["value", "description", "format"],
+            "ForbiddenProperties": [],
+            "BlockedIdentifiers": [],
+            "PreservesSideEffects": false,
+            "Documentation": "policy-fragment/create-or-update"
+        }
+    ],
+    "UserIdentityPreflight": {
+        "ResourceType": "AadIdentityProvider",
+        "ContractStatus": "Documented",
+        "AssessmentOnly": false,
+        "Preflight": {"Path":"/identityProviders/aad","Shape":"Singleton","Documentation":"identity-provider/get"},
+        "ArmType": "Microsoft.ApiManagement/service/identityProviders",
+        "ProviderName": "Aad",
+        "LocalProviderName": "Basic",
+        "AllowedUserStates": ["active","blocked","pending"],
+        "AuthorityHosts": ["login.microsoftonline.com","login.windows.net"],
+        "TargetClientLibraries": ["MSAL","MSAL-2"]
+    },
     "SecretReadContracts": [
         {
             "ActionId": "SubscriptionListSecrets",
@@ -1694,7 +1965,11 @@ function Get-ApimResourceCatalog {
     ]
 }
 '@
-    return ($catalogJson | ConvertFrom-Json -AsHashtable -ErrorAction Stop)
+    $catalog = $catalogJson | ConvertFrom-Json -AsHashtable -ErrorAction Stop
+    foreach ($entry in $catalog.Resources) {
+        if ($entry['SelectionLabelFields']) { $entry.MetadataFields = @($entry.MetadataFields) + @($entry.SelectionLabelFields) }
+    }
+    return $catalog
 }
 
 Export-ModuleMember -Function Get-ApimResourceCatalog

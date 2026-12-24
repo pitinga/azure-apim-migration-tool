@@ -17,6 +17,15 @@ function Assert-InventoryFreshness {
     }
 }
 
+function Get-SafePlanFailureDetail {
+    param([string] $Message,[string] $Code,$Settings)
+    # Only a recognized, exact internal message maps to a fixed operator hint.
+    if ($Message -ceq 'Stale inventory.') {
+        return "Inventory expired (older than $($Settings.Planning.InventoryMaxAgeMinutes) min - run -Mode Inventory again)."
+    }
+    return $Code
+}
+
 function ConvertTo-CanonicalReviewJson {
     param([Text.Json.JsonElement] $Element)
     # Review arrays are observation sets, not a proposed execution order.
@@ -149,7 +158,10 @@ function Export-ApimReviewPlan {
         }
         return [pscustomobject]@{Status=$settings.Planning.Blocked;Executable=$false;PlanCreated=$published;ReviewApproved=$false}
     } catch {
-        if ($null -ne $OnProgress) { $OnProgress.Invoke('ERROR', "[Plan] Failed: $($_.Exception.Message)") }
+        if ($null -ne $OnProgress) {
+            $reason = Get-SafePlanFailureDetail -Message $_.Exception.Message -Code $settings.Planning.PlanFailed -Settings $settings
+            $OnProgress.Invoke('ERROR', "[Plan] Failed: $reason")
+        }
         throw $settings.Planning.PlanFailed
     }
 }
@@ -192,10 +204,24 @@ function Resolve-ApimExecutionIdentifier {
     if ($WriteContract.EmptyBodyRequired -and $WriteContract.ResourceType -cne 'GroupMember') {
         $src = $SourceIndex[$Item.SourceId]
         $parentSeg = ($src.ParentId.Split('/'))[-1]
-        $refField = if ($WriteContract.ResourceType -ceq 'ProductGroupLink') { 'properties.groupId' } else { 'properties.apiId' }
-        $targetSeg = ($src.References[$refField].Split('/'))[-1]
-        $key = if ($WriteContract.ResourceType -ceq 'ProductGroupLink') { 'groupId' } else { 'apiId' }
-        return @{ productId = $parentSeg; $key = $targetSeg }
+        switch ($WriteContract.ResourceType) {
+            'ProductGroupLink' {
+                return @{ productId = $parentSeg; groupId = ($src.References['properties.groupId'].Split('/'))[-1] }
+            }
+            'ProductApiLink' {
+                return @{ productId = $parentSeg; apiId = ($src.References['properties.apiId'].Split('/'))[-1] }
+            }
+            'TagApiLink' {
+                return @{ tagId = $parentSeg; apiId = ($src.References['properties.apiId'].Split('/'))[-1] }
+            }
+            'TagProductLink' {
+                return @{ tagId = $parentSeg; productId = ($src.References['properties.productId'].Split('/'))[-1] }
+            }
+            'TagOperationLink' {
+                $parts = ([string]$src.References['properties.operationId']).Split('/')
+                return @{ tagId = $parentSeg; apiId = $parts[-3]; operationId = $parts[-1] }
+            }
+        }
     }
     $rel = $Item.SourceId.Substring($SourceServiceId.Length)
     return Resolve-ContractIdentifier -Template $WriteContract.Path -RelativePath $rel
@@ -288,7 +314,7 @@ function Test-ApimExecutionApproval {
         $hardBlockers = @(
             $cap.Incomplete,$cap.Conflict,$cap.TargetUnsupported,
             $cap.LimitReached,$cap.LimitExceeded,$compat.UnknownTarget,$compat.Collision,
-            $compat.MissingKey,$compat.DependencyGap
+            $compat.MissingKey,$compat.DependencyGap,$compat.LoggerMapping,$compat.ReleaseActivation
         )
         $globalBlockers = @($compat.Cycle,$cap.WorkspaceCoverage)
         foreach ($gb in @($review.Compatibility.GlobalBlockers)) {
@@ -296,6 +322,7 @@ function Test-ApimExecutionApproval {
         }
         foreach ($child in @($review.Scope.Source.Children)) {
             if ($child.OutsideClosure.Count -eq 0) { continue }
+            if ($child.Type -ceq 'ApiRelease') { continue }
             if ($child.Type -ceq 'ApiRevision') {
                 foreach ($revId in @($child.OutsideClosure)) {
                     if (-not $sourceIndex.ContainsKey($revId) -or ($sourceIndex[$revId].Metadata['isCurrent'] -ne $true)) {
@@ -347,11 +374,7 @@ function Test-ApimExecutionApproval {
         return [pscustomobject]@{ Status = 'APPROVED_PREFLIGHT_REQUIRED'; Executable = $false; ExecutionApproved = $true }
     } catch {
         if ($null -ne $OnProgress) {
-            $reason = if ($_.Exception.Message -ceq 'Stale inventory.') {
-                "Inventory expired (older than $($settings.Planning.InventoryMaxAgeMinutes) min - run -Mode Inventory again)."
-            } else {
-                $_.Exception.Message
-            }
+            $reason = Get-SafePlanFailureDetail -Message $_.Exception.Message -Code $settings.Planning.ApprovalFailed -Settings $settings
             $OnProgress.Invoke('ERROR', "[Approval] Rejected: $reason")
         }
         throw $settings.Planning.ApprovalFailed
@@ -389,6 +412,9 @@ function Invoke-ApimLiveResourceCheck {
             'GroupMember'      { @{ Leaf = [string]$WriteIds['userId']; Prop = $null } }
             'ProductGroupLink' { @{ Leaf = [string]$WriteIds['groupId']; Prop = 'groupId' } }
             'ProductApiLink'   { @{ Leaf = [string]$WriteIds['apiId']; Prop = 'apiId' } }
+            'TagApiLink'       { @{ Leaf = [string]$WriteIds['apiId']; Prop = 'apiId' } }
+            'TagProductLink'   { @{ Leaf = [string]$WriteIds['productId']; Prop = 'productId' } }
+            'TagOperationLink' { @{ Leaf = [string]$WriteIds['operationId']; Prop = 'operationId'; ApiId = [string]$WriteIds['apiId'] } }
             default            { $null }
         }
         foreach ($candidate in @($data)) {
@@ -396,8 +422,12 @@ function Invoke-ApimLiveResourceCheck {
             if (-not $isMatch -and $null -ne $linkSpec) {
                 $candId = if ($candidate.ContainsKey('id')) { [string]$candidate['id'] } else { '' }
                 $propVal = if ($linkSpec.Prop -and $candidate.ContainsKey('properties') -and $candidate['properties'].ContainsKey($linkSpec.Prop)) { [string]$candidate['properties'][$linkSpec.Prop] } else { '' }
-                $targetLeaf = if ($propVal) { $propVal.Split('/')[-1] } elseif ($candId) { $candId.Split('/')[-1] } else { '' }
-                $isMatch = [string]::Equals($targetLeaf, $linkSpec.Leaf, [StringComparison]::OrdinalIgnoreCase)
+                if ($linkSpec.ContainsKey('ApiId') -and $propVal) {
+                    $isMatch = $propVal.EndsWith("/apis/$($linkSpec.ApiId)/operations/$($linkSpec.Leaf)", [StringComparison]::OrdinalIgnoreCase)
+                } else {
+                    $targetLeaf = if ($propVal) { $propVal.Split('/')[-1] } elseif ($candId) { $candId.Split('/')[-1] } else { '' }
+                    $isMatch = [string]::Equals($targetLeaf, $linkSpec.Leaf, [StringComparison]::OrdinalIgnoreCase)
+                }
             }
             if ($isMatch) {
                 $matched = $candidate
@@ -410,7 +440,8 @@ function Invoke-ApimLiveResourceCheck {
 
 function ConvertTo-CanonicalEquivalenceValue {
     param([object] $Value, [string] $PropertyName, [string] $ResourceType, [string] $SourceServiceId, [string] $TargetServiceId)
-    if ($ResourceType -ceq 'Subscription' -and ($PropertyName -cin 'scope','ownerId') -and $Value -is [string]) {
+    $isServiceRelativeRef = ($ResourceType -ceq 'Subscription' -and ($PropertyName -cin 'scope','ownerId'))
+    if ($isServiceRelativeRef -and $Value -is [string]) {
         foreach ($prefix in $SourceServiceId,$TargetServiceId) {
             if ($Value.StartsWith("$prefix/", [StringComparison]::OrdinalIgnoreCase)) {
                 $Value = $Value.Substring($prefix.Length)
@@ -519,6 +550,8 @@ function Invoke-ApimExecutionPreflight {
         $null -eq $Context['Review'] -or $null -eq $Context['ExecutionItems']) {
         throw $settings.Planning.ApprovalFailed
     }
+    $Context['PreflightPassed'] = $false
+    $Context['PlanItems'] = @()
     $review = $Context['Review']
     $srcSvc = $review.SourceServiceId
     $tgtSvc = $review.TargetServiceId
@@ -625,6 +658,13 @@ function Invoke-ApimExecutionPreflight {
                             return [pscustomobject]@{ Status = $settings.Execution.Blocked; Code = $codes.EmailConflict; Executable = $false; PreflightPassed = $false; CreateCount = 0; SkipCount = 0; PlanItems = @() }
                         }
                     }
+                    if ($item.Type -ceq 'User') {
+                        $blockCode = Get-ApimUserCreateBlockCode -SourceResourceId $srcSvc -TargetResourceId $tgtSvc -Properties $srcLive.Record['properties'] -TokenCache $TokenCache -Overrides $Overrides
+                        if ($blockCode) {
+                            if ($null -ne $OnProgress) { $OnProgress.Invoke('ERROR', "[Preflight] User creation blocked (code=$blockCode). Check source and target identity configuration.") }
+                            return [pscustomobject]@{ Status = $settings.Execution.Blocked; Code = $blockCode; Executable = $false; PreflightPassed = $false; CreateCount = 0; SkipCount = 0; PlanItems = @() }
+                        }
+                    }
                     $action = 'Create'
                     $createCount++
                 }
@@ -681,7 +721,8 @@ function Export-ApimDefaultSelection {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][string] $Directory,
-        [object] $Overrides = @{}
+        [object] $Overrides = @{},
+        [switch] $IncludeOptionalAccess
     )
     $settings = Get-ApimConfiguration -Overrides $Overrides
     $selPath = [IO.Path]::Combine($Directory, $settings.Files.Selection)
@@ -696,9 +737,11 @@ function Export-ApimDefaultSelection {
     $writeByType = @{}
     foreach ($wc in $catalog.WriteContracts) { $writeByType[$wc.ResourceType] = $wc }
     $sourceIndex = Get-ApimPlanningResourceIndex $pair.Source $entries
+    $bundleIndex = Get-ApimApiBundleIndex $sourceIndex $entries $pair.Source.serviceIdentity $settings
     $include = [Collections.Generic.SortedSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     foreach ($res in $sourceIndex.psbase.Values) {
-        if (-not $writeByType.ContainsKey($res.Type)) { continue }
+        if ($bundleIndex.Owners.ContainsKey($res.ArmId) -or -not $writeByType.ContainsKey($res.Type)) { continue }
+        if (-not $IncludeOptionalAccess -and $res.Type -in $settings.Planning.OptionalAccessTypes) { continue }
         $wc = $writeByType[$res.Type]
         if ($wc.BlockedIdentifiers -contains $res.LocalId) { continue }
         if ($res.Type -ceq 'NamedValue' -and $res.FieldAvailability['properties.keyVault.secretIdentifier'] -ceq 'PRESENT') { continue }

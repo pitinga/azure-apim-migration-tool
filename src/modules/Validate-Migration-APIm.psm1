@@ -202,4 +202,111 @@ function Invoke-ApimMigrationValidation {
     }
 }
 
-Export-ModuleMember -Function Invoke-ApimMigrationValidation
+function Get-SnapshotIndex {
+    param([object[]] $Items, [switch] $Relationship)
+    $index = @{}
+    foreach ($item in $Items) {
+        $identity = if ($Relationship) { @($item.From,$item.To,$item.Kind,$item.Resolution) } else { @($item.Type,$item.ArmId,$item.ParentId) }
+        $key = ConvertTo-Json -InputObject $identity -Compress -ErrorAction Stop
+        if ($index.ContainsKey($key)) { throw 'Duplicate snapshot identity.' }
+        if ($Relationship) {
+            $item = @{From=$item.From;To=$item.To;Kind=$item.Kind;Required=$item.Required;Resolution=$item.Resolution;Provenance=$item.Provenance;LinkIds=$item.LinkIds}
+            $item.Provenance = [string[]]@($item.Provenance)
+            $item.LinkIds = [string[]]@($item.LinkIds)
+            [Array]::Sort($item.Provenance,[StringComparer]::Ordinal)
+            [Array]::Sort($item.LinkIds,[StringComparer]::Ordinal)
+        }
+        $doc = [Text.Json.JsonDocument]::Parse((ConvertTo-Json -InputObject $item -Depth 16 -Compress -WarningAction Stop))
+        try { $index[$key] = $doc.RootElement.Clone() } finally { $doc.Dispose() }
+    }
+    return $index
+}
+
+function Compare-SnapshotIndex {
+    param([hashtable] $Before, [hashtable] $After)
+    $counts = @{ Retained = 0; Missing = 0; Changed = 0; Added = 0 }
+    foreach ($key in $Before.Keys) {
+        if (-not $After.ContainsKey($key)) { $counts.Missing++ }
+        elseif (-not [Text.Json.JsonElement]::DeepEquals($Before[$key],$After[$key])) { $counts.Changed++ }
+        else { $counts.Retained++ }
+    }
+    foreach ($key in $After.Keys) {
+        if (-not $Before.ContainsKey($key)) { $counts.Added++ }
+    }
+    return $counts
+}
+
+function Compare-SnapshotSide {
+    param($Before, $After, $States)
+    $summary = [ordered]@{
+        ComparedCollections = 0; DeferredCollections = 0; UnknownCollections = 0
+        Retained = 0; Missing = 0; Changed = 0; Added = 0
+        RelationshipsCompared = $false; UnresolvedRelationships = 0
+        RelationshipsRetained = 0; RelationshipsMissing = 0; RelationshipsChanged = 0; RelationshipsAdded = 0
+    }
+    foreach ($type in $Before.collections.psbase.Keys) {
+        $old = $Before.collections[$type]
+        $new = $After.collections[$type]
+        if ($old.Completeness -and $new.Completeness) {
+            $summary.ComparedCollections++
+            $delta = Compare-SnapshotIndex -Before (Get-SnapshotIndex $Before.resources[$type]) -After (Get-SnapshotIndex $After.resources[$type])
+            foreach ($key in $delta.Keys) { $summary[$key] += $delta[$key] }
+        } elseif ($old.State -ceq $States.NotImplemented -and $new.State -ceq $States.NotImplemented) {
+            $summary.DeferredCollections++
+        } else {
+            $summary.UnknownCollections++
+        }
+    }
+    if ($Before.relationshipState -ceq $States.Complete -and $After.relationshipState -ceq $States.Complete) {
+        $summary.RelationshipsCompared = $true
+        $delta = Compare-SnapshotIndex -Before (Get-SnapshotIndex $Before.relationships -Relationship) -After (Get-SnapshotIndex $After.relationships -Relationship)
+        foreach ($key in $delta.Keys) { $summary["Relationships$key"] = $delta[$key] }
+        $summary.UnresolvedRelationships = @(@($Before.relationships) + @($After.relationships) | Where-Object Resolution -CNE 'RESOLVED').Count
+    }
+    return [pscustomobject]$summary
+}
+
+function Compare-ApimInventorySnapshot {
+    <#
+    .SYNOPSIS
+        Compares two verified local inventory pairs, without Azure calls or resource identifiers in the result.
+    .DESCRIPTION
+        Compares each role with itself across time. Counts only inventory-visible changes; never certifies
+        absence of deletion, authorizes writes, verifies secrets, or treats unavailable collections as empty.
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory)][string] $BaselineInventoryDirectory,
+        [Parameter(Mandatory)][string] $InventoryDirectory
+    )
+    $config = Get-ApimConfiguration
+    $before = $null
+    $after = $null
+    try {
+        if (-not (Test-ApimInventoryPair -Directory $BaselineInventoryDirectory -Data ([ref]$before)) -or
+            -not (Test-ApimInventoryPair -Directory $InventoryDirectory -Data ([ref]$after))) { throw 'Invalid snapshot.' }
+        if ($before.Digest -ceq $after.Digest -or $before.Source.runId -ceq $after.Source.runId -or
+            [datetime]$before.Source.capturedAtUtc -ge [datetime]$after.Source.capturedAtUtc -or
+            $before.Source.serviceIdentity -ne $after.Source.serviceIdentity -or
+            $before.Target.serviceIdentity -ne $after.Target.serviceIdentity) { throw 'Unrelated snapshots.' }
+        $source = Compare-SnapshotSide -Before $before.Source -After $after.Source -States $config.CollectionStates
+        $target = Compare-SnapshotSide -Before $before.Target -After $after.Target -States $config.CollectionStates
+        $drift = ($source.Missing + $source.Changed + $source.Added + $source.RelationshipsMissing + $source.RelationshipsChanged + $source.RelationshipsAdded +
+            $target.Missing + $target.Changed + $target.RelationshipsMissing + $target.RelationshipsChanged) -gt 0
+        $gap = ($source.UnknownCollections + $target.UnknownCollections + $source.UnresolvedRelationships + $target.UnresolvedRelationships) -gt 0 -or
+            -not $source.RelationshipsCompared -or -not $target.RelationshipsCompared
+        $status = if ($drift) { 'DRIFT' } elseif ($gap) { 'INCOMPLETE' } else { 'OBSERVED_MATCH' }
+        return [pscustomobject]@{
+            Status = $status; Source = $source; Target = $target
+            ObservedOnly = $true; P0Certified = $false; SecretsCompared = $false
+        }
+    } catch {
+        return [pscustomobject]@{
+            Status = $config.Errors.InvalidInput; Source = $null; Target = $null
+            ObservedOnly = $true; P0Certified = $false; SecretsCompared = $false
+        }
+    }
+}
+
+Export-ModuleMember -Function Invoke-ApimMigrationValidation,Compare-ApimInventorySnapshot

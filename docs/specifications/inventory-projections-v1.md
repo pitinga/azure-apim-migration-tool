@@ -34,6 +34,10 @@ Metadata and References are flat maps keyed by catalog leaf path. Only validated
 
 Private metadata can contain sensitive user-authored strings. Field selection cannot detect arbitrary secrets embedded in legitimate names or other allowed fields. Neither diagnostics nor public evidence may include metadata. M1-10 implements bounded policy parsing, descendant discovery and relationship resolution. [M1-11](capabilities-v1.md) separates managed and self-hosted gateway evidence and compares tier baselines. [M1-12](inventory-output-v1.md) publishes both private projections after validation.
 
+### User selection labels (M4-6.4)
+
+With operator authorization, the User projection includes optional `properties.email`, `properties.firstName` and `properties.lastName` in private Metadata. Existing list/detail GETs provide the values; no additional requests are necessary. Blank and absent labels are MISSING; malformed or conflicting populated values fail closed under existing scalar and collection rules. Identity providers, opaque identities, notes and passwords remain excluded. The TUI can filter by either label or the canonical ID. Labels cannot authorize reuse, select an identity by similarity or bypass live user equivalence and drift checks. Names and email addresses are not written to either diagnostic stream.
+
 ## Evidence
 
 Synthetic PowerShell tests exercise all 22 eligible types with nonempty examples, two roles, successful pagination, a denied continuation, failed detail, conflicting fields, duplicate and foreign identities, revision preservation, absent schema content, protected fields and dual log output. Windows, Azure, runtime SKU support, throughput and packaging are unverified.

@@ -5,6 +5,7 @@ BeforeAll {
     Import-Module "$PSScriptRoot/../src/modules/Inventory-APIm.psm1" -Force
     Import-Module "$PSScriptRoot/../src/modules/Plan-Approval.psm1" -Force
     Import-Module "$PSScriptRoot/../src/modules/Configuration.psm1" -Force
+    Import-Module "$PSScriptRoot/../src/modules/Resource-Catalog.psm1" -Force
     $settings = Get-ApimConfiguration
     $source = "/subscriptions/$([guid]::NewGuid())/resourceGroups/demo/providers/Microsoft.ApiManagement/service/source-demo"
     $script:target = $source.Replace('source-demo','target-demo')
@@ -364,11 +365,25 @@ Describe 'M3-4 Execution approval and read-only preflight' {
         Mock -ModuleName Plan-Approval Get-PlanClock { [datetime]::UtcNow.AddMinutes(481) }
         $msgs.Clear()
         { Export-ApimReviewPlan -Directory $dStale -OnProgress { param($lvl, $msg) $msgs.Add("$lvl`:$msg") } } | Should -Throw -ExpectedMessage 'PLAN_FAILED'
-        ($msgs -join "`n") | Should -Match 'ERROR:\[Plan\] Failed: Stale inventory\.'
+        ($msgs -join "`n") | Should -Match 'ERROR:\[Plan\] Failed: Inventory expired'
 
         $msgs.Clear()
         { Test-ApimExecutionApproval -Directory $dApp -OnProgress { param($lvl, $msg) $msgs.Add("$lvl`:$msg") } } | Should -Throw -ExpectedMessage 'APPROVAL_FAILED'
         ($msgs -join "`n") | Should -Match 'ERROR:\[Approval\] Rejected: Inventory expired'
+    }
+
+    It 'never propagates unknown exceptions to plan or approval progress' {
+        $dPlan = Get-CompleteExecTestDir
+        $dApproval = Get-CompleteExecTestDir
+        Write-TestExecutionApproval -Directory $dApproval -Digest (Get-TestPlanDigest $dApproval)
+        Remove-Item -LiteralPath (Join-Path $dPlan 'plan.json') -Force
+        Mock -ModuleName Plan-Approval Assert-ApimPrivateDirectory { throw 'SyntheticExceptionSecretCanary' }
+        $msgs = [Collections.Generic.List[string]]::new()
+        { Export-ApimReviewPlan -Directory $dPlan -OnProgress { param($lvl, $msg) $msgs.Add("$lvl`:$msg") } } | Should -Throw -ExpectedMessage PLAN_FAILED
+        { Test-ApimExecutionApproval -Directory $dApproval -OnProgress { param($lvl, $msg) $msgs.Add("$lvl`:$msg") } } | Should -Throw -ExpectedMessage APPROVAL_FAILED
+        ($msgs -join "`n") | Should -Match 'ERROR:\[Plan\] Failed: PLAN_FAILED'
+        ($msgs -join "`n") | Should -Match 'ERROR:\[Approval\] Rejected: APPROVAL_FAILED'
+        ($msgs -join "`n") | Should -Not -Match 'SyntheticExceptionSecretCanary'
     }
 
     It 'rejects REVIEW_ONLY decisions, missing execution approval, tampered plan and incomplete/blocked plans' {
@@ -553,7 +568,9 @@ Describe 'M3-4 Execution approval and read-only preflight' {
             }
             $Data.Value = @(); return @{ Status = 'NOT_FOUND'; Pages = 0; Code = 'MISSING_RESOURCE' }
         }
-        (Invoke-ApimExecutionPreflight -Context $ctxDrift).Code | Should -BeExactly 'PREFLIGHT_DRIFT'
+        $missingMsgs = [System.Collections.Generic.List[string]]::new()
+        (Invoke-ApimExecutionPreflight -Context $ctxDrift -OnProgress { param($lvl,$msg) $missingMsgs.Add("$lvl`:$msg") }).Code | Should -BeExactly 'PREFLIGHT_DRIFT'
+        ($missingMsgs -join "`n") | Should -Match 'DEBUG:.*reason=src-missing'
 
         # Case 4: Live service access denied -> ACCESS_DENIED / BLOCKED.
         Mock -ModuleName Plan-Approval Invoke-ApimInventoryRead { $Data.Value = @(); return @{ Status = 'DENIED'; Pages = 0; Code = 'ACCESS_DENIED' } }
@@ -584,7 +601,9 @@ Describe 'M3-4 Execution approval and read-only preflight' {
             if ($Role -eq 'Source') { $Data.Value = @(@{ id = "$base/products/prod-1"; properties = @{ displayName = 'Demo Product'; subscriptionRequired = $true; state = 'published' } }); return @{ Status = 'COMPLETE'; Pages = 1; Code = $null } }
             $Data.Value = @(); return @{ Status = 'NOT_FOUND'; Pages = 0; Code = 'MISSING_RESOURCE' }
         }
-        (Invoke-ApimExecutionPreflight -Context $ctxOcc).Code | Should -BeExactly 'PREFLIGHT_DRIFT'
+        $missingTargetMsgs = [System.Collections.Generic.List[string]]::new()
+        (Invoke-ApimExecutionPreflight -Context $ctxOcc -OnProgress { param($lvl,$msg) $missingTargetMsgs.Add("$lvl`:$msg") }).Code | Should -BeExactly 'PREFLIGHT_DRIFT'
+        ($missingTargetMsgs -join "`n") | Should -Match 'DEBUG:.*reason=tgt-missing'
 
         # Case 6: Discovery-only link resources (ProductApiLink, ProductGroupLink, GroupMember) and empty Service data branch.
         $dLink = Get-PrivateTestDirectory
@@ -593,7 +612,11 @@ Describe 'M3-4 Execution approval and read-only preflight' {
             $Data.Value = @()
             if ($ResourceType -eq 'Service') { $Data.Value = @(@{ id = $base; name = $base.Split('/')[-1]; type = 'Microsoft.ApiManagement/service'; sku = @{ name = 'Developer' } }) }
             elseif ($ResourceType -eq 'Product' -and $Role -eq 'Source') { $Data.Value = @(@{ id = "$base/products/p1"; name = 'p1'; type = 'Microsoft.ApiManagement/service/products'; properties = @{ displayName = 'P1'; subscriptionRequired = $true } }) }
-            elseif ($ResourceType -eq 'Api' -and $Role -eq 'Source') { $Data.Value = @(@{ id = "$base/apis/a1"; name = 'a1'; type = 'Microsoft.ApiManagement/service/apis'; properties = @{ displayName = 'A1'; path = 'a1'; type = 'http'; protocols = @('https') } }) }
+            elseif ($ResourceType -eq 'Api' -and $Role -eq 'Source') {
+                $name = if ($Operation -eq 'Detail') { $Identifiers.apiId } else { 'a1' }
+                $Data.Value = @(@{ id = "$base/apis/$name"; name = $name; type = 'Microsoft.ApiManagement/service/apis'; properties = @{ displayName = 'A1'; path = 'a1'; type = 'http'; apiRevision = '1'; isCurrent = $true; protocols = @('https') } })
+            }
+            elseif ($ResourceType -eq 'ApiRevision' -and $Role -eq 'Source') { $Data.Value = @(@{ apiId = "$base/apis/a1;rev=1"; apiRevision = '1'; isCurrent = $true; isOnline = $true }) }
             elseif ($ResourceType -eq 'Group' -and $Role -eq 'Source') { $Data.Value = @(@{ id = "$base/groups/g1"; name = 'g1'; type = 'Microsoft.ApiManagement/service/groups'; properties = @{ displayName = 'G1'; type = 'custom' } }) }
             elseif ($ResourceType -eq 'ProductApi' -and $Role -eq 'Source') { $Data.Value = @(@{ id = "$base/apis/a1"; name = 'a1'; type = 'Microsoft.ApiManagement/service/apis' }) }
             elseif ($ResourceType -eq 'ProductApiLink' -and $Role -eq 'Source') { $Data.Value = @(@{ id = "$base/products/p1/apiLinks/a1"; name = 'a1'; type = 'Microsoft.ApiManagement/service/products/apiLinks'; properties = @{ apiId = "$base/apis/a1" } }) }
@@ -604,7 +627,7 @@ Describe 'M3-4 Execution approval and read-only preflight' {
         $pLink = $null
         $null = Invoke-ApimInventory -SourceResourceId $source -TargetResourceId $script:target -Directory $dLink -Data ([ref]$pLink)
         $pdLink = ([IO.File]::ReadAllText((Join-Path $dLink 'source.json')) | ConvertFrom-Json).pairSha256
-        Write-PrivateTestFile -Path (Join-Path $dLink $settings.Files.Selection) -Text (@{ pairSha256 = $pdLink; include = @("$source/products/p1/apiLinks/a1","$source/products/p1/groupLinks/g1"); exclude = @() } | ConvertTo-Json)
+        Write-PrivateTestFile -Path (Join-Path $dLink $settings.Files.Selection) -Text (@{ pairSha256 = $pdLink; include = @("$source/apis/a1","$source/products/p1/apiLinks/a1","$source/products/p1/groupLinks/g1"); exclude = @() } | ConvertTo-Json)
         $null = Export-ApimReviewPlan -Directory $dLink
         Write-TestExecutionApproval -Directory $dLink -Digest (Get-TestPlanDigest $dLink)
         $ctxLink = $null
@@ -614,7 +637,7 @@ Describe 'M3-4 Execution approval and read-only preflight' {
             if ($ResourceType -eq 'Service') { $Data.Value = @(@{ id = $base; sku = @{ name = 'Developer' } }); return @{ Status = 'COMPLETE'; Pages = 1; Code = $null } }
             if ($Role -eq 'Target') { $Data.Value = @(); return @{ Status = if ($Operation -eq 'Detail') { 'NOT_FOUND' } else { 'COMPLETE' }; Pages = 1; Code = $null } }
             if ($ResourceType -eq 'Product') { $Data.Value = @(@{ id = "$base/products/p1"; properties = @{ displayName = 'P1'; subscriptionRequired = $true } }) }
-            elseif ($ResourceType -eq 'Api') { $Data.Value = @(@{ id = "$base/apis/a1"; properties = @{ displayName = 'A1'; path = 'a1'; type = 'http'; protocols = @('https') } }) }
+            elseif ($ResourceType -eq 'Api') { $Data.Value = @(@{ id = "$base/apis/a1"; properties = @{ displayName = 'A1'; path = 'a1'; type = 'http'; apiRevision = '1'; isCurrent = $true; protocols = @('https') } }) }
             elseif ($ResourceType -eq 'Group') { $Data.Value = @(@{ id = "$base/groups/g1"; properties = @{ displayName = 'G1'; type = 'custom' } }) }
             elseif ($ResourceType -eq 'ProductGroupLink') { $Data.Value = @(@{ id = "$base/products/p1/groupLinks/g1" }) }
             else { $Data.Value = @(@{ id = "$base/products/p1/apiLinks/other" }, @{ id = "$base/products/p1/apiLinks/a1" }) }
@@ -787,7 +810,9 @@ Describe 'M3-4 Execution approval and read-only preflight' {
             }
             return @{ Status = 'COMPLETE'; Pages = 1; Code = $null }
         }
-        (Invoke-ApimExecutionPreflight -Context $ctxComplex).Code | Should -BeExactly 'PREFLIGHT_DRIFT'
+        $metaMsgs = [System.Collections.Generic.List[string]]::new()
+        (Invoke-ApimExecutionPreflight -Context $ctxComplex -OnProgress { param($lvl,$msg) $metaMsgs.Add("$lvl`:$msg") }).Code | Should -BeExactly 'PREFLIGHT_DRIFT'
+        ($metaMsgs -join "`n") | Should -Match 'DEBUG:.*reason=src-meta-drift'
 
         Mock -ModuleName Plan-Approval Invoke-ApimInventoryRead {
             $base = if ($Role -eq 'Source') { $SourceResourceId } else { $TargetResourceId }
@@ -829,7 +854,7 @@ Describe 'M3-4 Execution approval and read-only preflight' {
         $chkSvcMiss = Invoke-ApimLiveResourceCheck -SourceId $source -TargetId $script:target -Role 'Source' -Entry $catEntries['Service'] -ExpectedArmId $source -WriteIds @{}
         $chkSvcMiss.Exists | Should -BeFalse
 
-        # A2: Selected Api without its Source ApiPolicy (ChildGap / OutsideClosure) and GlobalBlockers/Soap API are blocked
+        # A2: Explicitly excluding an owned ApiPolicy must block approval, even with a matching digest.
         $dApiPol = Get-PrivateTestDirectory
         Mock -ModuleName Inventory-APIm Invoke-ApimInventoryRead {
             $base = if ($Role -eq 'Source') { $SourceResourceId } else { $TargetResourceId }
@@ -851,7 +876,7 @@ Describe 'M3-4 Execution approval and read-only preflight' {
         $pApiPol = $null
         $null = Invoke-ApimInventory -SourceResourceId $source -TargetResourceId $script:target -Directory $dApiPol -Data ([ref]$pApiPol)
         $pdApiPol = ([IO.File]::ReadAllText((Join-Path $dApiPol 'source.json')) | ConvertFrom-Json).pairSha256
-        Write-PrivateTestFile -Path (Join-Path $dApiPol $settings.Files.Selection) -Text (@{ pairSha256 = $pdApiPol; include = @("$source/apis/a1"); exclude = @() } | ConvertTo-Json)
+        Write-PrivateTestFile -Path (Join-Path $dApiPol $settings.Files.Selection) -Text (@{ pairSha256 = $pdApiPol; include = @("$source/apis/a1"); exclude = @("$source/apis/a1/policies/policy") } | ConvertTo-Json)
         $null = Export-ApimReviewPlan -Directory $dApiPol
         Write-TestExecutionApproval -Directory $dApiPol -Digest (Get-TestPlanDigest $dApiPol)
         { Test-ApimExecutionApproval -Directory $dApiPol } | Should -Throw -ExpectedMessage 'APPROVAL_FAILED'
@@ -1070,6 +1095,7 @@ Describe 'M3-4 Execution approval and read-only preflight' {
                         if ($null -ne $hit -and $rawId -like '*;rev=*') {
                             $copy = $hit.Clone()
                             $copy['id'] = "$base/apis/$rawId"
+                            $copy['name'] = $rawId
                             $Data.Value = @($copy)
                         } else {
                             $Data.Value = @($hit)
@@ -1085,18 +1111,28 @@ Describe 'M3-4 Execution approval and read-only preflight' {
         $null = Invoke-ApimInventory -SourceResourceId $source -TargetResourceId $script:target -Directory $dAuto -Data ([ref]$pAuto)
         $selRes = Export-ApimDefaultSelection -Directory $dAuto
         $selRes.Created | Should -BeTrue
-        $selRes.IncludedCount | Should -Be 5
+        $selRes.IncludedCount | Should -Be 3
         $selBody = Get-Content -Raw -LiteralPath $selRes.SelectionPath | ConvertFrom-Json
-        $selBody.include | Should -Contain "$source/groups/g1"
         $selBody.include | Should -Contain "$source/namedValues/nv-ok"
         $selBody.include | Should -Contain "$source/apis/a-http"
-        $selBody.include | Should -Contain "$source/subscriptions/s-ok"
+        $selBody.include | Should -Not -Contain "$source/groups/g1"
+        $selBody.include | Should -Not -Contain "$source/subscriptions/s-ok"
         $selBody.include | Should -Not -Contain "$source/groups/administrators"
         $selBody.include | Should -Not -Contain "$source/namedValues/nv-kv"
         $selBody.include | Should -Not -Contain "$source/apis/a-soap"
         $selBody.include | Should -Not -Contain "$source/subscriptions/s-all"
 
         (Export-ApimDefaultSelection -Directory $dAuto).Created | Should -BeFalse
+
+        $dAutoAccess = Get-PrivateTestDirectory
+        $pAutoAccess = $null
+        $null = Invoke-ApimInventory -SourceResourceId $source -TargetResourceId $script:target -Directory $dAutoAccess -Data ([ref]$pAutoAccess)
+        $selAccessRes = Export-ApimDefaultSelection -Directory $dAutoAccess -IncludeOptionalAccess
+        $selAccessRes.Created | Should -BeTrue
+        $selAccessRes.IncludedCount | Should -Be 6
+        $selAccessBody = Get-Content -Raw -LiteralPath $selAccessRes.SelectionPath | ConvertFrom-Json
+        $selAccessBody.include | Should -Contain "$source/groups/g1"
+        $selAccessBody.include | Should -Contain "$source/subscriptions/s-ok"
 
         $appRes = Export-ApimExecutionApproval -Directory $dAuto
         $appRes.Created | Should -BeTrue
@@ -1304,5 +1340,224 @@ Describe 'M3-4 Execution approval and read-only preflight' {
         $resEx.Status | Should -BeExactly 'BLOCKED'
         $resEx.Code | Should -BeExactly 'PREFLIGHT_DRIFT'
         ($exLogs -join "`n") | Should -Match 'DEBUG:\[Preflight\] Drift on User reason=exception'
+    }
+
+    It 'resolves M4-3 Policy and Tag identifiers and matches Tag links without cross-API operationId collisions' {
+        $cat = Get-ApimResourceCatalog
+        $writeByType = @{}
+        foreach ($wc in $cat.WriteContracts) { $writeByType[$wc.ResourceType] = $wc }
+        $entryByType = @{}
+        foreach ($e in $cat.Resources) { $entryByType[$e.ResourceType] = $e }
+
+        $srcSvc = "/subscriptions/$([guid]::NewGuid())/resourceGroups/rg/providers/Microsoft.ApiManagement/service/src"
+        $tgtSvc = "/subscriptions/$([guid]::NewGuid())/resourceGroups/rg/providers/Microsoft.ApiManagement/service/tgt"
+
+        $sourceIndex = @{
+            "$srcSvc/tags/t1/apiLinks/l1"       = [pscustomobject]@{ ParentId = "$srcSvc/tags/t1"; References = @{ 'properties.apiId' = "$srcSvc/apis/a1" } }
+            "$srcSvc/tags/t1/productLinks/l2"   = [pscustomobject]@{ ParentId = "$srcSvc/tags/t1"; References = @{ 'properties.productId' = "$srcSvc/products/p1" } }
+            "$srcSvc/tags/t1/operationLinks/l3" = [pscustomobject]@{ ParentId = "$srcSvc/tags/t1"; References = @{ 'properties.operationId' = "$srcSvc/apis/a2/operations/op-shared" } }
+        }
+
+        $tagApiIds = Resolve-ApimExecutionIdentifier -WriteContract $writeByType['TagApiLink'] -Item ([pscustomobject]@{ SourceId = "$srcSvc/tags/t1/apiLinks/l1" }) -SourceIndex $sourceIndex -SourceServiceId $srcSvc
+        $tagApiIds['tagId'] | Should -BeExactly 't1'
+        $tagApiIds['apiId'] | Should -BeExactly 'a1'
+
+        $tagProdIds = Resolve-ApimExecutionIdentifier -WriteContract $writeByType['TagProductLink'] -Item ([pscustomobject]@{ SourceId = "$srcSvc/tags/t1/productLinks/l2" }) -SourceIndex $sourceIndex -SourceServiceId $srcSvc
+        $tagProdIds['tagId'] | Should -BeExactly 't1'
+        $tagProdIds['productId'] | Should -BeExactly 'p1'
+
+        $tagOpIds = Resolve-ApimExecutionIdentifier -WriteContract $writeByType['TagOperationLink'] -Item ([pscustomobject]@{ SourceId = "$srcSvc/tags/t1/operationLinks/l3" }) -SourceIndex $sourceIndex -SourceServiceId $srcSvc
+        $tagOpIds['tagId'] | Should -BeExactly 't1'
+        $tagOpIds['apiId'] | Should -BeExactly 'a2'
+        $tagOpIds['operationId'] | Should -BeExactly 'op-shared'
+
+        $opPolIds = Resolve-ApimExecutionIdentifier -WriteContract $writeByType['OperationPolicy'] -Item ([pscustomobject]@{ SourceId = "$srcSvc/apis/a2/operations/op-shared/policies/policy" }) -SourceIndex $sourceIndex -SourceServiceId $srcSvc
+        $opPolIds['apiId'] | Should -BeExactly 'a2'
+        $opPolIds['operationId'] | Should -BeExactly 'op-shared'
+
+        $prodPolIds = Resolve-ApimExecutionIdentifier -WriteContract $writeByType['ProductPolicy'] -Item ([pscustomobject]@{ SourceId = "$srcSvc/products/p1/policies/policy" }) -SourceIndex $sourceIndex -SourceServiceId $srcSvc
+        $prodPolIds['productId'] | Should -BeExactly 'p1'
+
+        $tagDescIds = Resolve-ApimExecutionIdentifier -WriteContract $writeByType['ApiTagDescription'] -Item ([pscustomobject]@{ SourceId = "$srcSvc/apis/a1/tagDescriptions/t1" }) -SourceIndex $sourceIndex -SourceServiceId $srcSvc
+        $tagDescIds['apiId'] | Should -BeExactly 'a1'
+        $tagDescIds['tagDescriptionId'] | Should -BeExactly 't1'
+
+        Mock -ModuleName Plan-Approval Invoke-ApimInventoryRead {
+            if ($ResourceType -ceq 'TagApiLink') {
+                $Data.Value = @(@{ id = "$TargetResourceId/tags/t1/apiLinks/x1"; properties = @{ apiId = "$TargetResourceId/apis/a1" } })
+                return @{ Status = 'COMPLETE'; Pages = 1; Code = $null }
+            }
+            if ($ResourceType -ceq 'TagProductLink') {
+                $Data.Value = @(@{ id = "$TargetResourceId/tags/t1/productLinks/x2"; properties = @{ productId = "$TargetResourceId/products/p1" } })
+                return @{ Status = 'COMPLETE'; Pages = 1; Code = $null }
+            }
+            if ($ResourceType -ceq 'TagOperationLink') {
+                # Only a1/op-shared exists, NOT a2/op-shared
+                $Data.Value = @(@{ id = "$TargetResourceId/tags/t1/operationLinks/x3"; properties = @{ operationId = "$TargetResourceId/apis/a1/operations/op-shared" } })
+                return @{ Status = 'COMPLETE'; Pages = 1; Code = $null }
+            }
+            $Data.Value = @()
+            return @{ Status = 'COMPLETE'; Pages = 1; Code = $null }
+        }
+
+        (Invoke-ApimLiveResourceCheck -SourceId $srcSvc -TargetId $tgtSvc -Role 'Target' -Entry $entryByType['TagApiLink'] -ExpectedArmId "$tgtSvc/tags/t1/apiLinks/l1" -WriteIds $tagApiIds -Overrides @{}).Exists | Should -BeTrue
+        (Invoke-ApimLiveResourceCheck -SourceId $srcSvc -TargetId $tgtSvc -Role 'Target' -Entry $entryByType['TagProductLink'] -ExpectedArmId "$tgtSvc/tags/t1/productLinks/l2" -WriteIds $tagProdIds -Overrides @{}).Exists | Should -BeTrue
+        (Invoke-ApimLiveResourceCheck -SourceId $srcSvc -TargetId $tgtSvc -Role 'Target' -Entry $entryByType['TagOperationLink'] -ExpectedArmId "$tgtSvc/tags/t1/operationLinks/l3" -WriteIds $tagOpIds -Overrides @{}).Exists | Should -BeFalse
+    }
+
+    It 'blocks with PREFLIGHT_DRIFT when an exception occurs inside the preflight item loop' {
+        $srcSvc = "/subscriptions/$([guid]::NewGuid())/resourceGroups/rg/providers/Microsoft.ApiManagement/service/src"
+        $tgtSvc = "/subscriptions/$([guid]::NewGuid())/resourceGroups/rg/providers/Microsoft.ApiManagement/service/tgt"
+        $itemObj = [pscustomobject]@{ SourceId = "$srcSvc/tags/t1"; TargetId = "$tgtSvc/tags/t1"; Type = 'Tag'; TargetEvidence = 'NOT_OBSERVED' }
+        $ctx = @{
+            Decision = (Get-ApimConfiguration).Execution.ApprovalDecision
+            PlanSha256 = ('a' * 64)
+            SourceServiceId = $srcSvc
+            TargetServiceId = $tgtSvc
+            Pair = @{
+                Source = @{ serviceIdentity = $srcSvc; capabilities = @{ Sku = 'Developer' }; collections = @{}; relationships = @() }
+                Target = @{ serviceIdentity = $tgtSvc; capabilities = @{ Sku = 'StandardV2' }; collections = @{}; relationships = @() }
+            }
+            SourceIndex = @{}
+            ExecutionItems = @($itemObj)
+            Review = @{
+                SourceServiceId = $srcSvc
+                TargetServiceId = $tgtSvc
+                Items = @($itemObj)
+            }
+        }
+        Mock -ModuleName Plan-Approval Invoke-ApimInventoryRead {
+            if ($ResourceType -ceq 'Service') {
+                $base = if ($Role -eq 'Source') { $SourceResourceId } else { $TargetResourceId }
+                $Data.Value = @(@{ id = $base; name = $base.Split('/')[-1]; type = 'Microsoft.ApiManagement/service'; sku = @{ name = if ($Role -eq 'Source') { 'Developer' } else { 'StandardV2' } } })
+                return @{ Status = 'COMPLETE'; Pages = 1; Code = $null }
+            }
+            throw 'SyntheticItemLoopBoom'
+        }
+        $logs = [Collections.Generic.List[string]]::new()
+        $res = Invoke-ApimExecutionPreflight -Context $ctx -OnProgress { param($l, $m) $logs.Add("${l}:$m") }
+        $res.Status | Should -BeExactly 'BLOCKED'
+        $res.Code | Should -BeExactly 'PREFLIGHT_DRIFT'
+        ($logs -join "`n") | Should -Match 'DEBUG:\[Preflight\] Drift on Tag reason=exception'
+    }
+}
+
+Describe 'M4-5 preflight rejects unsafe new users before any plan is executable' {
+    BeforeEach {
+        $script:src = "/subscriptions/$([guid]::NewGuid())/resourceGroups/demo/providers/Microsoft.ApiManagement/service/source-demo"
+        $script:dst = $src.Replace('source-demo','target-demo')
+        $script:userProps = @{email='synthetic@example.invalid'; firstName='Sample'; lastName='User'; state='active'; identities=@(@{provider='Aad';id='SyntheticOpaqueIdentity'})}
+        $script:item = [pscustomobject]@{ SourceId="$src/users/u1"; TargetId="$dst/users/u1"; Type='User'; TargetEvidence='NOT_OBSERVED' }
+        $script:ctx = @{
+            Decision=$settings.Execution.ApprovalDecision; PlanSha256=('a' * 64)
+            SourceServiceId=$src; TargetServiceId=$dst
+            Review=@{SourceServiceId=$src;TargetServiceId=$dst;Items=@($item)}
+            ExecutionItems=@($item); SourceIndex=@{}; PreflightPassed=$false
+        }
+        $script:exists = $false
+        Mock -ModuleName Plan-Approval Invoke-ApimInventoryRead {
+            $base = if ($Role -ceq 'Source') { $SourceResourceId } else { $TargetResourceId }
+            $Data.Value = @()
+            if ($ResourceType -ceq 'Service') {
+                $Data.Value = @(@{id=$base;sku=@{name='StandardV2'}})
+            } elseif ($ResourceType -ceq 'User') {
+                if ($Role -ceq 'Source' -or $script:exists) {
+                    $Data.Value = @(@{id="$base/users/u1";properties=$script:userProps})
+                } elseif ($Operation -ceq 'Detail') {
+                    return @{Status='NOT_FOUND';Code='MISSING_RESOURCE';Pages=0}
+                }
+            }
+            return @{Status='COMPLETE';Code=$null;Pages=1}
+        }
+    }
+
+    It 'propagates the static provider code, clears previously ready context and never exposes identity metadata' {
+        Mock -ModuleName Plan-Approval Get-ApimUserCreateBlockCode { return $null }
+        $pass = Invoke-ApimExecutionPreflight -Context $ctx
+        $pass.Status | Should -BeExactly READY
+        $pass.CreateCount | Should -Be 1
+        $ctx.PreflightPassed | Should -BeTrue
+        Mock -ModuleName Plan-Approval Get-ApimUserCreateBlockCode { 'IDENTITY_PROVIDER_UNVERIFIED' }
+        $logs = [Collections.Generic.List[string]]::new()
+        $fail = Invoke-ApimExecutionPreflight -Context $ctx -OnProgress {param($level,$message) $logs.Add("$level $message")}
+        $fail.Status | Should -BeExactly BLOCKED
+        $fail.Code | Should -BeExactly IDENTITY_PROVIDER_UNVERIFIED
+        $fail.Executable | Should -BeFalse
+        $fail.PlanItems.Count | Should -Be 0
+        $ctx.PreflightPassed | Should -BeFalse
+        $ctx.PlanItems.Count | Should -Be 0
+        ($logs -join ' ') | Should -Match 'IDENTITY_PROVIDER_UNVERIFIED'
+        ($logs -join ' ') | Should -Not -Match 'SyntheticOpaqueIdentity|synthetic@example.invalid|source-demo|target-demo'
+        Should -Invoke Get-ApimUserCreateBlockCode -ModuleName Plan-Approval -Times 2 -Exactly
+    }
+
+    It 'does not require provider readiness for an equivalent resource already present' {
+        $script:exists = $true
+        $item.TargetEvidence = 'ID_OCCUPIED'
+        Mock -ModuleName Plan-Approval Get-ApimUserCreateBlockCode { throw 'Unexpected provider check' }
+        $pass = Invoke-ApimExecutionPreflight -Context $ctx
+        $pass.Status | Should -BeExactly READY
+        $pass.SkipCount | Should -Be 1
+        $pass.CreateCount | Should -Be 0
+        Should -Invoke Get-ApimUserCreateBlockCode -ModuleName Plan-Approval -Times 0 -Exactly
+    }
+
+    It 'actually blocks a deleted user before checking providers' {
+        $userProps.state = 'deleted'
+        $res = Invoke-ApimExecutionPreflight -Context $ctx
+        $res.Code | Should -BeExactly UNSAFE_USER_STATE
+        $res.Executable | Should -BeFalse
+        $ctx.PlanItems.Count | Should -Be 0
+    }
+}
+
+Describe 'Test-ApimExecutionApproval M4-6.5/M4-6.6 defensive gates' {
+    It 'allows ApiRelease history in OutsideClosure and blocks non-current ApiRevision, child gaps, association gaps, and non-HTTP APIs' {
+        InModuleScope Plan-Approval {
+            $src = '/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-s/providers/Microsoft.ApiManagement/service/s1'
+            $dst = '/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-t/providers/Microsoft.ApiManagement/service/t1'
+            $digest = 'a' * 64
+            $apiId = "$src/apis/a1"
+            $revId = "$src/apis/a1;rev=2"
+            $script:mockChildren = @(@{Type='ApiRelease';OutsideClosure=@("$apiId/releases/r1")})
+            $script:mockAssocs = @()
+            $script:mockApiType = 'http'
+            $script:mockReview = [pscustomobject]@{
+                SourceServiceId=$src; TargetServiceId=$dst
+                Issues=@(); HasCycle=$false
+                Items=@([pscustomobject]@{SourceId=$apiId;TargetId="$dst/apis/a1";Type='Api';TargetEvidence='NOT_OBSERVED'})
+                Scope=[pscustomobject]@{Source=[pscustomobject]@{Children=$script:mockChildren;Associations=$script:mockAssocs}}
+                Compatibility=[pscustomobject]@{GlobalBlockers=@();Items=@()}
+            }
+            $script:mockSourceIndex = @{
+                $apiId = @{Type='Api';ArmId=$apiId;Metadata=@{'properties.type'=$script:mockApiType}}
+                $revId = @{Type='ApiRevision';ArmId=$revId;Metadata=@{isCurrent=$false}}
+            }
+            Mock -ModuleName Plan-Approval Assert-ApimPrivateDirectory {}
+            Mock -ModuleName Plan-Approval Assert-UnoccupiedPlanPath {}
+            Mock -ModuleName Plan-Approval Read-ApprovalEnvelope { return $digest }
+            Mock -ModuleName Plan-Approval Read-ApimPrivateSnapshot { return [byte[]]@(1) }
+            Mock -ModuleName Plan-Approval Get-ApimByteDigest { return $digest }
+            Mock -ModuleName Plan-Approval Get-ApimSelectionReview { param($Directory,$Data) $null = $Directory; $Data.Value = $script:mockReview; return @{} }
+            Mock -ModuleName Plan-Approval Get-PlanSnapshot { return @{Digest=$digest;CapturedAtUtc='2026-12-24T00:00:00.0000000Z'} }
+            Mock -ModuleName Plan-Approval Test-ApimInventoryPair { param($Directory,$Data) $null = $Directory; $Data.Value = @{Source=@{resources=@{};relationships=@()};Target=@{resources=@{};relationships=@();collections=@{GroupMember=@{Completeness=$true}}}}; return $true }
+            Mock -ModuleName Plan-Approval Get-ApimPlanningResourceIndex { return $script:mockSourceIndex }
+
+            (Test-ApimExecutionApproval -Directory $TestDrive).ExecutionApproved | Should -BeTrue
+
+            $script:mockReview.Scope.Source.Children = @(@{Type='ApiRevision';OutsideClosure=@($revId)})
+            { Test-ApimExecutionApproval -Directory $TestDrive } | Should -Throw 'APPROVAL_FAILED'
+
+            $script:mockReview.Scope.Source.Children = @(@{Type='Operation';OutsideClosure=@("$apiId/operations/op1")})
+            { Test-ApimExecutionApproval -Directory $TestDrive } | Should -Throw 'APPROVAL_FAILED'
+
+            $script:mockReview.Scope.Source.Children = @()
+            $script:mockReview.Scope.Source.Associations = @(@{Evidence='INCONSISTENT'})
+            { Test-ApimExecutionApproval -Directory $TestDrive } | Should -Throw 'APPROVAL_FAILED'
+
+            $script:mockReview.Scope.Source.Associations = @()
+            $script:mockSourceIndex[$apiId].Metadata['properties.type'] = 'soap'
+            { Test-ApimExecutionApproval -Directory $TestDrive } | Should -Throw 'APPROVAL_FAILED'
+        }
     }
 }

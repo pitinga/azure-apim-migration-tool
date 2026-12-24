@@ -20,7 +20,7 @@ BeforeAll {
     }
 
     function Invoke-IsolatedPackage {
-        param([string] $Path,[string] $Operation='VerifyPackage',[string] $Destination,[string] $InvDir,[string] $OutDir,[switch] $IncludeRuntimeCheck)
+        param([string] $Path,[string] $Operation='VerifyPackage',[string] $Destination,[string] $InvDir,[string] $OutDir,[string] $BeforeDir,[switch] $IncludeRuntimeCheck,[switch] $EnableDebug)
         $start = [Diagnostics.ProcessStartInfo]::new($executable)
         $start.UseShellExecute = $false
         $start.RedirectStandardOutput = $true
@@ -34,8 +34,10 @@ BeforeAll {
             }
         }
         if ($InvDir) { foreach ($part in '-InventoryDirectory',$InvDir) { $start.ArgumentList.Add($part) } }
+        if ($BeforeDir) { foreach ($part in '-BaselineInventoryDirectory',$BeforeDir) { $start.ArgumentList.Add($part) } }
         if ($OutDir) { foreach ($part in '-OutputDirectory',$OutDir) { $start.ArgumentList.Add($part) } }
         if ($IncludeRuntimeCheck) { $start.ArgumentList.Add('-IncludeRuntimeCheck') }
+        if ($EnableDebug) { $start.ArgumentList.Add('-Debug') }
         $child = [Diagnostics.Process]::Start($start)
         try {
             $stdout = $child.StandardOutput.ReadToEndAsync()
@@ -108,12 +110,12 @@ Describe 'Single-file distribution' {
         (Get-FileHash -LiteralPath $second.Path).Hash | Should -BeExactly $script:firstBuild.Hash
     }
 
-    It 'contains only the nineteen source modules with matching bytes' {
+    It 'contains only the twenty-one source modules with matching bytes' {
         $stream = [IO.MemoryStream]::new($original,$false)
         try {
             $zip = [IO.Compression.ZipArchive]::new($stream,'Read')
             try {
-                $zip.Entries.Count | Should -Be 19
+                $zip.Entries.Count | Should -Be 21
                 foreach ($entry in $zip.Entries) {
                     $entry.FullName | Should -Match '^[a-z-]+\.psm1$'
                     $reader = $entry.Open()
@@ -148,6 +150,23 @@ Describe 'Single-file distribution' {
         $result.Output | Should -BeNullOrEmpty
     }
 
+    It 'does not print synthetic exception details in normal console or Debug mode' {
+        # Change only a disposable copy of the launcher to inject a failure before dispatch.
+        $badPath = Join-Path $tempRoot $name
+        $needle = "throw 'Build required.'"
+        $text.Contains($needle) | Should -BeTrue
+        $changed = $text.Replace('if (-not $manifest.Count) { ' + $needle + ' }', "throw 'SyntheticExceptionSecretCanary'")
+        $changed | Should -Not -BeExactly $text
+        [IO.File]::WriteAllText($badPath,$changed)
+        foreach ($debugEnabled in $false,$true) {
+            $result = Invoke-IsolatedPackage -Path $badPath -Operation Inventory -EnableDebug:$debugEnabled
+            $result.Code | Should -Be 1
+            $result.Failure | Should -Match 'PACKAGE_FAILED'
+            $result.Output | Should -Match 'PACKAGE_FAILED'
+            ($result.Output + $result.Failure) | Should -Not -Match 'SyntheticExceptionSecretCanary'
+        }
+    }
+
     It 'rejects missing CLI before writing inventory' {
         $outDir = Get-TestFolder
         $result = Invoke-IsolatedPackage -Path $package -Operation Inventory -Destination $outDir
@@ -179,6 +198,19 @@ Describe 'Single-file distribution' {
         @(Get-ChildItem -LiteralPath $valOut -Force).Count | Should -Be 0
     }
 
+    It 'runs standalone offline comparison without a CLI and rejects invalid evidence safely' {
+        $before = Get-TestFolder
+        $after = Get-TestFolder
+        $result = Invoke-IsolatedPackage -Path $package -Operation CompareInventory -InvDir $after -BeforeDir $before
+        $result.Code | Should -Be 2
+        $result.Failure | Should -BeNullOrEmpty
+        ($result.Output | ConvertFrom-Json).Status | Should -BeExactly INVALID_INPUT
+        @(Get-ChildItem -LiteralPath $before -Force).Count | Should -Be 0
+        @(Get-ChildItem -LiteralPath $after -Force).Count | Should -Be 0
+        (Invoke-IsolatedPackage -Path $package -Operation CompareInventory -InvDir $after).Code | Should -Be 1
+        (Invoke-IsolatedPackage -Path $package -Operation VerifyPackage -BeforeDir $before).Code | Should -Be 1
+    }
+
     It 'matches source inventory with a synthetic CLI denial and no HTTP' -Skip:(-not $IsLinux) {
         $stub = Join-Path $script:stubRoot 'az'
         [IO.File]::WriteAllText($stub,"#!/bin/sh`necho SyntheticCanary >&2`nexit 1`n")
@@ -198,6 +230,9 @@ Describe 'Single-file distribution' {
             $env:PATH = $script:stubRoot
             Invoke-ApimInventory $sourceId $targetId $sourceDir ([ref]$data) | Should -BeExactly $result.Output
         } finally { $env:PATH = $originalPath }
+        $comparison = Invoke-IsolatedPackage -Path $package -Operation CompareInventory -BeforeDir $outDir -InvDir $sourceDir
+        $comparison.Code | Should -Be 2
+        ($comparison.Output | ConvertFrom-Json).Status | Should -BeExactly INCOMPLETE
         foreach ($file in 'source.json','target.json') {
             $actual = Get-Content -Raw -LiteralPath (Join-Path $outDir $file) | ConvertFrom-Json -AsHashtable
             $expected = Get-Content -Raw -LiteralPath (Join-Path $sourceDir $file) | ConvertFrom-Json -AsHashtable

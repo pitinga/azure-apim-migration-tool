@@ -139,7 +139,7 @@ Describe 'Service inventory projections' {
     It 'projects <Resource> without secret-bearing properties' -ForEach @(
         @{Resource='NamedValue';Route='namedValues';Props=@{displayName='demo';secret=$true;value='SyntheticCanary'}}
         @{Resource='Backend';Route='backends';Props=@{protocol='http';credentials=@{header='SyntheticCanary'}}}
-        @{Resource='User';Route='users';Props=@{state='active';email='SyntheticCanary'}}
+        @{Resource='User';Route='users';Props=@{state='active';identities=@(@{id='SyntheticCanary'});note='SyntheticCanary';password='SyntheticCanary'}}
         @{Resource='Certificate';Route='certificates';Props=@{password='SyntheticCanary';data='SyntheticCanary'}}
         @{Resource='ServicePolicy';Route='policies';Props=@{format='xml';value='<policy>SyntheticCanary</policy>'}}
         @{Resource='PolicyFragment';Route='policyFragments';Props=@{value='<fragment>SyntheticCanary</fragment>'}}
@@ -157,6 +157,16 @@ Describe 'Service inventory projections' {
             $item.properties.value = $null
             (Invoke-ApimInventoryCollection @parameters).Code | Should -Be MISSING_FIELD
         }
+    }
+
+    It 'rejects untrusted non-scalar or terminal control user label <_>' -ForEach 'array','control' {
+        $parameters.ResourceType = 'User'
+        $item.id = "$source/users/demo"
+        $item.type = 'Microsoft.ApiManagement/service/users'
+        $item.properties = @{state='active';firstName='SyntheticLabel';email='demo@example.invalid'}
+        $item.properties.firstName = if ($_ -eq 'array') { ,@('SyntheticLabel') } else { "SyntheticLabel$([char]27)[31m" }
+        (Invoke-ApimInventoryCollection @parameters).Code | Should -BeExactly INVALID_FIELD
+        $resources | Should -BeNullOrEmpty
     }
 
     It 'projects <Resource> from nonempty service collections' -ForEach @(
@@ -201,7 +211,9 @@ Describe 'Service inventory projections' {
     }
 
     It 'projects both roles and produces only typed log records' {
+        $script:usedReadSessions = [Collections.Generic.List[object]]::new()
         Mock -ModuleName Inventory-APIm Invoke-ApimInventoryRead {
+            $script:usedReadSessions.Add($ReadSession)
             $id = if ($Role -eq 'Source') { $SourceResourceId } else { $TargetResourceId }
             $sku = if ($Role -eq 'Source') { 'Developer' } else { 'StandardV2' }
             $Data.Value = @()
@@ -227,6 +239,12 @@ Describe 'Service inventory projections' {
         $pair.Target.Collections.WorkspaceApi.State | Should -Be NOT_IMPLEMENTED
         $pair.Source.Resources.Count | Should -Be 46
         Should -Invoke Invoke-ApimInventoryRead -ModuleName Inventory-APIm -Times 44 -Exactly
+        $usedReadSessions.Count | Should -Be 44
+        foreach ($connection in $usedReadSessions) {
+            [object]::ReferenceEquals($connection,$usedReadSessions[0]) | Should -BeTrue
+        }
+        # A disposed HttpClient refuses mutation of its timeout; no request needed.
+        { $usedReadSessions[0].Timeout = [TimeSpan]::FromSeconds(15) } | Should -Throw
         ($pair | ConvertTo-Json -Depth 12) | Should -Not -Match 'SyntheticCanary'
         foreach ($file in Get-ChildItem -LiteralPath $dir -Filter '*.json') {
             [IO.File]::ReadAllText($file.FullName) | Should -Not -Match 'SyntheticCanary|MissingCanary'
@@ -350,6 +368,15 @@ Describe 'Inventory and GET transport integration' {
             $rev = Read-ApiRevision -Record @{ apiId = '/apis/api-1;rev=1'; apiRevision = '1'; isCurrent = $true; isOnline = $true } -Parent $parentApi -Context $ctx -Failure ([ref]$fail)
             $rev | Should -Not -BeNullOrEmpty
             $rev.ArmId | Should -BeExactly "$svc/apis/api-1;rev=1"
+
+            $full = Read-ApiRevision -Record @{ apiId = "$svc/apis/api-1;rev=1"; apiRevision = '1'; isCurrent = $true } -Parent $parentApi -Context $ctx -Failure ([ref]$fail)
+            $full.ArmId | Should -BeExactly "$svc/apis/api-1;rev=1"
+            foreach ($badId in '/apis/api-2;rev=1','/apis/api-1;rev=2','/apis/api-1;rev=1/','/apis/../apis/api-1;rev=1','/apis/api-1%3Brev=1',"$svc/other/apis/api-1;rev=1") {
+                $bad = Read-ApiRevision -Record @{ apiId = $badId; apiRevision = '1'; isCurrent = $true } -Parent $parentApi -Context $ctx -Failure ([ref]$fail)
+                $bad | Should -BeNullOrEmpty
+            }
+            $contradiction = Read-ApiRevision -Record @{ apiId = '/apis/api-1;rev=1'; apiRevision = '1'; isCurrent = $false } -Parent $parentApi -Context $ctx -Failure ([ref]$fail)
+            $contradiction | Should -BeNullOrEmpty
 
             # Current revision detail may return parent ARM ID without ;rev=1
             Mock -ModuleName Inventory-APIm Invoke-ApimInventoryRead {
@@ -496,7 +523,8 @@ Describe 'Inventory and GET transport integration' {
         @($eventsSeen | Where-Object { $_ -like 'WARN:*' }).Count | Should -BeGreaterThan 0
         @($eventsSeen | Where-Object { $_ -like 'DEBUG:*' }).Count | Should -BeGreaterThan 0
         ($eventsSeen -join "`n") | Should -Match 'projection=INVALID_FIELD field=properties\.state'
-        @($eventsSeen | Where-Object { $_ -like 'ERROR:Output validation failed: Synthetic detail.' }).Count | Should -Be 1
+        @($eventsSeen | Where-Object { $_ -like 'ERROR:Output validation failed: OUTPUT_FAILED' }).Count | Should -Be 1
+        ($eventsSeen -join "`n") | Should -Not -Match 'Synthetic detail\.'
     }
 
     It 'treats dynamic policy expressions as WARN without downgrading inventory status to PARTIAL' {
@@ -524,5 +552,50 @@ Describe 'Inventory and GET transport integration' {
         $pair.Source.RelationshipState | Should -BeExactly 'COMPLETE'
         $pair.Source.Relationships.Resolution | Should -Contain 'DYNAMIC'
         ($eventsSeen -join "`n") | Should -Match 'WARN:\[Source\] Found \d+ dynamic policy expression\(s\)'
+    }
+}
+
+Describe 'M4-5.3.3 ordered inventory detail consumption' {
+    It 'handles <Case> without publishing unverified siblings' -ForEach @(
+        @{Case='odd batch';Mode='pair';Limit=2;Calls=2;Complete=$true}
+        @{Case='larger batch';Mode='pair';Limit=8;Calls=1;Complete=$true}
+        @{Case='serial';Mode='pair';Limit=1;Calls=3;Complete=$true}
+        @{Case='missing response';Mode='short';Limit=2;Calls=1;Complete=$false}
+        @{Case='swapped response';Mode='swap';Limit=2;Calls=1;Complete=$false}
+        @{Case='foreign identity';Mode='foreign';Limit=2;Calls=1;Complete=$false}
+    ) {
+        InModuleScope Inventory-APIm -Parameters @{mode=$Mode;limit=$Limit;calls=$Calls;complete=$Complete} {
+            param($mode,$limit,$calls,$complete)
+            $src='/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/demo/providers/Microsoft.ApiManagement/service/source-demo'
+            $script:batchMode=$mode
+            $script:discovered=@(foreach ($id in 'one','two','three') {
+                @{name=$id;id="$src/apis/$id";type='Microsoft.ApiManagement/service/apis';properties=@{path=$id;isCurrent=$true;apiRevision='1'}}
+            })
+            if ($mode -eq 'foreign') { $script:discovered[1].id='foreign' }
+            Mock Invoke-ApimInventoryRead {
+                if ($Operation -eq 'Discovery') { $Data.Value=$script:discovered }
+                else {
+                    $Data.Value=@($script:discovered | Where-Object { $_.name -eq $Identifiers.apiId })
+                    if ($SecondIdentifiers -and $script:batchMode -ne 'short') {
+                        $Data.Value += @($script:discovered | Where-Object { $_.name -eq $SecondIdentifiers.apiId })
+                        foreach ($extra in $AdditionalIdentifiers) {
+                            $Data.Value += @($script:discovered | Where-Object { $_.name -eq $extra.apiId })
+                        }
+                        if ($script:batchMode -eq 'swap') { [array]::Reverse($Data.Value) }
+                    }
+                }
+                return @{Status='COMPLETE';Pages=1;Code=$null}
+            }
+            $ctx=@{Settings=(Get-ApimConfiguration -Overrides @{MaxDetailConcurrency=$limit})
+                Read=@{SourceResourceId=$src;TargetResourceId=$src.Replace('source-demo','target-demo');Role='Source';ReadSession='synthetic'}
+                Hints=[Collections.Generic.List[object]]::new()}
+            $entry=(Get-ApimResourceCatalog).Resources.Where({$_.ResourceType -ceq 'Api'})[0]
+            $data=$null
+            $result=Read-InventoryScope -Context $ctx -Entry $entry -Data ([ref]$data)
+            $result.Completeness | Should -Be $complete
+            if ($complete) { $data.LocalId | Should -BeExactly @('one','two','three') }
+            else { $data | Should -BeNullOrEmpty }
+            Should -Invoke Invoke-ApimInventoryRead -ParameterFilter { $Operation -eq 'Detail' } -Times $calls -Exactly
+        }
     }
 }

@@ -248,15 +248,16 @@ Describe 'Read-only APIM resource catalog' {
     }
 }
 
-Describe 'M3-1 P0 create-only write and secret-read contracts' {
-    It 'defines exactly the 11 ordered M3 POC create-only PUT contracts on 2024-05-01' {
+Describe 'M3-1, M4-3 & M4-4 P0 create-only write and secret-read contracts' {
+    It 'defines only the 18 ordered M3/M4-3 active create-only PUT contracts on 2024-05-01' {
         $writes = @($catalog.WriteContracts)
-        $writes.Count | Should -Be 11
+        $writes.Count | Should -Be 18
         @($writes | ForEach-Object { $_.ResourceType }) | Should -BeExactly @(
             'NamedValue','User','Group','GroupMember','Api','ApiPolicy','Operation',
-            'Product','ProductGroupLink','ProductApiLink','Subscription'
+            'Product','ProductGroupLink','ProductApiLink','Subscription',
+            'OperationPolicy','ProductPolicy','Tag','TagApiLink','TagProductLink','TagOperationLink','ApiTagDescription'
         )
-        @($writes | ForEach-Object { $_.Order }) | Should -Be @(1..11)
+        @($writes | ForEach-Object { $_.Order }) | Should -Be @(1..18)
         foreach ($contract in $writes) {
             $contract.Method | Should -BeExactly 'PUT'
             $contract.ApiVersion | Should -BeExactly '2024-05-01'
@@ -268,16 +269,34 @@ Describe 'M3-1 P0 create-only write and secret-read contracts' {
         }
     }
 
+    It 'keeps eight M4-4 candidates outside the active allowlist until P0 qualification' {
+        $candidates = @($catalog.CandidateWriteContracts)
+        $candidates.Count | Should -Be 8
+        @($candidates.ResourceType) | Should -BeExactly @(
+            'ApiVersionSet','ApiSchema','ApiRelease','Backend','Logger','ServiceDiagnostic','ApiDiagnostic','PolicyFragment'
+        )
+        @($candidates.Order) | Should -Be @(19..26)
+        foreach ($candidate in $candidates) {
+            $catalog.WriteContracts.ResourceType | Should -Not -Contain $candidate.ResourceType
+            $byType.ContainsKey($candidate.ResourceType) | Should -BeTrue
+            $candidate.Method | Should -BeExactly 'PUT'
+            $candidate.ApiVersion | Should -BeExactly '2024-05-01'
+            $candidate.ForbiddenHeaders | Should -Contain 'If-Match'
+        }
+        ($candidates | Where-Object ResourceType -CEQ 'Backend').ForbiddenProperties | Should -Contain 'credentials'
+        ($candidates | Where-Object ResourceType -CEQ 'Backend').ForbiddenProperties | Should -Contain 'proxy'
+    }
+
     It 'enforces entity preconditions, link empty-body semantics, notify=false, and P0 exclusions' {
         $writeByType = @{}
         foreach ($contract in $catalog.WriteContracts) { $writeByType[$contract.ResourceType] = $contract }
 
-        foreach ($entityType in @('NamedValue','User','Group','Api','Operation','ApiPolicy','Product','Subscription')) {
+        foreach ($entityType in @('NamedValue','User','Group','Api','Operation','ApiPolicy','Product','Subscription','OperationPolicy','ProductPolicy','Tag','ApiTagDescription')) {
             $writeByType[$entityType].Precondition | Should -BeExactly 'IfNoneMatchWildcard'
             $writeByType[$entityType].EmptyBodyRequired | Should -BeFalse
             $writeByType[$entityType].AllowedProperties.Count | Should -BeGreaterThan 0
         }
-        foreach ($linkType in @('GroupMember','ProductGroupLink','ProductApiLink')) {
+        foreach ($linkType in @('GroupMember','ProductGroupLink','ProductApiLink','TagApiLink','TagProductLink','TagOperationLink')) {
             $writeByType[$linkType].Precondition | Should -BeExactly 'LinkOnlyAdditive'
             $writeByType[$linkType].EmptyBodyRequired | Should -BeTrue
             $writeByType[$linkType].AllowedProperties.Count | Should -Be 0
@@ -312,5 +331,20 @@ Describe 'M3-1 P0 create-only write and secret-read contracts' {
         $secrets[1].ResponseFields | Should -BeExactly @('value')
         $catalog.ForbiddenActions | Should -Contain 'regeneratePrimaryKey'
         $catalog.ForbiddenActions | Should -Contain 'regenerateSecondaryKey'
+    }
+}
+
+Describe 'M4-5 user provider preflight catalog' {
+    It 'keeps only the fixed read-only Aad preflight route outside inventory and write contracts' {
+        $c = Get-ApimResourceCatalog
+        $spec = $c.UserIdentityPreflight
+        $spec.Preflight.Path | Should -BeExactly '/identityProviders/aad'
+        $spec.Preflight.Shape | Should -BeExactly 'Singleton'
+        $spec.Preflight.Documentation | Should -BeExactly 'identity-provider/get'
+        $c.Resources.ResourceType | Should -Not -Contain $spec.ResourceType
+        $c.WriteContracts.ResourceType | Should -Not -Contain $spec.ResourceType
+        $c.SecretReadContracts.ResourceType | Should -Not -Contain $spec.ResourceType
+        $spec.AllowedUserStates | Should -BeExactly @('active','blocked','pending')
+        $spec.AllowedUserStates | Should -Not -Contain 'deleted'
     }
 }

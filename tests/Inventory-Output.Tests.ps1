@@ -33,7 +33,7 @@ Describe 'Private inventory output' {
         Test-ApimInventoryPair -Directory $dir | Should -BeTrue
         $a = Get-Content -LiteralPath $left -Raw | ConvertFrom-Json -AsHashtable
         $b = Get-Content -LiteralPath $right -Raw | ConvertFrom-Json -AsHashtable
-        $a.schemaVersion | Should -Be 1
+        $a.schemaVersion | Should -Be 2
         $a.serviceIdentity | Should -BeExactly $sourceId
         $b.serviceIdentity | Should -BeExactly $targetId
         $a.role | Should -BeExactly Source
@@ -52,6 +52,83 @@ Describe 'Private inventory output' {
             if (-not $IsWindows) { [int][IO.File]::GetUnixFileMode($path) | Should -Be 384 }
         }
         @(Get-ChildItem -LiteralPath $dir -Force).Count | Should -Be 4
+    }
+
+    It 'persists only approved user labels privately and allows offline name and email selection' {
+        Import-Module "$PSScriptRoot/../src/modules/Select-TuiModel.psm1" -Force
+        Import-Module "$PSScriptRoot/../src/modules/Select-Tui.psm1" -Force
+        Import-Module "$PSScriptRoot/../src/modules/Plan-Migration-APIm.psm1" -Force
+        Mock -ModuleName Inventory-APIm Invoke-ApimInventoryRead {
+            $base = if ($Role -eq 'Source') { $SourceResourceId } else { $TargetResourceId }
+            $Data.Value = @()
+            if ($ResourceType -eq 'Service') {
+                $Data.Value = @(@{id=$base;name=$base.Split('/')[-1];type='Microsoft.ApiManagement/service';sku=@{name='Developer'}})
+            } elseif ($ResourceType -eq 'User') {
+                $users = @(
+                    @{id="$base/users/demo-a";name='demo-a';type='Microsoft.ApiManagement/service/users';properties=@{email="$Role-label@example.invalid";firstName='SyntheticLabelFirst';lastName='SyntheticLabelLast';state='active';identities=@(@{provider='Aad';id='OpaqueCanary'});note='PrivateNoteCanary';password='PasswordCanary'}},
+                    @{id="$base/users/demo-b";name='demo-b';type='Microsoft.ApiManagement/service/users';properties=@{email='';firstName='';lastName='';state='active'}},
+                    @{id="$base/users/demo-c";name='demo-c';type='Microsoft.ApiManagement/service/users';properties=@{email='email-only@example.invalid';state='active'}}
+                )
+                $Data.Value = if ($Operation -eq 'Detail') { ,@($users | Where-Object name -eq $Identifiers.userId) } else { ,$users }
+            } elseif ($Role -eq 'Source' -and $ResourceType -eq 'Api') {
+                $Data.Value = @(@{id="$base/apis/demo-api";name='demo-api';type='Microsoft.ApiManagement/service/apis';properties=@{displayName='Demo API';path='demo';type='http';apiRevision='1';isCurrent=$true;protocols=@('https')}})
+            } elseif ($Role -eq 'Source' -and $ResourceType -eq 'ApiRevision') {
+                $Data.Value = @(@{apiId="$base/apis/demo-api;rev=1";apiRevision='1';isCurrent=$true;isOnline=$true})
+            } elseif ($Role -eq 'Source' -and $ResourceType -eq 'Subscription') {
+                $Data.Value = @(@{id="$base/subscriptions/sub-a";name='sub-a';type='Microsoft.ApiManagement/service/subscriptions';properties=@{displayName='Sub A';scope='/apis/demo-api';ownerId="$base/users/demo-a";state='active'}})
+            }
+            @{Status='COMPLETE';Pages=1;Code=$null}
+        }
+        $messages = [Collections.Generic.List[string]]::new()
+        Invoke-ApimInventory @run -OnProgress { param($level,$message) $messages.Add("$level $message") } | Should -Be COMPLETE
+        Test-ApimInventoryPair -Directory $dir | Should -BeTrue
+        foreach ($role in 'Source','Target') {
+            $path = Join-Path $dir ($role.ToLowerInvariant()+'.json')
+            $json = [IO.File]::ReadAllText($path)
+            $row = ($json | ConvertFrom-Json -AsHashtable).resources.User | Where-Object LocalId -eq 'demo-a'
+            $row.Metadata['properties.email'] | Should -BeExactly "$role-label@example.invalid"
+            $row.Metadata['properties.firstName'] | Should -BeExactly 'SyntheticLabelFirst'
+            $row.Metadata['properties.lastName'] | Should -BeExactly 'SyntheticLabelLast'
+            $row.FieldAvailability['properties.email'] | Should -BeExactly PRESENT
+            $json | Should -Not -Match 'OpaqueCanary|PrivateNoteCanary|PasswordCanary'
+        }
+        $state = New-ApimTuiSelectionState -Directory $dir
+        $null = Switch-ApimTuiSelection -State $state -ArmId "$sourceId/apis/demo-api"
+        $null = Set-ApimTuiFilter -State $state -TypeFilter User -FilterText 'SOURCE-LABEL@'
+        $visible = Get-ApimTuiVisibleItem -State $state
+        $visible.LocalId | Should -BeExactly 'demo-a'
+        $visible.DisplayName | Should -Match 'SyntheticLabelFirst SyntheticLabelLast'
+        (Format-ApimTuiScreen -State $state -Width 150 -Height 15) | Should -Match 'Source-label@example.invalid'
+        $null = Set-ApimTuiFilter -State $state -FilterText 'syntheticlabellast'
+        (Get-ApimTuiVisibleItem -State $state).LocalId | Should -BeExactly 'demo-a'
+        ($state.Items | Where-Object LocalId -eq 'demo-b').DisplayName | Should -BeExactly 'Name/email unavailable'
+        ($state.Items | Where-Object LocalId -eq 'demo-c').DisplayName | Should -Match 'email-only@example.invalid'
+        (Save-ApimTuiSelection -State $state).IncludedCount | Should -Be 3
+        $selection = [IO.File]::ReadAllText((Join-Path $dir 'selection.json'))
+        ($selection | ConvertFrom-Json).include | Should -Contain "$sourceId/users/demo-a"
+        $review = $null
+        $summary = Get-ApimSelectionReview -Directory $dir -Data ([ref]$review)
+        foreach ($content in $selection,(ConvertTo-Json $summary -Depth 8),($messages -join ' '),[IO.File]::ReadAllText((Join-Path $dir 'migration-private.log')),[IO.File]::ReadAllText((Join-Path $dir 'migration-ai.jsonl'))) {
+            $content | Should -Not -Match 'SyntheticLabel|example\.invalid|OpaqueCanary|PrivateNoteCanary|PasswordCanary'
+        }
+    }
+
+    It 'compares two real private synthetic inventory pairs without modifying either pair' {
+        Import-Module "$PSScriptRoot/../src/modules/Validate-Migration-APIm.psm1" -Force
+        Invoke-ApimInventory @run | Should -Be COMPLETE
+        $after = Get-TestDirectory
+        $run.Directory = $after
+        Invoke-ApimInventory @run | Should -Be COMPLETE
+        $files = @($left,$right,(Join-Path $after 'source.json'),(Join-Path $after 'target.json'))
+        $hashes = @(foreach ($file in $files) { (Get-FileHash -LiteralPath $file).Hash })
+        $result = Compare-ApimInventorySnapshot -BaselineInventoryDirectory $dir -InventoryDirectory $after
+        $result.Status | Should -BeExactly OBSERVED_MATCH
+        $result.Source.Retained | Should -Be 1
+        $result.Target.Retained | Should -Be 1
+        $result.Source.DeferredCollections | Should -BeGreaterThan 0
+        @(foreach ($file in $files) { (Get-FileHash -LiteralPath $file).Hash }) | Should -Be $hashes
+        (Compare-ApimInventorySnapshot -BaselineInventoryDirectory $after -InventoryDirectory $dir).Status | Should -BeExactly INVALID_INPUT
+        (Compare-ApimInventorySnapshot -BaselineInventoryDirectory $dir -InventoryDirectory $dir).Status | Should -BeExactly INVALID_INPUT
     }
 
     It 'rejects an occupied <_> before any GET or new output' -ForEach 'source.json','target.json','source.json.pending','target.json.pending' {
@@ -186,12 +263,12 @@ Describe 'Private inventory output' {
         Test-ApimInventoryPair $dir | Should -BeFalse
     }
 
-    It 'does not accept a future schema even with a matching checksum' {
+    It 'does not accept inventory schema <_> even with a matching checksum' -ForEach 1,3 {
         Invoke-ApimInventory @run | Should -Be COMPLETE
         $bodies = @{}
         foreach ($role in 'Source','Target') {
             $file = Join-Path $dir ($role.ToLowerInvariant()+'.json')
-            $text = [IO.File]::ReadAllText($file).Replace('"schemaVersion":1','"schemaVersion":2')
+            $text = [IO.File]::ReadAllText($file).Replace('"schemaVersion":2',('"schemaVersion":'+$_))
             $bodies[$role] = $text.Substring(0,$text.LastIndexOf(',"pairSha256"')) + '}'
         }
         $digest = InModuleScope Inventory-Output -Parameters @{Values=$bodies} { param($Values) Get-PairDigest $Values }
@@ -240,6 +317,31 @@ Describe 'Private inventory output' {
         }
     }
 
+    It 'rejects a forged COMPLETE pair with genuine recomputed incomplete evidence' {
+        Mock -ModuleName Inventory-APIm Invoke-ApimInventoryRead {
+            $Data.Value = @()
+            if ($ResourceType -eq 'Service') {
+                $base = if ($Role -eq 'Source') { $SourceResourceId } else { $TargetResourceId }
+                $Data.Value = @(@{id=$base;name=$base.Split('/')[-1];type='Microsoft.ApiManagement/service';sku=@{name='Developer'}})
+            }
+            if ($ResourceType -eq 'Api' -and $Role -eq 'Target') { return @{Status='DENIED';Pages=0;Code='ACCESS_DENIED'} }
+            @{Status='COMPLETE';Pages=1;Code=$null}
+        }
+        Invoke-ApimInventory @run | Should -Be PARTIAL
+        $bodies = @{}
+        foreach ($role in 'Source','Target') {
+            $body = Get-Content -Raw -LiteralPath (Join-Path $dir ($role.ToLowerInvariant()+'.json')) | ConvertFrom-Json -AsHashtable -DateKind String
+            $body.Remove('pairSha256')
+            $body.status = 'COMPLETE'
+            $bodies[$role] = ConvertTo-Json -InputObject $body -Depth 32 -Compress
+        }
+        InModuleScope Inventory-Output -Parameters @{PairText=$bodies} {
+            param($PairText)
+            $PairText.Count | Should -Be 2
+            { Assert-InventoryPairContent $PairText } | Should -Throw -ExpectedMessage 'Hidden gap.'
+        }
+    }
+
     It 'rejects inconsistent collection and dependency evidence' {
         Invoke-ApimInventory @run | Should -Be COMPLETE
         $body = Get-Content -LiteralPath $left -Raw | ConvertFrom-Json -AsHashtable -DateKind String
@@ -273,7 +375,7 @@ Describe 'Private inventory output' {
         $svcA = '/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg/providers/Microsoft.ApiManagement/service/src-demo'
         $svcB = '/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg/providers/Microsoft.ApiManagement/service/tgt-demo'
         { Write-ApimInventoryPair -Inventory @{ Source = @{}; Target = @{} } -Directory $TestDrive -SourceId $svcA -TargetId $svcB -OnErrorDetail { param($m) $script:detailMsg = $m } } | Should -Throw -ExpectedMessage 'OUTPUT_FAILED'
-        $script:detailMsg | Should -Not -BeNullOrEmpty
+        $script:detailMsg | Should -BeExactly OUTPUT_FAILED
     }
 
 }

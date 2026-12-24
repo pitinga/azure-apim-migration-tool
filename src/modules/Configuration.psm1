@@ -20,6 +20,7 @@ function Resolve-InventoryLimitSet {
 
     $rules = @{
         RequestTimeoutSeconds = @{ Default = 60; Minimum = 1; Maximum = 300 }
+        MaxDetailConcurrency  = @{ Default = 1; Minimum = 1; Maximum = 8 }
         MaxRetries            = @{ Default = 3;  Minimum = 0; Maximum = 5 }
         MaxRetryDelaySeconds  = @{ Default = 60; Minimum = 1; Maximum = 300 }
         MaxPagesPerCollection = @{ Default = 1000; Minimum = 1; Maximum = 10000 }
@@ -69,7 +70,7 @@ function Get-ApimConfiguration {
         ArmEndpoint = 'https://management.azure.com'
         Limits = $limits
         Schemas = ConvertTo-ReadOnlyMap @{
-            Inventory = 1
+            Inventory = 2
             Plan = 1
             Approval = 1
             ExecutionApproval = 1
@@ -106,6 +107,8 @@ function Get-ApimConfiguration {
                 ChildGap='CHILD_SCOPE_GAP'; AssociationGap='ASSOCIATION_EVIDENCE_GAP'
                 Cycle='DEPENDENCY_CYCLE'; PolicyGap='EFFECTIVE_POLICY_UNKNOWN'
                 AccessGap='ACCESS_REVIEW_REQUIRED'
+                LoggerMapping='TARGET_LOGGER_MAPPING_REQUIRED'
+                ReleaseActivation='RELEASE_ACTIVATION_EXCLUDED'
             }
             PolicyScopes = ConvertTo-ReadOnlyMap @{
                 Service='ServicePolicy'; Product='ProductPolicy'; Api='ApiPolicy'
@@ -118,6 +121,7 @@ function Get-ApimConfiguration {
             }
             AccessEvidenceTypes = [Array]::AsReadOnly([string[]]@('Subscription','User','Group','GroupMember','Product','ProductApi','ProductApiLink','ProductGroup','ProductGroupLink','Api','CredentialAccessPolicy'))
             AccessEdgeKinds = [Array]::AsReadOnly([string[]]@('ProductApi','ProductGroup','GroupMember','properties.ownerId','properties.scope','AllApis'))
+            OptionalAccessTypes = [Array]::AsReadOnly([string[]]@('User','Group','GroupMember','Product','ProductPolicy','ProductGroupLink','ProductApiLink','TagProductLink','Subscription'))
         }
         Execution = ConvertTo-ReadOnlyMap @{
             ApprovalDecision = 'APPROVE_EXECUTION_ADDITIVE_ONLY'
@@ -178,6 +182,16 @@ function Get-ApimConfiguration {
             ValidationStarted = 'VALIDATION_STARTED'
             ValidationFinished = 'VALIDATION_FINISHED'
         }
+        ArmDiagnostic = ConvertTo-ReadOnlyMap @{
+            # Only fixed, recognized provider codes may cross the diagnostic boundary.
+            AllowedCodes = [Array]::AsReadOnly([string[]]@(
+                'AuthorizationFailed','AuthenticationFailed','InvalidAuthenticationToken',
+                'BadRequest','ValidationError','InvalidRequestContent','ResourceNotFound',
+                'ResourceGroupNotFound','NotFound','Conflict','PreconditionFailed',
+                'TooManyRequests','InternalServerError','BadGateway','ServiceUnavailable','GatewayTimeout'
+            ))
+            UnknownCode = 'UNKNOWN_ARM_ERROR'
+        }
         Errors = ConvertTo-ReadOnlyMap @{
             InvalidInput = 'INVALID_INPUT'
             HttpFailed = 'HTTP_FAILED'
@@ -212,6 +226,11 @@ function Get-ApimConfiguration {
             UncertainWriteOutcome = 'UNCERTAIN_WRITE_OUTCOME'
             OverwriteSuspected = 'OVERWRITE_SUSPECTED'
             EmailConflict = 'EMAIL_CONFLICT'
+            UnsafeUserState = 'UNSAFE_USER_STATE'
+            InvalidUserIdentity = 'INVALID_USER_IDENTITY'
+            IdentityProviderUnsupported = 'IDENTITY_PROVIDER_UNSUPPORTED'
+            IdentityProviderUnverified = 'IDENTITY_PROVIDER_UNVERIFIED'
+            IdentityProviderMismatch = 'IDENTITY_PROVIDER_MISMATCH'
         }
     }
 }

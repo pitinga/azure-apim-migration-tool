@@ -5,7 +5,7 @@
 #>
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][ValidateSet('Inventory','VerifyPackage','AnalyzeSelection','CreatePlan','VerifyApproval','Execute','Validate')][string] $Mode,
+    [Parameter(Mandatory)][ValidateSet('Inventory','VerifyPackage','Select','AnalyzeSelection','CreatePlan','VerifyApproval','Execute','Validate','CompareInventory')][string] $Mode,
     [string] $SourceResourceId,
     [string] $TargetResourceId,
     [string] $SubscriptionId,
@@ -17,8 +17,10 @@ param(
     [string] $TargetName,
     [string] $OutputDirectory,
     [string] $InventoryDirectory,
+    [string] $BaselineInventoryDirectory,
     [switch] $IncludeRuntimeCheck,
     [switch] $ApproveExecution,
+    [int] $MaxDetailConcurrency,
     [switch] $RefreshInventory
 )
 Set-StrictMode -Version Latest
@@ -92,7 +94,7 @@ function Write-InventorySummary {
     Write-ConsoleLog -Level 'INFO' -Message "Private log    : $([IO.Path]::Combine($WorkDir, 'migration-private.log'))"
     Write-ConsoleLog -Level 'INFO' -Message "AI log         : $([IO.Path]::Combine($WorkDir, 'migration-ai.jsonl'))"
     if ($SelectionPath) {
-        Write-ConsoleLog -Level 'INFO' -Message "Next step      : Review/edit selection.json if needed, then run -Mode Execute -ApproveExecution"
+        Write-ConsoleLog -Level 'INFO' -Message "Next step      : Run -Mode Select to adjust selection.json, then run -Mode Execute -ApproveExecution"
     }
 }
 
@@ -224,6 +226,9 @@ $failure = 'PACKAGE_FAILED'
 $incomplete = $false
 $completed = $false
 try {
+    if ($PSBoundParameters.ContainsKey('MaxDetailConcurrency') -and $Mode -ne 'Inventory') { throw 'Inventory option only.' }
+    if ($PSBoundParameters.ContainsKey('BaselineInventoryDirectory') -and $Mode -ne 'CompareInventory') { throw 'CompareInventory option only.' }
+    if ($Mode -eq 'CompareInventory' -and ([string]::IsNullOrWhiteSpace($BaselineInventoryDirectory) -or [string]::IsNullOrWhiteSpace($InventoryDirectory))) { throw 'Both inventory directories are required.' }
     if (-not $manifest.Count) { throw 'Build required.' }
     $workRootPath = Get-DefaultWorkRoot
     $workRootExisted = [IO.Directory]::Exists($workRootPath)
@@ -241,7 +246,13 @@ try {
     $planner = Import-Module -Name ([IO.Path]::Combine($folder.FullName,'Plan-Migration-APIm.psm1')) -Scope Local -PassThru -Force -Verbose:$false -Debug:$false
     $review = $planner.ExportedCommands['Get-ApimSelectionReview']
     if (-not $review) { throw 'Missing review entry point.' }
-    if ($Mode -eq 'AnalyzeSelection') {
+    if ($Mode -eq 'Select') {
+        $failure = 'SELECT_FAILED'
+        $invDir = Resolve-DefaultInventoryDirectory -ExplicitDirectory $InventoryDirectory
+        $tui = Import-Module -Name ([IO.Path]::Combine($folder.FullName,'Select-Tui.psm1')) -Scope Local -PassThru -Force -Verbose:$false -Debug:$false
+        $status = & $tui.ExportedCommands['Invoke-ApimSelectionTui'] -Directory $invDir
+        $incomplete = -not $status.Saved
+    } elseif ($Mode -eq 'AnalyzeSelection') {
         $failure = 'REVIEW_FAILED'
         $data = $null
         $status = & $review -Directory $InventoryDirectory -Data ([ref]$data)
@@ -293,6 +304,11 @@ try {
             $status | Add-Member -NotePropertyName InventoryDirectory -NotePropertyValue $invDir
             $status | Add-Member -NotePropertyName LogDirectory -NotePropertyValue $logDir
         }
+    } elseif ($Mode -eq 'CompareInventory') {
+        $failure = 'COMPARISON_FAILED'
+        $validator = Import-Module -Name ([IO.Path]::Combine($folder.FullName,'Validate-Migration-APIm.psm1')) -Scope Local -PassThru -Force -Verbose:$false -Debug:$false
+        $status = & $validator.ExportedCommands['Compare-ApimInventorySnapshot'] -BaselineInventoryDirectory $BaselineInventoryDirectory -InventoryDirectory $InventoryDirectory
+        $incomplete = $status.Status -cne 'OBSERVED_MATCH'
     } elseif ($Mode -eq 'Validate') {
         $failure = 'VALIDATION_FAILED'
         $null = Get-Command az -CommandType Application -ErrorAction Stop
@@ -320,7 +336,9 @@ try {
         $configuration = Import-Module -Name ([IO.Path]::Combine($folder.FullName,'Configuration.psm1')) -Scope Local -PassThru -Verbose:$false -Debug:$false
         $settings = & $configuration.ExportedCommands['Get-ApimConfiguration']
         $data = $null
-        $status = & $command -SourceResourceId $resolvedSource -TargetResourceId $resolvedTarget -Directory $invOutDir -Data ([ref]$data) -OnProgress $script:ProgressCallback
+        $limits = @{}
+        if ($PSBoundParameters.ContainsKey('MaxDetailConcurrency')) { $limits.MaxDetailConcurrency = $MaxDetailConcurrency }
+        $status = & $command -Overrides $limits -SourceResourceId $resolvedSource -TargetResourceId $resolvedTarget -Directory $invOutDir -Data ([ref]$data) -OnProgress $script:ProgressCallback
         $selOut = $null
         if ($null -ne $data -and $data.Source.Collections['Service'].State -ceq $settings.CollectionStates.Complete) {
             Write-ConsoleLog -Level 'INFO' -Message 'Generating default selection.json...'
@@ -334,18 +352,17 @@ try {
             Write-InventorySummary -Status $status -Data $data -Settings $settings -WorkDir $invOutDir -SelectionPath $selOut
         }
     }
-    if ($Mode -in 'AnalyzeSelection','CreatePlan','VerifyApproval','Execute','Validate') {
+    if ($Mode -in 'Select','AnalyzeSelection','CreatePlan','VerifyApproval','Execute','Validate','CompareInventory') {
         $status = ConvertTo-Json -InputObject $status -Depth 8 -Compress -WarningAction Stop -ErrorAction Stop
     }
     $status
     $completed = $true
 } catch {
-    $detail = $_.Exception.Message
-    if ([string]::IsNullOrWhiteSpace($detail) -or $detail -ceq $failure) {
-        Write-ConsoleLog -Level 'ERROR' -Message $failure
-    } else {
-        Write-ConsoleLog -Level 'ERROR' -Message "$failure ($detail)"
+    # Exception messages may contain private paths or response data. Never render them.
+    if ($Mode -eq 'Select' -and $_.Exception.Message -ceq 'API child selection requires reselection.') {
+        $failure = 'SELECT_RESELECTION_REQUIRED'
     }
+    Write-ConsoleLog -Level 'ERROR' -Message $failure
     [Console]::Error.WriteLine($failure)
     exit 1
 }

@@ -84,6 +84,8 @@ function ConvertTo-InventoryResource {
             $Failure.Value = $Settings.Errors.InvalidField
             $candidate = Get-InventoryLeaf $record $path
             if ($null -eq $candidate) { continue }
+            # Optional display labels may be empty; never synthesize an identity.
+            if ($path -in $Entry['SelectionLabelFields'] -and $candidate -is [string] -and [string]::IsNullOrWhiteSpace($candidate)) { continue }
             if (-not (Test-InventoryScalar -Path $path -Value $candidate -ServiceId $ServiceId)) {
                 if ($null -ne $FailureField) { $FailureField.Value = $path }
                 return
@@ -239,7 +241,9 @@ function Read-InventoryScope {
         if ($items -isnot [array] -or ($entry.Discovery.Shape -eq 'Singleton' -and $items.Count -ne 1)) { return $result }
         $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
         $projected = [Collections.Generic.List[object]]::new()
-        foreach ($item in $items) {
+        $prefetched = [Collections.Generic.Queue[object]]::new()
+        for ($index=0; $index -lt $items.Count; $index++) {
+            $item = $items[$index]
             $result.Code = $errors.IdentityMismatch
             if ($Entry.IdentityKind -eq 'Revision') {
                 $failure = $errors.IdentityMismatch
@@ -276,14 +280,46 @@ function Read-InventoryScope {
             }
             $records = @($item)
             if ($null -ne $entry.Detail) {
-                $bindings = $route.Clone()
-                if ($entry.Detail.Path -match '/\{(\w+)\}$') { $bindings[$Matches[1]] = $item['name'] }
-                $detail = $null
-                $result.Code = $errors.TransportFailed
-                $lookup = Invoke-ApimInventoryRead @read -Operation Detail -Identifiers $bindings -Data ([ref]$detail)
-                if ($lookup.Status -ne $states.Complete) {
-                    $result.Code = $lookup.Code
-                    return $result
+                if ($prefetched.Count) {
+                    $detail = @($prefetched.Dequeue())
+                } else {
+                    $bindings = $route.Clone()
+                    $pair = @{}
+                    if ($entry.Detail.Path -match '/\{(\w+)\}$') {
+                        $slot = $Matches[1]
+                        $bindings[$slot] = $item['name']
+                        if ($read.ContainsKey('ReadSession') -and $settings.Limits.MaxDetailConcurrency -gt 1 -and
+                            $entry.Detail.Shape -ceq 'Singleton') {
+                            $limit = [Math]::Min($settings.Limits.MaxDetailConcurrency,$settings.Limits.MaxPagesPerCollection)
+                            $names = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+                            [void]$names.Add($item['name'])
+                            $additional = [Collections.Generic.List[hashtable]]::new()
+                            for ($j=$index+1; $j -lt $items.Count -and $j -lt $index+$limit; $j++) {
+                                $next = $items[$j]
+                                if (-not (Test-ResourceIdentity -Record $next -Entry $entry -ServiceId $serviceId -Bindings $route) -or
+                                    $seen.Contains($next['id']) -or -not $names.Add($next['name'])) { break }
+                                $nextBindings = $route.Clone()
+                                $nextBindings[$slot] = $next['name']
+                                if (-not $pair.Count) { $pair.SecondIdentifiers = $nextBindings }
+                                else { $additional.Add($nextBindings) }
+                            }
+                            if ($additional.Count) { $pair.AdditionalIdentifiers = $additional.ToArray() }
+                        }
+                    }
+                    $detail = $null
+                    $result.Code = $errors.TransportFailed
+                    $lookup = Invoke-ApimInventoryRead @read @pair -Operation Detail -Identifiers $bindings -Data ([ref]$detail)
+                    if ($lookup.Status -ne $states.Complete) {
+                        $result.Code = $lookup.Code
+                        return $result
+                    }
+                    if ($pair.Count) {
+                        $expected = 2
+                        if ($pair.ContainsKey('AdditionalIdentifiers')) { $expected += $pair.AdditionalIdentifiers.Count }
+                        if ($detail -isnot [array] -or $detail.Count -ne $expected) { return $result }
+                        for ($j=1; $j -lt $detail.Count; $j++) { $prefetched.Enqueue($detail[$j]) }
+                        $detail = @($detail[0])
+                    }
                 }
                 $result.Code = $errors.IdentityMismatch
                 if ($detail -isnot [array] -or $detail.Count -ne 1 -or
@@ -461,7 +497,10 @@ function Invoke-ApimInventory {
     })
     $progressCallback = $OnProgress
     $inventory = [ordered]@{Status=$config.CollectionStates.Complete}
+    $readSession = $null
     try {
+        $readSession = Get-ApimInventoryReadSession -Overrides $Overrides
+        $request.ReadSession = $readSession
         & {
             $unresolved = $false
             @{Event=$config.Events.InventoryStarted}
@@ -530,7 +569,7 @@ function Invoke-ApimInventory {
             $inventory.Comparison = $assessment.Comparison
             if ($assessment.Comparison.HasGaps) { $inventory.Status = $config.CollectionStates.Partial }
             $onOutputError = if ($null -ne $progressCallback) {
-                { param($reason) $progressCallback.Invoke('ERROR', "Output validation failed: $reason") }
+                { $progressCallback.Invoke('ERROR', "Output validation failed: $($config.Errors.OutputFailed)") }
             } else { $null }
             try {
                 Write-ApimInventoryPair -Inventory $inventory -Directory $Directory -SourceId $source.Path -TargetId $target.Path -OnErrorDetail $onOutputError
@@ -546,6 +585,7 @@ function Invoke-ApimInventory {
             $finish
         } | Write-ApimDiagnosticLog -Directory $Directory -Overrides $Overrides
     } finally {
+        if ($null -ne $readSession) { $readSession.Dispose() }
         Clear-ApimTokenCache -TokenCache $tokenCache
     }
     if ($inventory.Status -eq $config.CollectionStates.Error) { throw $config.Errors.OutputFailed }
